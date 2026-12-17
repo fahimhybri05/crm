@@ -1,0 +1,86 @@
+import type { api, ResponseOf } from '@crm/contracts';
+import type { Prisma } from '@crm/db';
+import { COMMISSION_TRANSITIONS, SERVICE_TRANSITIONS } from '@crm/domain';
+import { customerName, maskEmail, maskPhone, toIsoDate } from '../common/format.js';
+
+export type OrderSummary = ResponseOf<typeof api.orders.list>['items'][number];
+export type OrderDetail = ResponseOf<typeof api.orders.get>;
+
+export const OPEN_EXCEPTION = {
+  status: { in: ['open', 'in_progress'] },
+  deletedAt: null,
+} satisfies Prisma.OrderExceptionWhereInput;
+
+export const orderInclude = {
+  customer: true,
+  account: { select: { number: true } },
+  agent: { select: { id: true, code: true, displayName: true } },
+  source: { select: { id: true, code: true, name: true } },
+  serviceAddress: { select: { city: true, province: true, postalCode: true } },
+  lines: {
+    where: { deletedAt: null },
+    orderBy: { id: 'asc' },
+    select: { product: { select: { id: true, code: true, name: true } } },
+  },
+  _count: { select: { exceptions: { where: OPEN_EXCEPTION } } },
+} satisfies Prisma.OrderInclude;
+export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
+
+export const summarizeOrder = (order: OrderRow): OrderSummary => ({
+  id: order.id,
+  version: order.version,
+  saleDate: toIsoDate(order.saleDate),
+  installDate: order.installDate && toIsoDate(order.installDate),
+  serviceStatus: order.serviceStatus,
+  commissionStatus: order.commissionStatus,
+  isRenewal: order.isRenewal,
+  provider: order.provider,
+  orderNumber: order.orderNumber,
+  accountNumber: order.account?.number ?? null,
+  province: order.serviceAddress?.province ?? null,
+  customer: {
+    id: order.customer.id,
+    name: customerName(order.customer),
+    type: order.customer.type,
+  },
+  agent: { id: order.agent.id, code: order.agent.code, name: order.agent.displayName },
+  source: order.source,
+  products: order.lines.map((line) => line.product),
+  openExceptions: order._count.exceptions,
+});
+
+export const detailOrder = (order: OrderRow): OrderDetail => ({
+  ...summarizeOrder(order),
+  refFlag: order.refFlag,
+  attributionRule: order.attributionRule,
+  portalLogin: order.portalLogin,
+  relatedOrderId: order.relatedOrderId,
+  linkType: order.linkType,
+  contact: { phone: maskPhone(order.customer.phone), email: maskEmail(order.customer.email) },
+  address: order.serviceAddress && {
+    city: order.serviceAddress.city,
+    province: order.serviceAddress.province,
+    postalCode: order.serviceAddress.postalCode?.slice(0, 3) ?? null,
+  },
+  allowedServiceStatuses: [...SERVICE_TRANSITIONS[order.serviceStatus]],
+  allowedCommissionStatuses: [...COMMISSION_TRANSITIONS[order.commissionStatus]],
+  createdAt: order.createdAt.toISOString(),
+  updatedAt: order.updatedAt.toISOString(),
+});
+
+/** Text for the search box. Accounts are also stored without dashes, so both spellings match. */
+export const buildSearchText = (order: {
+  customer: Parameters<typeof customerName>[0];
+  accountNumber: string | null;
+  orderNumber: string | null;
+}): string =>
+  [
+    customerName(order.customer),
+    order.accountNumber,
+    order.accountNumber?.replaceAll('-', ''),
+    order.orderNumber,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .slice(0, 700);

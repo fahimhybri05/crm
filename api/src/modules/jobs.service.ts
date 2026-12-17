@@ -1,0 +1,88 @@
+import type { PrismaClient } from '@crm/db';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { SessionService } from '../auth/session.service.js';
+import { isUniqueViolation } from '../common/api-error.js';
+import { businessToday, toDate } from '../common/format.js';
+import { CONFIG, PRISMA } from '../common/tokens.js';
+import type { Config } from '../config.js';
+import { ImportProcessor } from '../imports/import-processor.js';
+import { Reconciler } from '../orders/reconciler.js';
+
+const LOCK_MS = 30 * 60 * 1000;
+const MAX_ATTEMPTS = 5;
+
+/** Background work. Several workers can run at once: each step is claimed in the database. */
+@Injectable()
+export class JobsService {
+  private readonly logger = new Logger(JobsService.name);
+
+  constructor(
+    @Inject(PRISMA) private readonly prisma: PrismaClient,
+    @Inject(CONFIG) private readonly config: Config,
+    @Inject(ImportProcessor) private readonly imports: ImportProcessor,
+    @Inject(Reconciler) private readonly reconciler: Reconciler,
+    @Inject(SessionService) private readonly sessions: SessionService,
+  ) {}
+
+  /** Does everything that is due now. */
+  async tick(): Promise<void> {
+    await this.daily('reconcile', async () => {
+      const result = await this.reconciler.checkAll();
+      this.logger.log(`Checked ${result.checked} orders, changed ${result.changed}`);
+    });
+    await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
+    while (await this.imports.runNext());
+  }
+
+  /** Runs a job once per business date, with up to five attempts. */
+  async daily(job: string, run: () => Promise<void>): Promise<boolean> {
+    const runDate = toDate(businessToday(this.config.businessTimeZone));
+    const now = new Date();
+    const lock = { lockedUntil: new Date(now.getTime() + LOCK_MS) };
+    const existing = await this.prisma.jobRun.findUnique({
+      where: { job_runDate: { job, runDate } },
+    });
+    if (existing?.finishedAt) return false;
+    if (!existing) {
+      try {
+        await this.prisma.jobRun.create({ data: { job, runDate, attempts: 1, ...lock } });
+      } catch (error) {
+        if (isUniqueViolation(error)) return false;
+        throw error;
+      }
+    } else {
+      const { count } = await this.prisma.jobRun.updateMany({
+        where: {
+          job,
+          runDate,
+          finishedAt: null,
+          attempts: { lt: MAX_ATTEMPTS },
+          lockedUntil: { lt: now },
+        },
+        data: { attempts: { increment: 1 }, ...lock },
+      });
+      if (count === 0) return false;
+    }
+    const where = { job_runDate: { job, runDate } };
+    const attempt = (existing?.attempts ?? 0) + 1;
+    try {
+      await run();
+      await this.prisma.jobRun.update({ where, data: { finishedAt: new Date(), error: null } });
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Job ${job} failed on attempt ${attempt} of ${MAX_ATTEMPTS}`,
+        error instanceof Error ? error.stack : error,
+      );
+      await this.prisma.jobRun.update({
+        where,
+        data: {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'Unknown error',
+          // Waits 1, 2, 4, then 8 minutes before the next attempt.
+          lockedUntil: new Date(Date.now() + 2 ** (attempt - 1) * 60_000),
+        },
+      });
+      return false;
+    }
+  }
+}

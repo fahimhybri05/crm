@@ -1,0 +1,312 @@
+'use client';
+
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@crm/contracts';
+import { PROVINCES } from '@crm/domain';
+import { Plus, Trash2 } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useState } from 'react';
+import {
+  useFieldArray,
+  useForm,
+  useWatch,
+  type FieldPath,
+  type UseFormRegister,
+} from 'react-hook-form';
+import { toast } from 'sonner';
+import type { z } from 'zod';
+import { Page, Panel } from '@/components/page';
+import { Button } from '@/components/ui/button';
+import { ErrorNotice, Notice } from '@/components/ui/feedback';
+import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
+import { ApiProblem, useAction, useApi } from '@/lib/api';
+import { formatDate } from '@/lib/format';
+import { useReferenceOptions } from '@/lib/reference';
+import { useSession } from '@/lib/session';
+
+const schema = api.orders.create.body;
+type Values = z.input<typeof schema>;
+
+const PROVINCE_OPTIONS: Option[] = PROVINCES.map((province) => [province, province]);
+const blankToUndefined = { setValueAs: (value: string) => value || undefined };
+
+export function NewOrderPage() {
+  const router = useRouter();
+  const { today } = useSession();
+  const customerId = useSearchParams().get('customer');
+  const [hasAddress, setHasAddress] = useState(true);
+  const { agents, sources, products } = useReferenceOptions({ activeOnly: true });
+  const knownCustomer = useApi(
+    api.customers.get,
+    { params: { id: customerId ?? '' } },
+    { enabled: customerId !== null },
+  );
+  // Fields that are not shown are not sent: the address is optional as a whole.
+  const { control, register, setError, getFieldState, formState, handleSubmit } = useForm<
+    Values,
+    unknown,
+    z.output<typeof schema>
+  >({
+    resolver: zodResolver(schema),
+    shouldUnregister: true,
+    defaultValues: {
+      status: 'booked',
+      saleDate: today,
+      lines: [{ productId: '', quantity: 1 }],
+      ...(customerId ? { customerId } : { customer: { type: 'person' } }),
+    },
+  });
+  const lines = useFieldArray({ control, name: 'lines' });
+  const [customerType, accountNumber, relatedOrderId] = useWatch({
+    control,
+    name: ['customer.type', 'accountNumber', 'relatedOrderId'],
+  });
+  const create = useAction(api.orders.create, ['orders', 'customers', 'exceptions'], (order) => {
+    toast.success('Order created');
+    router.push(`/orders/${order.id}`);
+  });
+  const error = (name: FieldPath<Values>) => getFieldState(name, formState).error?.message;
+  const text = (name: FieldPath<Values>, label: string) => ({
+    label,
+    error: error(name),
+    ...register(name, blankToUndefined),
+  });
+  const isDuplicate =
+    create.error instanceof ApiProblem && create.error.problem.code === 'duplicate_account';
+
+  const submit = handleSubmit((body) => {
+    create.mutate(
+      { request: { body } },
+      {
+        onError: (failure) => {
+          if (!(failure instanceof ApiProblem)) return;
+          for (const { path, message } of failure.problem.issues ?? []) {
+            const field = path === 'phone' ? 'customer.phone' : path;
+            setError(field as FieldPath<Values>, { message });
+          }
+        },
+      },
+    );
+  });
+
+  return (
+    <Page title="New order">
+      <form onSubmit={(event) => void submit(event)} className="grid max-w-4xl gap-5" noValidate>
+        <Panel title="Customer">
+          {customerId ? (
+            <p>
+              {knownCustomer.data?.name ?? 'Loading…'}
+              <input type="hidden" {...register('customerId')} />
+            </p>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SelectField
+                label="Type"
+                className="sm:col-span-2 sm:max-w-60"
+                options={[
+                  ['person', 'Person'],
+                  ['business', 'Business'],
+                ]}
+                {...register('customer.type')}
+              />
+              {customerType === 'business' ? (
+                <TextField
+                  key="legalName"
+                  className="sm:col-span-2"
+                  {...text('customer.legalName', 'Legal name')}
+                  error={error('customer.legalName') ?? error('customer.lastName')}
+                />
+              ) : (
+                <>
+                  <TextField key="first" {...text('customer.firstName', 'First name')} />
+                  <TextField key="last" {...text('customer.lastName', 'Last name')} />
+                </>
+              )}
+              <TextField type="tel" {...text('customer.phone', 'Phone')} />
+              <TextField type="email" {...text('customer.email', 'Email')} />
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Service address"
+          actions={
+            <Button variant="quiet" onClick={() => setHasAddress(!hasAddress)}>
+              {hasAddress ? 'Remove address' : 'Add address'}
+            </Button>
+          }
+        >
+          {hasAddress ? (
+            <div className="grid gap-4 sm:grid-cols-6">
+              <TextField className="sm:col-span-4" {...text('address.street', 'Street')} />
+              <TextField className="sm:col-span-2" {...text('address.unit', 'Unit')} />
+              <TextField className="sm:col-span-2" {...text('address.city', 'City')} />
+              <SelectField
+                className="sm:col-span-2"
+                empty="Choose"
+                options={PROVINCE_OPTIONS}
+                {...text('address.province', 'Province')}
+              />
+              <TextField
+                className="sm:col-span-2"
+                placeholder="A1A 1A1"
+                {...text('address.postalCode', 'Postal code')}
+              />
+            </div>
+          ) : (
+            <p className="text-muted">No address. You can add it later.</p>
+          )}
+        </Panel>
+
+        <Panel title="Sale">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <SelectField
+              label="Save as"
+              options={[
+                ['booked', 'Booked order'],
+                ['draft', 'Draft, contact details can follow'],
+              ]}
+              {...register('status')}
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <TextField type="date" {...text('saleDate', 'Sale date')} />
+              <TextField type="date" {...text('installDate', 'Install date')} />
+            </div>
+            <TextField placeholder="099-1234-5678" {...text('accountNumber', 'Account number')} />
+            <TextField
+              inputMode="numeric"
+              hint="13 digits. Keep the zeros at the start."
+              {...text('orderNumber', 'Order number')}
+            />
+            <SelectField
+              key={`agents-${agents.length}`}
+              empty="Choose"
+              options={agents}
+              {...text('agentId', 'Agent')}
+            />
+            <SelectField
+              key={`sources-${sources.length}`}
+              empty="Choose"
+              options={sources}
+              {...text('sourceId', 'Source')}
+            />
+            <TextField
+              hint="If it belongs to another agent, an admin decides who gets the credit."
+              {...text('portalLogin', 'Portal login used')}
+            />
+          </div>
+        </Panel>
+
+        <Panel
+          title="Products"
+          actions={
+            <Button variant="quiet" onClick={() => lines.append({ productId: '', quantity: 1 })}>
+              <Plus aria-hidden />
+              Add product
+            </Button>
+          }
+        >
+          <div className="grid gap-3">
+            {lines.fields.map((line, index) => (
+              <div key={line.id} className="flex items-start gap-3">
+                <SelectField
+                  className="min-w-0 flex-1"
+                  label={index === 0 ? 'Main product' : 'Add-on'}
+                  empty="Choose"
+                  options={products}
+                  error={error(`lines.${index}.productId`)}
+                  {...register(`lines.${index}.productId`)}
+                />
+                <TextField
+                  className="w-24"
+                  label="Quantity"
+                  type="number"
+                  min={1}
+                  error={error(`lines.${index}.quantity`)}
+                  {...register(`lines.${index}.quantity`, { valueAsNumber: true })}
+                />
+                <Button
+                  variant="quiet"
+                  className="mt-6.5"
+                  aria-label="Remove product"
+                  disabled={lines.fields.length === 1}
+                  onClick={() => lines.remove(index)}
+                >
+                  <Trash2 aria-hidden />
+                </Button>
+              </div>
+            ))}
+            <TextArea hint="Never write down a customer’s password." {...text('note', 'Note')} />
+          </div>
+        </Panel>
+
+        {(isDuplicate || relatedOrderId) && accountNumber && (
+          <LinkOrder
+            accountNumber={accountNumber}
+            isChosen={Boolean(relatedOrderId)}
+            linkError={error('linkType')}
+            register={register}
+          />
+        )}
+        {!isDuplicate && <ErrorNotice error={create.error} />}
+        <Button
+          type="submit"
+          variant="primary"
+          pending={create.isPending}
+          className="justify-self-start"
+        >
+          Create order
+        </Button>
+      </form>
+    </Page>
+  );
+}
+
+/** Shown when the account is already in use: the rules may allow this only for linked orders. */
+function LinkOrder({
+  accountNumber,
+  isChosen,
+  linkError,
+  register,
+}: {
+  accountNumber: string;
+  isChosen: boolean;
+  linkError: string | undefined;
+  register: UseFormRegister<Values>;
+}) {
+  const { data } = useApi(api.orders.list, { query: { search: accountNumber.trim() } });
+  const options: Option[] = (data?.items ?? []).map((order) => [
+    order.id,
+    `${order.customer.name}, sold ${formatDate(order.saleDate)}`,
+  ]);
+  return (
+    <Panel title="This account already has an order">
+      <div className="grid gap-4">
+        <Notice>
+          If this is a renewal or an add-on, link it to the earlier order. Otherwise check the
+          account number.
+        </Notice>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField
+            label="Earlier order"
+            empty="Choose"
+            options={options}
+            {...register('relatedOrderId', blankToUndefined)}
+          />
+          {isChosen && (
+            <SelectField
+              label="This order is"
+              empty="Choose"
+              error={linkError}
+              options={[
+                ['renewal', 'A renewal'],
+                ['add_on', 'An add-on'],
+              ]}
+              {...register('linkType', blankToUndefined)}
+            />
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}

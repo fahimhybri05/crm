@@ -1,0 +1,36 @@
+{
+  "name": "@crm/db",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": "./test/servers.ts"
+  },
+  "scripts": {
+    "generate": "node scripts/generate-mysql-schema.ts && prisma generate --schema prisma/postgresql/schema.prisma && prisma generate --schema prisma/mysql/schema.prisma",
+    "build": "tsc -p tsconfig.build.json",
+    "migration:new": "pnpm generate && node scripts/new-migration.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "node dist/seed-cli.js",
+    "db:backup": "node scripts/backup.ts",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput"
+  },
+  "dependencies": {
+    "@crm/domain": "workspace:*",
+    "@prisma/adapter-mariadb": "^7.10.1",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "16.16.0-beta.19",
+    "mysql-memory-server": "^1.18.0",
+    "prisma": "^7.10.1"
+  }
+}

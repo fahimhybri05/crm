@@ -1,0 +1,23 @@
+[Unit]
+Description=Sales CRM admin panel
+After=network-online.target crm-api.service
+Wants=network-online.target
+
+[Service]
+User=crm
+Group=crm
+WorkingDirectory=/srv/crm/admin
+Environment=NODE_ENV=production
+ExecStart=/srv/crm/node_modules/.bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
+Restart=always
+RestartSec=5
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Next.js keeps generated files here.
+ReadWritePaths=/srv/crm/admin/.next
+
+[Install]
+WantedBy=multi-user.target

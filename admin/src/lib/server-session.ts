@@ -1,0 +1,21 @@
+import 'server-only';
+import { cookies, headers } from 'next/headers';
+import type { Session } from './session';
+
+/** Reads the session on the server. Returns null for a visitor; throws when the API is down. */
+export async function readSession(): Promise<Session | null> {
+  const address = (await headers()).get('x-forwarded-for');
+  const response = await fetch(
+    `${process.env.API_URL ?? 'http://127.0.0.1:4000'}/api/v1/auth/session`,
+    {
+      headers: {
+        cookie: (await cookies()).toString(),
+        ...(address && { 'x-forwarded-for': address }),
+      },
+      cache: 'no-store',
+    },
+  );
+  if (response.status === 401) return null;
+  if (!response.ok) throw new Error(`The API answered ${response.status}`);
+  return (await response.json()) as Session;
+}

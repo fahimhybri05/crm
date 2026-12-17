@@ -1,0 +1,227 @@
+'use client';
+
+import { api, type ResponseOf } from '@crm/contracts';
+import type { ColumnDef } from '@tanstack/react-table';
+import { useState, type FormEvent } from 'react';
+import { toast } from 'sonner';
+import { DataTable } from '@/components/data-table';
+import { Page, Panel } from '@/components/page';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Empty, ErrorNotice, Notice, Tag } from '@/components/ui/feedback';
+import { CheckField, TextField } from '@/components/ui/field';
+import { useAction, useApi } from '@/lib/api';
+import { useSession } from '@/lib/session';
+import { usePages } from '@/lib/use-filters';
+import { RecordDialog } from './record-dialog';
+
+type User = ResponseOf<typeof api.users.list>['items'][number];
+
+const columns: ColumnDef<User>[] = [
+  {
+    id: 'name',
+    header: 'User',
+    cell: ({ row: { original: user } }) => (
+      <div>
+        <span className="font-semibold">{user.displayName}</span>{' '}
+        {!user.active && <Tag>Inactive</Tag>}
+        <div className="text-muted">{user.email}</div>
+      </div>
+    ),
+  },
+  { id: 'roles', header: 'Roles', cell: ({ row }) => <RoleNames codes={row.original.roles} /> },
+  {
+    id: 'twoFactor',
+    header: 'Two-factor',
+    cell: ({ row }) => (row.original.twoFactorEnabled ? <Tag tone="good">On</Tag> : <Tag>Off</Tag>),
+  },
+  {
+    id: 'actions',
+    header: () => <span className="sr-only">Actions</span>,
+    cell: ({ row }) => <Actions user={row.original} />,
+  },
+];
+
+function RoleNames({ codes }: { codes: string[] }) {
+  const { data } = useApi(api.users.roles);
+  return codes
+    .map((code) => data?.items.find((role) => role.code === code)?.name ?? code)
+    .join(', ');
+}
+
+function RoleChoices({ selected = [] }: { selected?: string[] }) {
+  const { data } = useApi(api.users.roles);
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 font-medium">Roles</legend>
+      {data?.items.map((role) => (
+        <CheckField
+          key={role.code}
+          name="roles"
+          value={role.code}
+          defaultChecked={selected.includes(role.code)}
+          label={role.requiresTwoFactor ? `${role.name} (needs two-factor)` : role.name}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
+function Actions({ user }: { user: User }) {
+  const { user: me } = useSession();
+  const isMe = user.id === me.id;
+  return (
+    <div className="flex justify-end">
+      {!isMe && <ResetButton user={user} />}
+      <RecordDialog
+        endpoint={api.users.update}
+        button="Edit"
+        title={`Edit ${user.displayName}`}
+        done="User saved"
+        save="Save changes"
+        version={user.version}
+        toRequest={(read, form) => ({
+          params: { id: user.id },
+          body: {
+            displayName: read('displayName'),
+            ...(!isMe && {
+              roles: form.getAll('roles').map(String),
+              active: form.has('active'),
+            }),
+          },
+        })}
+      >
+        <TextField label="Name" name="displayName" defaultValue={user.displayName} required />
+        {isMe ? (
+          <p className="text-muted">Another Super Admin must change your roles.</p>
+        ) : (
+          <>
+            <RoleChoices selected={user.roles} />
+            <CheckField label="Can sign in" name="active" defaultChecked={user.active} />
+          </>
+        )}
+      </RecordDialog>
+    </div>
+  );
+}
+
+function ResetButton({ user }: { user: User }) {
+  const [open, setOpen] = useState(false);
+  const reset = useAction(api.users.resetAccess, ['users']);
+  const close = () => {
+    setOpen(false);
+    reset.reset();
+  };
+  return (
+    <>
+      <Button variant="quiet" onClick={() => setOpen(true)}>
+        Reset access
+      </Button>
+      <Dialog
+        title={`Reset access for ${user.displayName}?`}
+        description="Their password and two-factor stop working at once, and they are signed out everywhere."
+        open={open}
+        onClose={close}
+      >
+        {reset.data ? (
+          <TemporaryPassword value={reset.data.temporaryPassword} onClose={close} />
+        ) : (
+          <>
+            <ErrorNotice error={reset.error} />
+            <Button
+              variant="danger"
+              pending={reset.isPending}
+              onClick={() => reset.mutate({ request: { params: { id: user.id } } })}
+            >
+              Reset access
+            </Button>
+          </>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+function TemporaryPassword({ value, onClose }: { value: string; onClose: () => void }) {
+  return (
+    <div className="grid gap-4">
+      <p
+        aria-label="Temporary password"
+        className="rounded-md bg-ground p-4 text-center text-xl font-semibold select-all"
+      >
+        {value}
+      </p>
+      <Notice>
+        Give this temporary password to the user in a safe way. It is not shown again, and they must
+        change it when they sign in.
+      </Notice>
+      <Button onClick={onClose}>Done</Button>
+    </div>
+  );
+}
+
+function AddUser() {
+  const [open, setOpen] = useState(false);
+  const create = useAction(api.users.create, ['users'], () => {
+    toast.success('User added');
+  });
+  const close = () => {
+    setOpen(false);
+    create.reset();
+  };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    create.mutate({
+      request: {
+        body: {
+          email: String(form.get('email')),
+          displayName: String(form.get('displayName')),
+          roles: form.getAll('roles').map(String),
+        },
+      },
+    });
+  };
+  return (
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)}>
+        Add user
+      </Button>
+      <Dialog title="Add a user" open={open} onClose={close}>
+        {create.data ? (
+          <TemporaryPassword value={create.data.temporaryPassword} onClose={close} />
+        ) : (
+          <form className="grid gap-4" onSubmit={submit}>
+            <TextField label="Name" name="displayName" required />
+            <TextField label="Email" name="email" type="email" required />
+            <RoleChoices />
+            <ErrorNotice error={create.error} />
+            <Button type="submit" variant="primary" pending={create.isPending}>
+              Add user
+            </Button>
+          </form>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+export function UsersPage() {
+  const pages = usePages('');
+  const query = useApi(api.users.list, {
+    query: { ...(pages.cursor && { cursor: pages.cursor }) },
+  });
+  return (
+    <Page title="Users" actions={<AddUser />}>
+      <Panel flush>
+        <DataTable
+          label="Users"
+          query={query}
+          columns={columns}
+          pages={pages}
+          empty={<Empty title="No users" />}
+        />
+      </Panel>
+    </Page>
+  );
+}

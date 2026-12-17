@@ -1,0 +1,43 @@
+{
+  "name": "crm",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^22.12.0",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "dev": "turbo run dev dev:server dev:worker",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "test:e2e": "turbo run build && pnpm --filter @crm/admin test:e2e",
+    "typecheck": "turbo run typecheck",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "db:migrate": "pnpm --filter @crm/db db:migrate",
+    "db:deploy": "pnpm --filter @crm/db db:deploy",
+    "db:seed": "turbo run build --filter=@crm/db && pnpm --filter @crm/db db:seed",
+    "db:backup": "pnpm --filter @crm/db db:backup",
+    "create-admin": "pnpm --filter @crm/api create-admin",
+    "docs:api": "turbo run build --filter=@crm/contracts --output-logs=errors-only && pnpm --filter @crm/api run docs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "prettier": "^3.10.3",
+    "turbo": "^2.11.14",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

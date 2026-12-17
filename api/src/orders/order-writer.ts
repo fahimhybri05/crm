@@ -1,0 +1,507 @@
+import type { api, RequestOf } from '@crm/contracts';
+import type { Prisma, PrismaClient } from '@crm/db';
+import {
+  commissionAfterService,
+  isWirelineOrderNumber,
+  looksLikeCredentials,
+  missingBookingContact,
+  normalizePhone,
+  transitionCommission,
+  transitionService,
+  type BusinessPolicy,
+  type Override,
+  type Result,
+  type TransitionError,
+} from '@crm/domain';
+import { Inject, Injectable } from '@nestjs/common';
+import { can, SYSTEM_ACTOR, type Actor } from '../common/actor.js';
+import { ApiError, invalid } from '../common/api-error.js';
+import { audit, changes } from '../common/audit.js';
+import { toDate, toIsoDate } from '../common/format.js';
+import { PolicyService, type Today } from '../common/policy.service.js';
+import { PRISMA } from '../common/tokens.js';
+import { claimAccount } from './accounts.js';
+import { buildSearchText, type OrderDetail } from './order-view.js';
+import { OrderReader } from './order-reader.js';
+import { Reconciler } from './reconciler.js';
+import { setCommission, setService, updateOrder } from './status-writer.js';
+
+type CreateInput = RequestOf<typeof api.orders.create>['body'];
+type UpdateInput = RequestOf<typeof api.orders.update>['body'];
+type TransitionInput = RequestOf<typeof api.orders.transition>['body'];
+type PayoutInput = RequestOf<typeof api.orders.recordPayout>['body'];
+
+const CLOCK_SKEW_MS = 60_000;
+
+export function toPhone(input: string): string {
+  const phone = normalizePhone(input);
+  if (!phone.ok) throw invalid('phone', 'The phone number is not valid');
+  return phone.value;
+}
+
+function toOrderNumber(input: string): string {
+  if (!isWirelineOrderNumber(input)) throw invalid('orderNumber', 'Use exactly 13 digits');
+  return input;
+}
+
+function occurredAt(input: string | undefined): Date {
+  const date = input ? new Date(input) : new Date();
+  if (date.getTime() > Date.now() + CLOCK_SKEW_MS) {
+    throw invalid('occurredAt', 'The time cannot be in the future');
+  }
+  return date;
+}
+
+function accept<T>(result: Result<T, TransitionError>): T {
+  if (result.ok) return result.value;
+  switch (result.error) {
+    case 'override_not_permitted':
+      throw new ApiError('forbidden', 'This needs the permission "orders.override".');
+    case 'override_reason_required':
+      throw new ApiError('override_reason_required');
+    case 'same_status':
+    case 'not_allowed':
+      throw new ApiError('transition_not_allowed');
+  }
+}
+
+@Injectable()
+export class OrderWriter {
+  constructor(
+    @Inject(PRISMA) private readonly prisma: PrismaClient,
+    @Inject(PolicyService) private readonly policies: PolicyService,
+    @Inject(OrderReader) private readonly reader: OrderReader,
+    @Inject(Reconciler) private readonly reconciler: Reconciler,
+  ) {}
+
+  create(input: CreateInput, actor: Actor, key: string): Promise<OrderDetail> {
+    const idempotencyKey = `create:${actor.userId}:${key}`;
+    return this.once(
+      async () => {
+        const event = await this.prisma.serviceEvent.findUnique({ where: { idempotencyKey } });
+        return event && this.reader.get(event.orderId);
+      },
+      () => this.createOrder(input, actor, idempotencyKey),
+    );
+  }
+
+  private createOrder(input: CreateInput, actor: Actor, idempotencyKey: string) {
+    return this.change(async (tx, { policy, today }) => {
+      const createdById = actor.userId;
+      const { config } = policy;
+      await this.checkReferences(tx, input);
+      const customer = await this.resolveCustomer(tx, input, actor);
+      if (input.status === 'booked') this.requireContact(customer, config);
+      const account = input.accountNumber
+        ? await claimAccount(tx, {
+            number: input.accountNumber,
+            relatedOrderId: input.relatedOrderId,
+            actorId: createdById,
+            policy: config,
+          })
+        : null;
+      const address =
+        input.address &&
+        (await tx.address.create({
+          data: addressData(input.address, customer.id, createdById),
+          select: { id: true },
+        }));
+      const orderNumber = input.orderNumber ? toOrderNumber(input.orderNumber) : null;
+      const order = await tx.order.create({
+        data: {
+          customerId: customer.id,
+          serviceAddressId: address?.id ?? null,
+          accountId: account?.id ?? null,
+          agentId: input.agentId,
+          sourceId: input.sourceId,
+          relatedOrderId: input.relatedOrderId ?? null,
+          linkType: input.linkType ?? null,
+          isRenewal: input.linkType === 'renewal',
+          orderNumber,
+          saleDate: toDate(input.saleDate),
+          installDate: input.installDate ? toDate(input.installDate) : null,
+          serviceStatus: input.status,
+          attributionRule: input.attributionRule,
+          portalLogin: input.portalLogin ?? null,
+          searchText: buildSearchText({
+            customer,
+            accountNumber: input.accountNumber?.toUpperCase() ?? null,
+            orderNumber,
+          }),
+          createdById,
+          lines: {
+            create: input.lines.map((line, index) => ({
+              productId: line.productId,
+              quantity: line.quantity,
+              monthlyPriceCents: line.monthlyPriceCents ?? null,
+              isBase: index === 0,
+              createdById,
+            })),
+          },
+          serviceEvents: {
+            create: {
+              toStatus: input.status,
+              occurredAt: new Date(),
+              origin: 'user',
+              policyVersion: policy.version,
+              idempotencyKey,
+              createdById,
+            },
+          },
+        },
+        select: { id: true },
+      });
+      if (input.note) await this.insertNote(tx, order.id, input.note, actor);
+      await this.flagSharedAccount(tx, order.id, account);
+      await audit(tx, actor, 'order.created', 'order', order.id, { status: input.status });
+      await this.reconciler.checkOrder(tx, order.id, policy, today);
+      return order.id;
+    });
+  }
+
+  update(id: string, input: UpdateInput, version: number, actor: Actor): Promise<OrderDetail> {
+    return this.change(async (tx, { policy, today }) => {
+      const order = await tx.order.findFirst({
+        where: { id, deletedAt: null },
+        include: { customer: true, account: true },
+      });
+      if (!order) throw new ApiError('not_found');
+      if (order.version !== version) throw new ApiError('version_conflict');
+      await this.checkReferences(tx, input);
+
+      const saleDate = input.saleDate ?? toIsoDate(order.saleDate);
+      const installDate =
+        input.installDate === undefined
+          ? order.installDate && toIsoDate(order.installDate)
+          : input.installDate;
+      if (installDate && installDate < saleDate) {
+        throw invalid('installDate', 'The install date cannot be before the sale date');
+      }
+      if (!installDate && ['scheduled', 'installed'].includes(order.serviceStatus)) {
+        if (input.installDate === null) throw new ApiError('install_date_required');
+      }
+      const relatedOrderId =
+        input.relatedOrderId === undefined ? order.relatedOrderId : input.relatedOrderId;
+      const linkType = input.linkType === undefined ? order.linkType : input.linkType;
+      if (Boolean(relatedOrderId) !== Boolean(linkType)) {
+        throw invalid('linkType', 'relatedOrderId and linkType go together');
+      }
+      if (relatedOrderId === id) throw invalid('relatedOrderId', 'An order cannot link to itself');
+
+      const accountNumber =
+        input.accountNumber === undefined ? order.account?.number : input.accountNumber;
+      const recheckAccount =
+        input.accountNumber !== undefined || input.relatedOrderId !== undefined;
+      const account =
+        accountNumber && recheckAccount
+          ? await claimAccount(tx, {
+              number: accountNumber,
+              orderId: id,
+              relatedOrderId,
+              actorId: actor.userId,
+              policy: policy.config,
+            })
+          : null;
+      const address =
+        input.address &&
+        (await tx.address.create({
+          data: addressData(input.address, order.customerId, actor.userId),
+          select: { id: true },
+        }));
+      const orderNumber =
+        input.orderNumber === undefined
+          ? order.orderNumber
+          : input.orderNumber && toOrderNumber(input.orderNumber);
+
+      const data = {
+        saleDate: toDate(saleDate),
+        installDate: installDate ? toDate(installDate) : null,
+        orderNumber,
+        sourceId: input.sourceId ?? order.sourceId,
+        agentId: input.agentId ?? order.agentId,
+        attributionRule:
+          input.agentId || input.confirmAgent ? ('manual' as const) : order.attributionRule,
+        isRenewal: input.isRenewal ?? order.isRenewal,
+        relatedOrderId,
+        linkType,
+        accountId: recheckAccount ? (account?.id ?? null) : order.accountId,
+        serviceAddressId: address?.id ?? order.serviceAddressId,
+      };
+      await updateOrder(tx, order, {
+        ...data,
+        searchText: buildSearchText({
+          customer: order.customer,
+          accountNumber: accountNumber?.toUpperCase() ?? null,
+          orderNumber,
+        }),
+      });
+      await this.flagSharedAccount(tx, id, account);
+      await audit(tx, actor, 'order.updated', 'order', id, changes(order, data));
+      await this.reconciler.checkOrder(tx, id, policy, today);
+      return id;
+    });
+  }
+
+  transition(id: string, input: TransitionInput, actor: Actor, key: string): Promise<OrderDetail> {
+    const idempotencyKey = `service:${actor.userId}:${key}`;
+    return this.once(
+      async () => {
+        const event = await this.prisma.serviceEvent.findUnique({ where: { idempotencyKey } });
+        if (!event) return null;
+        if (event.orderId !== id || event.toStatus !== input.to) {
+          throw new ApiError('idempotency_key_reused');
+        }
+        return this.reader.get(id);
+      },
+      () =>
+        this.change(async (tx, { policy, today }) => {
+          const order = await tx.order.findFirst({
+            where: { id, deletedAt: null },
+            include: { customer: true },
+          });
+          if (!order) throw new ApiError('not_found');
+          const { forced } = accept(
+            transitionService(order.serviceStatus, input.to, this.override(input, actor)),
+          );
+          if (input.to === 'booked') this.requireContact(order.customer, policy.config);
+          const installDate =
+            input.installDate ?? (order.installDate && toIsoDate(order.installDate));
+          if (['scheduled', 'installed'].includes(input.to) && !installDate) {
+            throw new ApiError('install_date_required');
+          }
+          if (installDate && installDate < toIsoDate(order.saleDate)) {
+            throw invalid('installDate', 'The install date cannot be before the sale date');
+          }
+          if (input.to === 'installed' && installDate && installDate > today) {
+            throw invalid('installDate', 'An installed order cannot have a future install date');
+          }
+          const details = {
+            actorId: actor.userId,
+            policyVersion: policy.version,
+            origin: 'user' as const,
+            occurredAt: occurredAt(input.occurredAt),
+            reason: input.reason ?? null,
+          };
+          const version = await setService(
+            tx,
+            order,
+            input.to,
+            { ...details, forced, idempotencyKey },
+            { installDate: installDate ? toDate(installDate) : null },
+          );
+          const commission = commissionAfterService(input.to, order.commissionStatus);
+          if (commission !== order.commissionStatus) {
+            await setCommission(tx, { ...order, version }, commission, {
+              ...details,
+              origin: 'system',
+              reason: `The order is ${input.to}`,
+            });
+          }
+          await audit(tx, actor, forced ? 'order.status_forced' : 'order.status', 'order', id, {
+            from: order.serviceStatus,
+            to: input.to,
+            ...(input.reason && { reason: input.reason }),
+          });
+          await this.reconciler.checkOrder(tx, id, policy, today);
+          return id;
+        }),
+    );
+  }
+
+  recordPayout(id: string, input: PayoutInput, actor: Actor, key: string): Promise<OrderDetail> {
+    const idempotencyKey = `payout:${actor.userId}:${key}`;
+    return this.once(
+      async () => {
+        const event = await this.prisma.payoutEvent.findUnique({ where: { idempotencyKey } });
+        if (!event) return null;
+        const amount = event.amountCents === null ? undefined : Number(event.amountCents);
+        if (event.orderId !== id || event.toStatus !== input.to || amount !== input.amountCents) {
+          throw new ApiError('idempotency_key_reused');
+        }
+        return this.reader.get(id);
+      },
+      () =>
+        this.change(async (tx, { policy, today }) => {
+          const order = await tx.order.findFirst({ where: { id, deletedAt: null } });
+          if (!order) throw new ApiError('not_found');
+          const { forced } = accept(
+            transitionCommission(order.commissionStatus, input.to, this.override(input, actor)),
+          );
+          await setCommission(tx, order, input.to, {
+            actorId: actor.userId,
+            policyVersion: policy.version,
+            origin: 'user',
+            occurredAt: occurredAt(input.occurredAt),
+            reason: input.reason ?? null,
+            forced,
+            idempotencyKey,
+            amountCents: input.amountCents ?? null,
+            payPeriod: input.payPeriod ?? null,
+            reference: input.reference ?? null,
+          });
+          await audit(tx, actor, forced ? 'payout.forced' : 'payout.recorded', 'order', id, {
+            from: order.commissionStatus,
+            to: input.to,
+            ...(input.amountCents !== undefined && { amountCents: input.amountCents }),
+            ...(input.reason && { reason: input.reason }),
+          });
+          await this.reconciler.checkOrder(tx, id, policy, today);
+          return id;
+        }),
+    );
+  }
+
+  async addNote(orderId: string, body: string, actor: Actor): Promise<{ id: string }> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!order) throw new ApiError('not_found');
+      const id = await this.insertNote(tx, orderId, body, actor);
+      await audit(tx, actor, 'note.created', 'order', orderId, { noteId: id });
+      return { id };
+    });
+  }
+
+  private async insertNote(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    body: string,
+    actor: Actor,
+  ): Promise<string> {
+    if (looksLikeCredentials(body)) {
+      throw invalid('note', 'Do not store a customer’s sign-in details');
+    }
+    const note = await tx.note.create({ data: { orderId, body, createdById: actor.userId } });
+    return note.id;
+  }
+
+  /** Runs a change in one transaction, then returns the order as it is afterwards. */
+  private async change(
+    work: (tx: Prisma.TransactionClient, context: Today) => Promise<string>,
+  ): Promise<OrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const id = await work(tx, await this.policies.current(tx));
+      return this.reader.get(id, tx);
+    });
+  }
+
+  /** Returns the earlier result when the same key was used before, also when two calls race. */
+  private async once(
+    findEarlier: () => Promise<OrderDetail | null>,
+    run: () => Promise<OrderDetail>,
+  ): Promise<OrderDetail> {
+    const earlier = await findEarlier();
+    if (earlier) return earlier;
+    try {
+      return await run();
+    } catch (error) {
+      const finished = await findEarlier();
+      if (finished) return finished;
+      throw error;
+    }
+  }
+
+  private override(
+    input: { force: boolean; reason?: string | undefined },
+    actor: Actor,
+  ): Override | undefined {
+    if (!input.force) return undefined;
+    return { permitted: can(actor, 'orders.override'), reason: input.reason ?? '' };
+  }
+
+  private requireContact(
+    customer: { phone: string | null; email: string | null },
+    policy: BusinessPolicy,
+  ): void {
+    const missing = missingBookingContact(customer, policy);
+    if (missing.length > 0) {
+      throw new ApiError(
+        'contact_required',
+        undefined,
+        missing.map((path) => ({ path, message: 'Required before booking' })),
+      );
+    }
+  }
+
+  private async resolveCustomer(tx: Prisma.TransactionClient, input: CreateInput, actor: Actor) {
+    if (input.customerId) {
+      const customer = await tx.customer.findFirst({
+        where: { id: input.customerId, deletedAt: null },
+      });
+      if (!customer) throw new ApiError('invalid_reference', 'The customer does not exist.');
+      return customer;
+    }
+    if (!input.customer) throw invalid('customer', 'Send either customerId or customer');
+    const { type, firstName, lastName, legalName, phone, email } = input.customer;
+    return tx.customer.create({
+      data: {
+        type,
+        firstName: type === 'person' ? (firstName ?? null) : null,
+        lastName: type === 'person' ? (lastName ?? null) : null,
+        legalName: type === 'business' ? (legalName ?? null) : null,
+        phone: phone ? toPhone(phone) : null,
+        email: email?.toLowerCase() ?? null,
+        createdById: actor.userId,
+      },
+    });
+  }
+
+  private async checkReferences(
+    tx: Prisma.TransactionClient,
+    input: {
+      agentId?: string | undefined;
+      sourceId?: string | undefined;
+      relatedOrderId?: string | null | undefined;
+      lines?: { productId: string }[];
+    },
+  ): Promise<void> {
+    const usable = { active: true, deletedAt: null };
+    const require = (found: unknown, name: string) => {
+      if (!found) throw new ApiError('invalid_reference', `The ${name} does not exist or is off.`);
+    };
+    if (input.agentId) {
+      require(await tx.agent.findFirst({ where: { id: input.agentId, ...usable } }), 'agent');
+    }
+    if (input.sourceId) {
+      const where = { id: input.sourceId, ...usable };
+      require(await tx.leadSource.findFirst({ where }), 'lead source');
+    }
+    if (input.relatedOrderId) {
+      const where = { id: input.relatedOrderId, deletedAt: null };
+      require(await tx.order.findFirst({ where, select: { id: true } }), 'related order');
+    }
+    if (input.lines) {
+      const ids = [...new Set(input.lines.map((line) => line.productId))];
+      const count = await tx.product.count({ where: { id: { in: ids }, ...usable } });
+      require(count === ids.length, 'product');
+    }
+  }
+
+  private async flagSharedAccount(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    account: { warn: boolean } | null,
+  ): Promise<void> {
+    if (!account?.warn) return;
+    await tx.orderException.createMany({
+      data: [{ orderId, ruleCode: 'R7', severity: 'warning', createdById: SYSTEM_ACTOR.userId }],
+      skipDuplicates: true,
+    });
+  }
+}
+
+const addressData = (
+  address: NonNullable<CreateInput['address']>,
+  customerId: string,
+  createdById: string,
+) => ({
+  ...address,
+  unit: address.unit ?? null,
+  customerId,
+  createdById,
+  rawText: [address.unit, address.street, address.city, `${address.province} ${address.postalCode}`]
+    .filter(Boolean)
+    .join(', '),
+});

@@ -1,0 +1,104 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Service is blue and commission is orange everywhere, like the first two wire pairs of a cable. */
+:root {
+  color-scheme: light;
+  --ground: #f2f5f9;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --ink: #14233a;
+  --muted: #55657c;
+  --line: #d9e1eb;
+  --primary: #1b56a8;
+  --on-primary: #ffffff;
+  --selected: #e5eefa;
+  --service: #257de0;
+  --commission: #f47230;
+  --good: #0b7a1c;
+  --warning: #8f5a00;
+  --critical: #c22f30;
+  --good-wash: #e3f5e5;
+  --warning-wash: #fdf0d5;
+  --critical-wash: #fce8e8;
+}
+.dark {
+  color-scheme: dark;
+  --ground: #0f1620;
+  --surface: #17202c;
+  --raised: #1e2937;
+  --ink: #e7edf5;
+  --muted: #9aa8bb;
+  --line: #2b3848;
+  --primary: #7bb2f3;
+  --on-primary: #0f1620;
+  --selected: #1f3350;
+  --service: #338ced;
+  --commission: #e76624;
+  --good: #58cd68;
+  --warning: #f0b34a;
+  --critical: #f08384;
+  --good-wash: #17321d;
+  --warning-wash: #3a2c10;
+  --critical-wash: #3e1f22;
+}
+
+@theme inline {
+  --font-sans: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-selected: var(--selected);
+  --color-service: var(--service);
+  --color-commission: var(--commission);
+  --color-good: var(--good);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-good-wash: var(--good-wash);
+  --color-warning-wash: var(--warning-wash);
+  --color-critical-wash: var(--critical-wash);
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+  h1 {
+    font-size: 1.625rem;
+    line-height: 1.2;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+  }
+  h2 {
+    font-size: 1.0625rem;
+    font-weight: 650;
+  }
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Sales CRM database backup
+
+[Service]
+Type=oneshot
+User=crm
+Group=crm
+WorkingDirectory=/srv/crm/packages/db
+# Optional: BACKUP_DATABASE_URL and BACKUP_KEEP_DAYS.
+EnvironmentFile=-/etc/crm-backup.env
+ExecStart=/srv/crm/node_modules/.bin/node scripts/backup.ts /var/backups/crm
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/crm

@@ -1,0 +1,58 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { ChangePasswordForm } from '@/components/change-password-form';
+import { Page, Panel } from '@/components/page';
+import { TwoFactorSetup } from '@/components/two-factor-setup';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { useSession } from '@/lib/session';
+
+export function AccountPage() {
+  const router = useRouter();
+  const { user, twoFactorEnabled } = useSession();
+  const [isSettingUp, setSettingUp] = useState(false);
+  const [changes, setChanges] = useState(0);
+  return (
+    <Page title="Your account" about={`${user.displayName}, ${user.email}`}>
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <Panel title="Password">
+          <ChangePasswordForm
+            key={changes}
+            onDone={() => {
+              setChanges(changes + 1);
+              toast.success('Password changed. Other sessions are signed out.');
+            }}
+          />
+        </Panel>
+        <Panel title="Two-factor sign-in">
+          {twoFactorEnabled ? (
+            <p>
+              On. If you lose your phone and your recovery codes, ask a Super Admin to reset your
+              access.
+            </p>
+          ) : (
+            <div className="grid justify-items-start gap-3">
+              <p>
+                Off. A code from your phone protects the account if someone learns your password.
+              </p>
+              <Button variant="primary" onClick={() => setSettingUp(true)}>
+                Turn on two-factor
+              </Button>
+            </div>
+          )}
+        </Panel>
+      </div>
+      <Dialog title="Turn on two-factor" open={isSettingUp} onClose={() => setSettingUp(false)}>
+        <TwoFactorSetup
+          onDone={() => {
+            setSettingUp(false);
+            router.refresh();
+          }}
+        />
+      </Dialog>
+    </Page>
+  );
+}

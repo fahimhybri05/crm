@@ -1,0 +1,626 @@
+// The only schema to edit. Run `pnpm --filter @crm/db generate` to update the MySQL version.
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../../src/generated/postgresql"
+  moduleFormat    = "esm"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ServiceStatus {
+  draft
+  booked
+  scheduled
+  installed
+  cancelled
+  disconnected
+
+  @@map("service_status")
+}
+
+enum CommissionStatus {
+  not_due
+  expected
+  paid
+  missing
+  disputed
+  clawed_back
+  void
+
+  @@map("commission_status")
+}
+
+enum AccountType {
+  wireline
+  business
+  ban_5g
+  other
+
+  @@map("account_type")
+}
+
+enum CustomerType {
+  person
+  business
+
+  @@map("customer_type")
+}
+
+enum AttributionRule {
+  folder
+  oasys_login
+  manual
+
+  @@map("attribution_rule")
+}
+
+enum OrderLink {
+  renewal
+  add_on
+
+  @@map("order_link")
+}
+
+enum EventOrigin {
+  user
+  system
+  import
+  legacy_import
+
+  @@map("event_origin")
+}
+
+enum ImportStatus {
+  uploaded
+  parsed
+  previewed
+  committing
+  committed
+  failed
+  rolled_back
+
+  @@map("import_status")
+}
+
+enum ImportRowStatus {
+  pending
+  valid
+  warning
+  error
+  committed
+
+  @@map("import_row_status")
+}
+
+enum ExceptionSeverity {
+  info
+  warning
+  error
+
+  @@map("exception_severity")
+}
+
+enum ExceptionStatus {
+  open
+  in_progress
+  resolved
+  ignored
+
+  @@map("exception_status")
+}
+
+model User {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  email              String
+  displayName        String           @map("display_name")
+  /// Null for the system user, which cannot sign in.
+  passwordHash       String?          @map("password_hash")
+  active             Boolean          @default(true)
+  roles              UserRole[]
+  assignedExceptions OrderException[]
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  createdById        String?          @map("created_by") @db.Uuid
+  version            Int              @default(1)
+
+  mustChangePassword Boolean        @default(false) @map("must_change_password")
+  /// Encrypted with APP_SECRET.
+  totpSecret         String?        @map("totp_secret") @db.Text
+  totpEnabledAt      DateTime?      @map("totp_enabled_at") @db.Timestamptz(3)
+  /// Last accepted time step, so that a code works only once.
+  totpLastStep       Int?           @map("totp_last_step")
+  failedSignIns      Int            @default(0) @map("failed_sign_ins")
+  lockedUntil        DateTime?      @map("locked_until") @db.Timestamptz(3)
+  sessions           Session[]
+  recoveryCodes      RecoveryCode[]
+  notes              Note[]
+
+  @@map("users")
+}
+
+model Role {
+  id                String  @id @default(uuid(7)) @db.Uuid
+  code              String  @unique
+  name              String
+  requiresTwoFactor Boolean @default(false) @map("requires_two_factor")
+
+  permissions RolePermission[]
+  users       UserRole[]
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  createdById String           @map("created_by") @db.Uuid
+  version     Int              @default(1)
+
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId     String @map("role_id") @db.Uuid
+  role       Role   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission String
+
+  @@id([roleId, permission])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  roleId String @map("role_id") @db.Uuid
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+/// Append-only. Holds the business decisions that may change; see docs/adr/0001.
+model PolicyVersion {
+  version       Int            @id
+  effectiveFrom DateTime       @map("effective_from") @db.Date
+  config        Json
+  reason        String         @db.Text
+  serviceEvents ServiceEvent[]
+  payoutEvents  PayoutEvent[]
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById   String         @map("created_by") @db.Uuid
+
+  @@index([effectiveFrom])
+  @@map("policy_versions")
+}
+
+model Agent {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  code        String       @unique
+  displayName String       @map("display_name")
+  team        String?
+  active      Boolean      @default(true)
+  aliases     AgentAlias[]
+  orders      Order[]
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?    @map("deleted_at") @db.Timestamptz(3)
+  createdById String       @map("created_by") @db.Uuid
+  version     Int          @default(1)
+
+  @@map("agents")
+}
+
+model AgentAlias {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  agentId     String    @map("agent_id") @db.Uuid
+  agent       Agent     @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  system      String
+  /// Stored in lower case.
+  alias       String
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById String    @map("created_by") @db.Uuid
+  version     Int       @default(1)
+
+  @@unique([system, alias])
+  @@index([agentId])
+  @@map("agent_aliases")
+}
+
+model LeadSource {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  code        String    @unique
+  name        String
+  active      Boolean   @default(true)
+  orders      Order[]
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById String    @map("created_by") @db.Uuid
+  version     Int       @default(1)
+
+  @@map("lead_sources")
+}
+
+model Product {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  code        String         @unique
+  name        String
+  category    String
+  speedMbps   Int?           @map("speed_mbps")
+  active      Boolean        @default(true)
+  aliases     ProductAlias[]
+  orderLines  OrderLine[]
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz(3)
+  createdById String         @map("created_by") @db.Uuid
+  version     Int            @default(1)
+
+  @@map("products")
+}
+
+model ProductAlias {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  productId   String    @map("product_id") @db.Uuid
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  /// Stored in upper case.
+  alias       String    @unique
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById String    @map("created_by") @db.Uuid
+  version     Int       @default(1)
+
+  @@index([productId])
+  @@map("product_aliases")
+}
+
+model Customer {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  type        CustomerType
+  firstName   String?      @map("first_name")
+  lastName    String?      @map("last_name")
+  legalName   String?      @map("legal_name")
+  phone       String?
+  email       String?
+  addresses   Address[]
+  orders      Order[]
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?    @map("deleted_at") @db.Timestamptz(3)
+  createdById String       @map("created_by") @db.Uuid
+  version     Int          @default(1)
+
+  @@index([phone])
+  @@index([email])
+  @@map("customers")
+}
+
+model Address {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  customerId  String    @map("customer_id") @db.Uuid
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  unit        String?
+  street      String?
+  city        String?
+  province    String?   @db.Char(2)
+  postalCode  String?   @map("postal_code")
+  rawText     String    @map("raw_text") @db.Text
+  orders      Order[]
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById String    @map("created_by") @db.Uuid
+  version     Int       @default(1)
+
+  @@index([customerId])
+  @@index([postalCode])
+  @@map("addresses")
+}
+
+model Account {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  provider    String      @default("rogers")
+  number      String
+  type        AccountType
+  orders      Order[]
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdById String      @map("created_by") @db.Uuid
+  version     Int         @default(1)
+
+  @@unique([provider, number])
+  @@map("accounts")
+}
+
+model Order {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  customerId       String           @map("customer_id") @db.Uuid
+  customer         Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  serviceAddressId String?          @map("service_address_id") @db.Uuid
+  serviceAddress   Address?         @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict)
+  accountId        String?          @map("account_id") @db.Uuid
+  account          Account?         @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  agentId          String           @map("agent_id") @db.Uuid
+  agent            Agent            @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  sourceId         String           @map("source_id") @db.Uuid
+  source           LeadSource       @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  relatedOrderId   String?          @map("related_order_id") @db.Uuid
+  relatedOrder     Order?           @relation("OrderLinks", fields: [relatedOrderId], references: [id], onDelete: Restrict)
+  relatedOrders    Order[]          @relation("OrderLinks")
+  linkType         OrderLink?       @map("link_type")
+  importRowId      String?          @map("import_row_id") @db.Uuid
+  importRow        ImportRow?       @relation(fields: [importRowId], references: [id], onDelete: Restrict)
+  provider         String           @default("rogers")
+  orderNumber      String?          @map("order_number")
+  saleDate         DateTime         @map("sale_date") @db.Date
+  installDate      DateTime?        @map("install_date") @db.Date
+  /// Projection of the latest service event.
+  serviceStatus    ServiceStatus    @default(draft) @map("service_status")
+  /// Projection of the latest payout event.
+  commissionStatus CommissionStatus @default(not_due) @map("commission_status")
+  isRenewal        Boolean          @default(false) @map("is_renewal")
+  refFlag          Boolean?         @map("ref_flag")
+  attributionRule  AttributionRule  @map("attribution_rule")
+  portalLogin      String?          @map("portal_login")
+  notes            Note[]
+  /// Lower-case text for the search box: name, account and order number.
+  searchText       String           @default("") @map("search_text") @db.VarChar(700)
+
+  lines         OrderLine[]
+  serviceEvents ServiceEvent[]
+  payoutEvents  PayoutEvent[]
+  exceptions    OrderException[]
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt     DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  createdById   String           @map("created_by") @db.Uuid
+  version       Int              @default(1)
+
+  @@index([customerId])
+  @@index([serviceAddressId])
+  @@index([accountId])
+  @@index([agentId, saleDate])
+  @@index([sourceId])
+  @@index([relatedOrderId])
+  @@index([importRowId])
+  @@index([saleDate])
+  @@index([provider, orderNumber])
+  @@index([serviceStatus, installDate])
+  @@index([commissionStatus, installDate], where: raw("commission_status = ANY (ARRAY['missing'::commission_status, 'disputed'::commission_status])"))
+  @@map("orders")
+}
+
+model OrderLine {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  orderId           String    @map("order_id") @db.Uuid
+  order             Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  productId         String    @map("product_id") @db.Uuid
+  product           Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity          Int       @default(1)
+  isBase            Boolean   @map("is_base")
+  monthlyPriceCents BigInt?   @map("monthly_price_cents")
+  currency          String    @default("CAD") @db.Char(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById       String    @map("created_by") @db.Uuid
+  version           Int       @default(1)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_lines")
+}
+
+model ServiceEvent {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  orderId        String         @map("order_id") @db.Uuid
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  fromStatus     ServiceStatus? @map("from_status")
+  toStatus       ServiceStatus  @map("to_status")
+  occurredAt     DateTime       @map("occurred_at") @db.Timestamptz(3)
+  origin         EventOrigin
+  forced         Boolean        @default(false)
+  reason         String?        @db.Text
+  policyVersion  Int            @map("policy_version")
+  policy         PolicyVersion  @relation(fields: [policyVersion], references: [version], onDelete: Restrict)
+  idempotencyKey String?        @unique @map("idempotency_key")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById    String         @map("created_by") @db.Uuid
+
+  @@index([orderId, occurredAt])
+  @@index([policyVersion])
+  @@map("service_events")
+}
+
+model PayoutEvent {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  orderId        String            @map("order_id") @db.Uuid
+  order          Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  fromStatus     CommissionStatus? @map("from_status")
+  toStatus       CommissionStatus  @map("to_status")
+  /// Null when the amount is unknown; never store an unknown amount as zero.
+  amountCents    BigInt?           @map("amount_cents")
+  currency       String            @default("CAD") @db.Char(3)
+  payPeriod      String?           @map("pay_period")
+  reference      String?
+  /// The spreadsheet's original payout text, for imported orders.
+  legacyValue    String?           @map("legacy_value")
+  occurredAt     DateTime          @map("occurred_at") @db.Timestamptz(3)
+  origin         EventOrigin
+  forced         Boolean           @default(false)
+  reason         String?           @db.Text
+  policyVersion  Int               @map("policy_version")
+  policy         PolicyVersion     @relation(fields: [policyVersion], references: [version], onDelete: Restrict)
+  idempotencyKey String?           @unique @map("idempotency_key")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById    String            @map("created_by") @db.Uuid
+
+  @@index([orderId, occurredAt])
+  @@index([policyVersion])
+  @@map("payout_events")
+}
+
+model OrderException {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  ruleCode    String            @map("rule_code")
+  severity    ExceptionSeverity
+  status      ExceptionStatus   @default(open)
+  details     Json              @default("{}")
+  orderId     String?           @map("order_id") @db.Uuid
+  order       Order?            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  importRowId String?           @map("import_row_id") @db.Uuid
+  importRow   ImportRow?        @relation(fields: [importRowId], references: [id], onDelete: Restrict)
+  assigneeId  String?           @map("assignee_id") @db.Uuid
+  assignee    User?             @relation(fields: [assigneeId], references: [id], onDelete: Restrict)
+  resolution  String?           @db.Text
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?         @map("deleted_at") @db.Timestamptz(3)
+  createdById String            @map("created_by") @db.Uuid
+  version     Int               @default(1)
+
+  @@unique([orderId, ruleCode], where: raw("(status = ANY (ARRAY['open'::exception_status, 'in_progress'::exception_status])) AND (deleted_at IS NULL)"), map: "exceptions_one_open_per_rule")
+  @@index([importRowId])
+  @@index([assigneeId])
+  @@index([status, ruleCode])
+  @@map("exceptions")
+}
+
+model Import {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  fileName      String       @map("file_name") @db.VarChar(500)
+  fileHash      String       @map("file_hash") @db.Char(64)
+  storageKey    String?      @map("storage_key") @db.VarChar(500)
+  status        ImportStatus @default(uploaded)
+  mapping       Json         @default("{}")
+  checkpointRow Int          @default(0) @map("checkpoint_row")
+  committedAt   DateTime?    @map("committed_at") @db.Timestamptz(3)
+  rowCount      Int          @default(0) @map("row_count")
+  stats Json?
+  lockedUntil   DateTime?    @map("locked_until") @db.Timestamptz(3)
+  error         String?      @db.Text
+
+  rows        ImportRow[]
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdById String      @map("created_by") @db.Uuid
+  version     Int         @default(1)
+
+  @@unique([fileHash], where: raw("status <> ALL (ARRAY['failed'::import_status, 'rolled_back'::import_status])"), map: "imports_active_file_hash")
+  @@map("imports")
+}
+
+model ImportRow {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  importId  String          @map("import_id") @db.Uuid
+  import    Import          @relation(fields: [importId], references: [id], onDelete: Restrict)
+  rowNumber Int             @map("row_number")
+  status    ImportRowStatus @default(pending)
+  raw       Json
+  issues    Json            @default("[]")
+  /// What the commit did, used to roll it back.
+  result    Json?
+
+  orders      Order[]
+  exceptions  OrderException[]
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  createdById String           @map("created_by") @db.Uuid
+  version     Int              @default(1)
+
+  @@unique([importId, rowNumber])
+  @@map("import_rows")
+}
+
+model AuditLog {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  actorId  String   @map("actor_id") @db.Uuid
+  action   String
+  entity   String
+  entityId String   @map("entity_id")
+  diff     Json
+  ip       String?  @db.Inet
+  at       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entity, entityId, at])
+  @@index([actorId, at])
+  @@map("audit_log")
+}
+
+model OutboxMessage {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  topic       String
+  payload     Json
+  attempts    Int       @default(0)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox")
+}
+
+model Session {
+  /// SHA-256 of the cookie value; the value itself is never stored.
+  id              String   @id @db.Char(64)
+  userId          String   @map("user_id") @db.Uuid
+  user            User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  twoFactorPassed Boolean  @default(false) @map("two_factor_passed")
+  ip              String?  @db.VarChar(45)
+  userAgent       String?  @map("user_agent") @db.VarChar(400)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt      DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model RecoveryCode {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  userId   String    @map("user_id") @db.Uuid
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  codeHash String    @map("code_hash") @db.Char(64)
+  usedAt   DateTime? @map("used_at") @db.Timestamptz(3)
+
+  @@unique([userId, codeHash])
+  @@map("recovery_codes")
+}
+
+model Note {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  orderId     String    @map("order_id") @db.Uuid
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  body        String    @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById String    @map("created_by") @db.Uuid
+  createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  version     Int       @default(1)
+
+  @@index([orderId])
+  @@index([createdById])
+  @@map("notes")
+}
+
+/// One row per scheduled job and business date, so that a job runs once a day.
+model JobRun {
+  job         String    @db.VarChar(100)
+  runDate     DateTime  @map("run_date") @db.Date
+  attempts    Int       @default(0)
+  lockedUntil DateTime? @map("locked_until") @db.Timestamptz(3)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz(3)
+  error       String?   @db.Text
+
+  @@id([job, runDate])
+  @@map("job_runs")
+}

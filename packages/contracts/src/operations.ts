@@ -1,0 +1,380 @@
+import { daysBetween, IMPORT_FIELDS } from '@crm/domain';
+import { z } from 'zod';
+import {
+  cents,
+  commissionStatus,
+  dateOnly,
+  id,
+  idParams,
+  page,
+  pageQuery,
+  serviceStatus,
+  text,
+  timestamp,
+  version,
+} from './common.js';
+import { endpoint } from './endpoint.js';
+import { orderFilters } from './orders.js';
+
+const exceptionStatus = z.enum(['open', 'in_progress', 'resolved', 'ignored']);
+const severity = z.enum(['info', 'warning', 'error']);
+const exceptionSchema = z.object({
+  id,
+  version,
+  ruleCode: z.string(),
+  severity,
+  status: exceptionStatus,
+  message: z.string(),
+  orderId: id.nullable(),
+  customerName: z.string().nullable(),
+  importId: id.nullable(),
+  assignee: z.object({ id, name: z.string() }).nullable(),
+  resolution: z.string().nullable(),
+  createdAt: timestamp,
+});
+
+export const exceptions = {
+  list: endpoint({
+    method: 'GET',
+    path: '/exceptions',
+    tag: 'exceptions',
+    summary: 'List problems that need a person, newest first',
+    permission: 'exceptions.view',
+    query: pageQuery.extend({
+      status: exceptionStatus.optional().describe('Default: open and in progress'),
+      ruleCode: z.string().max(50).optional(),
+      severity: severity.optional(),
+      orderId: id.optional(),
+      assigneeId: id.optional(),
+    }),
+    response: page(exceptionSchema),
+  }),
+  summary: endpoint({
+    method: 'GET',
+    path: '/exceptions/summary',
+    tag: 'exceptions',
+    summary: 'Count open problems by rule',
+    permission: 'exceptions.view',
+    response: z.object({
+      items: z.array(z.object({ ruleCode: z.string(), message: z.string(), count: z.int() })),
+    }),
+  }),
+  update: endpoint({
+    method: 'PATCH',
+    path: '/exceptions/:id',
+    tag: 'exceptions',
+    summary: 'Assign, resolve or ignore a problem',
+    notes: [
+      'Resolving or ignoring needs a "resolution" text.',
+      'A resolved problem opens again if the nightly check still finds it. An ignored one stays closed.',
+    ],
+    permission: 'exceptions.resolve',
+    params: idParams,
+    ifMatch: true,
+    body: z
+      .object({
+        status: exceptionStatus,
+        assigneeId: id.nullable(),
+        resolution: text(2000),
+      })
+      .partial()
+      .refine((e) => !['resolved', 'ignored'].includes(e.status ?? '') || e.resolution, {
+        message: 'Explain how it was settled',
+        path: ['resolution'],
+      }),
+    response: exceptionSchema,
+    errors: ['not_found', 'invalid_reference'],
+  }),
+};
+
+const importStatus = z.enum([
+  'uploaded',
+  'parsed',
+  'previewed',
+  'committing',
+  'committed',
+  'failed',
+  'rolled_back',
+]);
+const importSchema = z.object({
+  id,
+  version,
+  fileName: z.string(),
+  status: importStatus.describe(
+    'uploaded: being checked. parsed: columns need mapping. previewed: ready to commit.',
+  ),
+  mapping: z.record(z.string(), z.enum(IMPORT_FIELDS)),
+  missingColumns: z.array(z.enum(IMPORT_FIELDS)),
+  rowCount: z.int(),
+  committedRows: z.int(),
+  counts: z.object({
+    create: z.int(),
+    update: z.int(),
+    unchanged: z.int(),
+    warnings: z.int(),
+    errors: z.int(),
+  }),
+  usesUnconfirmedPolicy: z.boolean(),
+  error: z.string().nullable(),
+  createdAt: timestamp,
+  committedAt: timestamp.nullable(),
+});
+
+export const imports = {
+  upload: endpoint({
+    method: 'POST',
+    path: '/imports',
+    tag: 'imports',
+    summary: 'Upload a monthly CSV export',
+    notes: [
+      'The file can have up to 5,000 rows and 10 MB. It must be UTF-8 CSV with a header row.',
+      'Rows are stored in the database; the file itself is not kept.',
+      'The worker checks the rows in the background. Poll GET /imports/:id until the status is "previewed".',
+      'Upload one file a month. The "_all.csv" copy has the same rows in another column order.',
+    ],
+    permission: 'imports.upload',
+    upload: true,
+    status: 202,
+    response: importSchema,
+    errors: ['invalid_file', 'file_too_large', 'import_already_uploaded'],
+    rateLimit: 10,
+  }),
+  list: endpoint({
+    method: 'GET',
+    path: '/imports',
+    tag: 'imports',
+    summary: 'List imports, newest first',
+    permission: 'imports.upload',
+    query: pageQuery,
+    response: page(importSchema),
+  }),
+  get: endpoint({
+    method: 'GET',
+    path: '/imports/:id',
+    tag: 'imports',
+    summary: 'Read an import and its counts',
+    permission: 'imports.upload',
+    params: idParams,
+    response: importSchema,
+    errors: ['not_found'],
+  }),
+  rows: endpoint({
+    method: 'GET',
+    path: '/imports/:id/rows',
+    tag: 'imports',
+    summary: 'Preview the rows of an import',
+    permission: 'imports.upload',
+    params: idParams,
+    query: pageQuery.extend({
+      status: z.enum(['valid', 'warning', 'error', 'committed']).optional(),
+    }),
+    response: page(
+      z.object({
+        id,
+        rowNumber: z.int(),
+        status: z.enum(['pending', 'valid', 'warning', 'error', 'committed']),
+        action: z.enum(['create', 'update', 'unchanged']).nullable(),
+        name: z.string(),
+        orderId: id.nullable(),
+        issues: z.array(
+          z.object({
+            code: z.string(),
+            severity,
+            field: z.string().nullable(),
+            message: z.string(),
+          }),
+        ),
+      }),
+    ),
+    errors: ['not_found'],
+  }),
+  setMapping: endpoint({
+    method: 'PUT',
+    path: '/imports/:id/mapping',
+    tag: 'imports',
+    summary: 'Set which column holds which field, then check again',
+    notes: ['Allowed while the status is "parsed" or "previewed".'],
+    permission: 'imports.upload',
+    params: idParams,
+    body: z.object({ mapping: z.record(z.string(), z.enum(IMPORT_FIELDS)) }),
+    status: 202,
+    response: importSchema,
+    errors: ['not_found', 'import_not_ready'],
+    example: { body: { mapping: { Name: 'name', Property: 'payout' } } },
+  }),
+  commit: endpoint({
+    method: 'POST',
+    path: '/imports/:id/commit',
+    tag: 'imports',
+    summary: 'Save the rows as orders',
+    notes: [
+      'Rows with errors are skipped. Rows with warnings are saved and open an exception.',
+      'The worker saves 100 rows at a time and continues after a restart. Poll GET /imports/:id.',
+      'Calling it again while it runs, or after it finished, has no further effect.',
+      'If "usesUnconfirmedPolicy" is true, only a user with "policies.manage" can continue, by sending "acceptUnconfirmed": true.',
+      'A row that matches an existing order updates its status and fills blank fields. It never overwrites a filled field or moves a status backwards.',
+      'If the two statuses cannot follow each other, the order keeps its own and an exception opens.',
+      'Two rows of one file never match each other. If they share an account, both are saved and an exception opens.',
+    ],
+    permission: 'imports.run',
+    params: idParams,
+    body: z.object({ acceptUnconfirmed: z.boolean().default(false) }),
+    status: 202,
+    response: importSchema,
+    errors: ['not_found', 'import_not_ready', 'import_unconfirmed'],
+  }),
+  rollback: endpoint({
+    method: 'POST',
+    path: '/imports/:id/rollback',
+    tag: 'imports',
+    summary: 'Undo a committed import',
+    notes: [
+      'Possible for 7 days, and only while no user has changed its orders since. An import that stopped halfway can be undone too.',
+      'Created orders are soft-deleted. Updated orders return to their earlier status through new history entries.',
+      'The same file can be uploaded again afterwards.',
+    ],
+    permission: 'imports.run',
+    params: idParams,
+    response: importSchema,
+    errors: ['not_found', 'import_not_ready', 'import_changed_since'],
+  }),
+};
+
+const MAX_REPORT_DAYS = 1100;
+const rangeFields = {
+  from: dateOnly,
+  to: dateOnly.describe('Business date, YYYY-MM-DD, at most 1,100 days after "from"'),
+  agentId: id.optional(),
+  sourceId: id.optional(),
+};
+const isReportRange = ({ from, to }: { from: string; to: string }): boolean =>
+  from <= to && daysBetween(from, to) <= MAX_REPORT_DAYS;
+const rangeError = { message: 'Choose a period of 1 to 1,100 days', path: ['to'] };
+const range = z.object(rangeFields).refine(isReportRange, rangeError);
+const rate = z.number().nullable().describe('0 to 1; null when there is nothing to divide by');
+const breakdownRow = z.object({
+  name: z.string(),
+  orders: z.int(),
+  installed: z.int(),
+  paid: z.int(),
+  missing: z.int(),
+  clawedBack: z.int(),
+  paidRate: rate,
+});
+
+export const reports = {
+  summary: endpoint({
+    method: 'GET',
+    path: '/reports/summary',
+    tag: 'reports',
+    summary: 'Read the main figures for orders sold in a period',
+    notes: [
+      'Dates select orders by sale date, and each order counts with its current status.',
+      '"installed" includes orders disconnected later. "paidRate" divides paid orders by installed orders.',
+      '"previous" holds the same figures for the period of equal length just before.',
+    ],
+    permission: 'reports.view',
+    query: range,
+    response: (() => {
+      const figures = z.object({
+        orders: z.int(),
+        installed: z.int(),
+        cancelled: z.int(),
+        paid: z.int(),
+        missing: z.int().describe('Missing or disputed'),
+        clawedBack: z.int(),
+        installRate: rate,
+        paidRate: rate,
+        medianDaysToInstall: z.number().nullable(),
+        paidAmountCents: cents.describe('Sum of known paid amounts'),
+        paidWithoutAmount: z.int().describe('Paid orders whose amount is unknown'),
+      });
+      return z.object({ current: figures, previous: figures });
+    })(),
+  }),
+  daily: endpoint({
+    method: 'GET',
+    path: '/reports/daily',
+    tag: 'reports',
+    summary: 'Count orders sold and installed for each day',
+    permission: 'reports.view',
+    query: range,
+    response: z.object({
+      items: z.array(z.object({ date: dateOnly, sold: z.int(), installed: z.int() })),
+    }),
+  }),
+  missingAging: endpoint({
+    method: 'GET',
+    path: '/reports/missing-aging',
+    tag: 'reports',
+    summary: 'Count missing and disputed commission by days since install',
+    notes: ['Covers all orders, whatever their sale date.'],
+    permission: 'reports.view',
+    response: z.object({
+      items: z.array(
+        z.object({
+          bucket: z.enum(['0-30', '31-60', '61-90', '90+', 'no_install_date']),
+          missing: z.int(),
+          disputed: z.int(),
+        }),
+      ),
+    }),
+  }),
+  breakdown: endpoint({
+    method: 'GET',
+    path: '/reports/breakdown',
+    tag: 'reports',
+    summary: 'Compare agents, sources or products',
+    notes: ['An order with several products counts once for each product.'],
+    permission: 'reports.view',
+    query: z
+      .object({ ...rangeFields, by: z.enum(['agent', 'source', 'product']) })
+      .refine(isReportRange, rangeError),
+    response: z.object({ items: z.array(breakdownRow) }),
+  }),
+  statusCounts: endpoint({
+    method: 'GET',
+    path: '/reports/status-counts',
+    tag: 'reports',
+    summary: 'Count orders by service and commission status',
+    permission: 'reports.view',
+    query: range,
+    response: z.object({
+      items: z.array(z.object({ serviceStatus, commissionStatus, count: z.int() })),
+    }),
+  }),
+  exportOrders: endpoint({
+    method: 'GET',
+    path: '/reports/orders.csv',
+    tag: 'reports',
+    summary: 'Download orders as CSV',
+    notes: [
+      'Accepts the same filters as GET /orders and returns up to 50,000 rows.',
+      'It does not include phone numbers, email addresses or street addresses. Each download is audited.',
+    ],
+    permission: 'reports.export',
+    query: orderFilters,
+    response: 'csv',
+    rateLimit: 10,
+  }),
+};
+
+export const system = {
+  live: endpoint({
+    method: 'GET',
+    path: '/health/live',
+    tag: 'system',
+    summary: 'Check that the process runs',
+    access: 'public',
+    response: z.object({ status: z.literal('ok'), version: z.string() }),
+  }),
+  ready: endpoint({
+    method: 'GET',
+    path: '/health/ready',
+    tag: 'system',
+    summary: 'Check that the database answers',
+    notes: ['Returns 500 when the database cannot be reached. Use it for load balancer checks.'],
+    access: 'public',
+    response: z.object({ status: z.literal('ok') }),
+  }),
+};

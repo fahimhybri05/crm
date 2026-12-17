@@ -1,0 +1,454 @@
+import { z } from 'zod';
+import {
+  cents,
+  commissionStatus,
+  dateOnly,
+  id,
+  idParams,
+  named,
+  page,
+  pageQuery,
+  province,
+  queryFlag,
+  serviceStatus,
+  text,
+  timestamp,
+  version,
+} from './common.js';
+import { endpoint } from './endpoint.js';
+
+export const customerType = z.enum(['person', 'business']);
+const phone = z.string().trim().max(40).describe('Canadian or international; stored as E.164');
+const email = z.email().max(191);
+const masked = 'Partly hidden. Use POST /customers/:id/reveal for the full value.';
+
+const customerInput = z
+  .object({
+    type: customerType,
+    firstName: text(191).nullish(),
+    lastName: text(191).nullish(),
+    legalName: text(191).nullish(),
+    phone: phone.nullish(),
+    email: email.nullish(),
+  })
+  .refine((c) => (c.type === 'person' ? c.lastName : c.legalName), {
+    message: 'A person needs a last name; a business needs a legal name',
+    path: ['lastName'],
+  });
+
+const addressInput = z.object({
+  unit: text(50).nullish(),
+  street: text(191),
+  city: text(191),
+  province,
+  postalCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]\d[A-Z] ?\d[A-Z]\d$/, 'Use the format A1A 1A1')
+    .transform((value) => `${value.slice(0, 3)} ${value.slice(-3)}`),
+});
+
+const customerRef = z.object({ id, name: z.string(), type: customerType });
+const orderSummary = z.object({
+  id,
+  version,
+  saleDate: dateOnly,
+  installDate: dateOnly.nullable(),
+  serviceStatus,
+  commissionStatus,
+  isRenewal: z.boolean(),
+  provider: z.string(),
+  orderNumber: z.string().nullable(),
+  accountNumber: z.string().nullable(),
+  province: z.string().nullable(),
+  customer: customerRef,
+  agent: named,
+  source: named,
+  products: z.array(named),
+  openExceptions: z.int(),
+});
+const orderDetail = orderSummary.extend({
+  refFlag: z.boolean().nullable(),
+  attributionRule: z.enum(['folder', 'oasys_login', 'manual']),
+  portalLogin: z.string().nullable(),
+  relatedOrderId: id.nullable(),
+  linkType: z.enum(['renewal', 'add_on']).nullable(),
+  contact: z.object({
+    phone: z.string().nullable().describe(masked),
+    email: z.string().nullable().describe(masked),
+  }),
+  address: z
+    .object({
+      city: z.string().nullable(),
+      province: z.string().nullable(),
+      postalCode: z.string().nullable().describe('First three characters only'),
+    })
+    .nullable(),
+  allowedServiceStatuses: z.array(serviceStatus),
+  allowedCommissionStatuses: z.array(commissionStatus),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+
+export const orderFilters = z.object({
+  search: z
+    .string()
+    .trim()
+    .min(2)
+    .max(100)
+    .optional()
+    .describe('Part of a name, account number or order number'),
+  saleFrom: dateOnly.optional(),
+  saleTo: dateOnly.optional(),
+  installFrom: dateOnly.optional(),
+  installTo: dateOnly.optional(),
+  serviceStatus: serviceStatus.optional(),
+  commissionStatus: commissionStatus.optional(),
+  agentId: id.optional(),
+  sourceId: id.optional(),
+  productId: id.optional(),
+  province: province.optional(),
+  hasExceptions: queryFlag.optional(),
+});
+
+export const orders = {
+  list: endpoint({
+    method: 'GET',
+    path: '/orders',
+    tag: 'orders',
+    summary: 'List orders',
+    permission: 'orders.view',
+    query: pageQuery.extend(orderFilters.shape).extend({
+      sort: z
+        .enum(['-saleDate', 'saleDate', '-createdAt', 'createdAt'])
+        .default('-saleDate')
+        .describe('A minus sign means newest first'),
+    }),
+    response: page(orderSummary),
+  }),
+  get: endpoint({
+    method: 'GET',
+    path: '/orders/:id',
+    tag: 'orders',
+    summary: 'Read one order',
+    permission: 'orders.view',
+    params: idParams,
+    response: orderDetail,
+    errors: ['not_found'],
+  }),
+  timeline: endpoint({
+    method: 'GET',
+    path: '/orders/:id/timeline',
+    tag: 'orders',
+    summary: 'Read an order’s history, newest first',
+    notes: ['Payout entries and amounts appear only with the permission "payouts.view".'],
+    permission: 'orders.view',
+    params: idParams,
+    response: z.object({
+      items: z.array(
+        z.object({
+          id,
+          kind: z.enum(['service', 'payout', 'note']),
+          at: timestamp,
+          recordedAt: timestamp,
+          actor: z.string(),
+          from: z.string().nullable(),
+          to: z.string().nullable(),
+          forced: z.boolean(),
+          origin: z.enum(['user', 'system', 'import', 'legacy_import']),
+          text: z.string().nullable().describe('Reason or note text'),
+          amountCents: cents.nullable(),
+          payPeriod: z.string().nullable(),
+          reference: z.string().nullable(),
+          legacyValue: z.string().nullable().describe('Original spreadsheet payout text'),
+        }),
+      ),
+    }),
+    errors: ['not_found'],
+  }),
+  create: endpoint({
+    method: 'POST',
+    path: '/orders',
+    tag: 'orders',
+    summary: 'Create an order',
+    notes: [
+      'Send either "customerId" or "customer".',
+      'A booked order needs the contact details set in the current policy. A draft does not.',
+      'A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise.',
+      'If "portalLogin" belongs to another agent, the order is saved and an exception asks an admin to decide the credit.',
+    ],
+    permission: 'orders.create',
+    idempotent: true,
+    body: z
+      .object({
+        status: z.enum(['draft', 'booked']).default('booked'),
+        customerId: id.nullish(),
+        customer: customerInput.nullish(),
+        address: addressInput.nullish(),
+        accountNumber: text(50).nullish(),
+        orderNumber: text(50).nullish(),
+        saleDate: dateOnly,
+        installDate: dateOnly.nullish(),
+        agentId: id,
+        sourceId: id,
+        attributionRule: z
+          .enum(['folder', 'oasys_login'])
+          .default('folder')
+          .describe('How the agent was found. It becomes "manual" when an admin decides.'),
+        portalLogin: text(191).nullish(),
+        relatedOrderId: id.nullish(),
+        linkType: z.enum(['renewal', 'add_on']).nullish(),
+        lines: z
+          .array(
+            z.object({
+              productId: id,
+              quantity: z.int().min(1).max(100).default(1),
+              monthlyPriceCents: z.int().min(0).nullish(),
+            }),
+          )
+          .min(1)
+          .max(20),
+        note: text(5000).nullish(),
+      })
+      .refine((o) => Boolean(o.customerId) !== Boolean(o.customer), {
+        message: 'Send either customerId or customer',
+        path: ['customer'],
+      })
+      .refine((o) => Boolean(o.relatedOrderId) === Boolean(o.linkType), {
+        message: 'relatedOrderId and linkType go together',
+        path: ['linkType'],
+      })
+      .refine((o) => !o.installDate || o.installDate >= o.saleDate, {
+        message: 'The install date cannot be before the sale date',
+        path: ['installDate'],
+      }),
+    status: 201,
+    response: orderDetail,
+    errors: [
+      'contact_required',
+      'duplicate_account',
+      'invalid_reference',
+      'idempotency_key_reused',
+    ],
+    example: {
+      body: {
+        status: 'booked',
+        customer: {
+          type: 'person',
+          firstName: 'Jane',
+          lastName: 'Doe',
+          phone: '604-555-0123',
+          email: 'jane@example.com',
+        },
+        address: {
+          street: '12 Main St',
+          city: 'Calgary',
+          province: 'AB',
+          postalCode: 'T2T 2T2',
+        },
+        accountNumber: '099-1234-5678',
+        saleDate: '2027-01-04',
+        agentId: '01900000-0000-7000-8000-000000000001',
+        sourceId: '01900000-0000-7000-8000-000000000002',
+        lines: [{ productId: '01900000-0000-7000-8000-000000000003' }],
+      },
+    },
+  }),
+  update: endpoint({
+    method: 'PATCH',
+    path: '/orders/:id',
+    tag: 'orders',
+    summary: 'Change an order’s details',
+    notes: [
+      'Statuses cannot be changed here. Use the transition and payout endpoints.',
+      'Changing the agent sets the attribution rule to "manual" and clears the agent-credit exception.',
+      'Send "confirmAgent": true to keep the current agent and clear that exception.',
+    ],
+    permission: 'orders.edit',
+    params: idParams,
+    ifMatch: true,
+    body: z
+      .object({
+        saleDate: dateOnly,
+        installDate: dateOnly.nullable(),
+        orderNumber: text(50).nullable(),
+        accountNumber: text(50).nullable(),
+        agentId: id,
+        confirmAgent: z.literal(true),
+        sourceId: id,
+        isRenewal: z.boolean(),
+        relatedOrderId: id.nullable(),
+        linkType: z.enum(['renewal', 'add_on']).nullable(),
+        address: addressInput,
+      })
+      .partial(),
+    response: orderDetail,
+    errors: ['not_found', 'duplicate_account', 'invalid_reference'],
+    example: { body: { installDate: '2027-01-12' } },
+  }),
+  transition: endpoint({
+    method: 'POST',
+    path: '/orders/:id/transitions',
+    tag: 'orders',
+    summary: 'Change the service status',
+    notes: [
+      'Allowed: draft to booked; booked to scheduled or cancelled; scheduled to installed or cancelled; installed to disconnected.',
+      '"scheduled" and "installed" need an install date, either here or already on the order.',
+      'Installing makes the commission "expected". Cancelling makes a commission that is not due "void".',
+      '"force": true allows any other change. It needs the permission "orders.override" and a reason.',
+    ],
+    permission: 'orders.transition',
+    params: idParams,
+    idempotent: true,
+    body: z.object({
+      to: serviceStatus,
+      occurredAt: timestamp.optional().describe('Defaults to now; cannot be in the future'),
+      installDate: dateOnly.optional(),
+      reason: text(2000).optional(),
+      force: z.boolean().default(false),
+    }),
+    response: orderDetail,
+    errors: [
+      'not_found',
+      'transition_not_allowed',
+      'override_reason_required',
+      'contact_required',
+      'install_date_required',
+      'version_conflict',
+      'idempotency_key_reused',
+    ],
+    example: { body: { to: 'installed', installDate: '2027-01-12' } },
+  }),
+  recordPayout: endpoint({
+    method: 'POST',
+    path: '/orders/:id/payout-events',
+    tag: 'payouts',
+    summary: 'Change the commission status',
+    notes: [
+      'Allowed: not_due to expected or void; expected to paid or missing; paid to clawed_back; missing to disputed; disputed to paid.',
+      'Leave out "amountCents" when the amount is unknown. Do not send 0.',
+      'A clawback amount must be negative. Other amounts cannot be negative.',
+      '"force": true allows any other change. It needs the permission "orders.override" and a reason.',
+    ],
+    permission: 'payouts.record',
+    params: idParams,
+    idempotent: true,
+    body: z
+      .object({
+        to: commissionStatus,
+        occurredAt: timestamp.optional().describe('Defaults to now; cannot be in the future'),
+        amountCents: z.int().min(-100_000_000).max(100_000_000).optional(),
+        payPeriod: text(50).optional().describe('For example "2027-01-B"'),
+        reference: text(191).optional().describe('Statement or dispute reference'),
+        reason: text(2000).optional(),
+        force: z.boolean().default(false),
+      })
+      .refine(
+        ({ to, amountCents: a }) => a === undefined || (to === 'clawed_back' ? a < 0 : a >= 0),
+        { message: 'Only a clawback is negative', path: ['amountCents'] },
+      ),
+    response: orderDetail,
+    errors: [
+      'not_found',
+      'transition_not_allowed',
+      'override_reason_required',
+      'version_conflict',
+      'idempotency_key_reused',
+    ],
+    example: { body: { to: 'paid', amountCents: 12000, payPeriod: '2027-01-B' } },
+  }),
+  addNote: endpoint({
+    method: 'POST',
+    path: '/orders/:id/notes',
+    tag: 'orders',
+    summary: 'Add a note to an order',
+    notes: ['Text that looks like a customer’s sign-in details is refused.'],
+    permission: 'orders.view',
+    params: idParams,
+    body: z.object({ body: text(5000) }),
+    status: 201,
+    response: z.object({ id }),
+    errors: ['not_found'],
+  }),
+};
+
+const customerSchema = z.object({
+  id,
+  version,
+  type: customerType,
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  legalName: z.string().nullable(),
+  name: z.string(),
+  phone: z.string().nullable().describe(masked),
+  email: z.string().nullable().describe(masked),
+  orderCount: z.int(),
+});
+
+export const customers = {
+  list: endpoint({
+    method: 'GET',
+    path: '/customers',
+    tag: 'customers',
+    summary: 'List customers',
+    notes: ['Phone and email are partly hidden for everyone in lists.'],
+    permission: 'customers.view',
+    query: pageQuery.extend({
+      search: z
+        .string()
+        .trim()
+        .min(2)
+        .max(100)
+        .optional()
+        .describe('Part of an order’s name, account or order number'),
+      phone: z.string().max(40).optional().describe('Exact phone number, in any format'),
+    }),
+    response: page(customerSchema),
+  }),
+  get: endpoint({
+    method: 'GET',
+    path: '/customers/:id',
+    tag: 'customers',
+    summary: 'Read a customer and their orders',
+    permission: 'customers.view',
+    params: idParams,
+    response: customerSchema.extend({ orders: z.array(orderSummary) }),
+    errors: ['not_found'],
+  }),
+  reveal: endpoint({
+    method: 'POST',
+    path: '/customers/:id/reveal',
+    tag: 'customers',
+    summary: 'Show a customer’s full contact details',
+    notes: ['Every call is written to the audit log.'],
+    permission: 'customers.unmask',
+    params: idParams,
+    response: z.object({
+      phone: z.string().nullable(),
+      email: z.string().nullable(),
+      addresses: z.array(z.object({ id, text: z.string() })),
+    }),
+    errors: ['not_found'],
+  }),
+  update: endpoint({
+    method: 'PATCH',
+    path: '/customers/:id',
+    tag: 'customers',
+    summary: 'Change a customer',
+    permission: 'customers.edit',
+    params: idParams,
+    ifMatch: true,
+    body: z
+      .object({
+        firstName: text(191).nullable(),
+        lastName: text(191),
+        legalName: text(191),
+        phone: phone.nullable(),
+        email: email.nullable(),
+      })
+      .partial(),
+    response: customerSchema,
+    errors: ['not_found'],
+  }),
+};

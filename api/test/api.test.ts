@@ -1,0 +1,720 @@
+import { api, allEndpoints, toHttpRequest } from '@crm/contracts';
+import { Prisma } from '@crm/db';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { totpAt, totpStep } from '../src/auth/crypto.js';
+import { businessToday, addDays } from '../src/common/format.js';
+import { PASSWORD, startWorld, type Client, type World } from './harness.js';
+
+const today = businessToday('America/Vancouver');
+const missingId = '01900000-0000-7000-8000-00000000ffff';
+
+describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
+  let world: World;
+  let owner: Client;
+  let dataEntry: Client;
+  let finance: Client;
+  let auditor: Client;
+  let agentId: string;
+  let otherAgentId: string;
+  let sourceId: string;
+  let productId: string;
+  let accounts = 1000;
+
+  const nextAccount = () => `099-${provider === 'mysql' ? '2' : '1'}000-${(accounts += 1)}`;
+  const orderBody = (change: object = {}) => ({
+    customer: {
+      type: 'person' as const,
+      firstName: 'Jane',
+      lastName: 'Example',
+      phone: '604-555-0123',
+      email: 'jane@example.com',
+    },
+    address: {
+      street: '12 Main St',
+      city: 'Calgary',
+      province: 'AB' as const,
+      postalCode: 'T2T2T2',
+    },
+    accountNumber: nextAccount(),
+    saleDate: today,
+    agentId,
+    sourceId,
+    lines: [{ productId }],
+    ...change,
+  });
+  const createOrder = (change: object = {}, client = owner) =>
+    client.ok(api.orders.create, { body: orderBody(change) });
+  const move = (id: string, to: 'scheduled' | 'installed' | 'cancelled', change: object = {}) =>
+    owner.ok(api.orders.transition, { params: { id }, body: { to, ...change } });
+  const install = async (change: object = {}) => {
+    const { id } = await createOrder(change);
+    await move(id, 'scheduled', { installDate: today });
+    return move(id, 'installed');
+  };
+
+  beforeAll(async () => {
+    world = await startWorld(provider);
+    [owner, dataEntry, finance, auditor] = await Promise.all([
+      world.as('super_admin'),
+      world.as('data_entry'),
+      world.as('finance'),
+      world.as('auditor'),
+    ]);
+    const agents = await owner.ok(api.reference.agents);
+    const sources = await owner.ok(api.reference.sources);
+    const products = await owner.ok(api.reference.products);
+    agentId = agents.items[0]?.id ?? '';
+    otherAgentId = agents.items[1]?.id ?? '';
+    sourceId = sources.items[0]?.id ?? '';
+    productId = products.items[0]?.id ?? '';
+  });
+  afterAll(() => world.stop());
+
+  it('serves every documented endpoint and protects it', async () => {
+    const visitor = world.client();
+    for (const endpoint of allEndpoints) {
+      const params = { id: missingId };
+      const { status } = await visitor.raw(
+        toHttpRequest(endpoint, { params } as never, { version: 1, idempotencyKey: 'abcdefgh' }),
+      );
+      const expected = endpoint.access === 'public' ? [200, 400] : [401];
+      expect(expected, `${endpoint.method} ${endpoint.path}`).toContain(status);
+    }
+  });
+
+  it('checks every permission', async () => {
+    const nobody = await world.createUser('data_entry');
+    await world.app.prisma.userRole.deleteMany({ where: { userId: nobody.id } });
+    const client = world.client();
+    await client.ok(api.auth.signIn, { body: { email: nobody.email, password: PASSWORD } });
+    for (const endpoint of allEndpoints.filter((e) => e.permission)) {
+      const { status } = await client.raw(
+        toHttpRequest(endpoint, { params: { id: missingId } } as never),
+      );
+      expect(status, `${endpoint.method} ${endpoint.path}`).toBe(403);
+    }
+  });
+
+  describe('sign-in', () => {
+    it('answers the same for an unknown email and a wrong password', async () => {
+      const { email } = await world.createUser('data_entry');
+      const client = world.client();
+      const unknown = await client.fails(api.auth.signIn, {
+        body: { email: 'nobody@example.com', password: PASSWORD },
+      });
+      const wrong = await client.fails(api.auth.signIn, { body: { email, password: 'wrong' } });
+      expect(unknown.code).toBe('invalid_credentials');
+      expect({ ...wrong, requestId: '' }).toEqual({ ...unknown, requestId: '' });
+    });
+
+    it('locks an account after ten failures', async () => {
+      const { email } = await world.createUser('data_entry');
+      const client = world.client();
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        await client.fails(api.auth.signIn, { body: { email, password: 'wrong' } });
+      }
+      const locked = await client.fails(api.auth.signIn, { body: { email, password: PASSWORD } });
+      expect(locked.code).toBe('invalid_credentials');
+    });
+
+    it('needs two-factor for roles that require it, and takes each code once', async () => {
+      const { email } = await world.createUser('finance');
+      const client = world.client();
+      const session = await client.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      expect(session.next).toBe('set_up_two_factor');
+      expect((await client.fails(api.orders.list)).code).toBe('two_factor_setup_required');
+
+      const { secret } = await client.ok(api.auth.startTwoFactor);
+      const code = totpAt(secret, totpStep());
+      const { recoveryCodes } = await client.ok(api.auth.confirmTwoFactor, { body: { code } });
+      expect(recoveryCodes).toHaveLength(10);
+      await client.ok(api.orders.list);
+
+      const second = world.client();
+      const pending = await second.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      expect(pending.next).toBe('two_factor');
+      expect((await second.fails(api.orders.list)).code).toBe('two_factor_required');
+      await second.fails(api.auth.verifyTwoFactor, { body: { code } });
+      const recovery = { code: recoveryCodes[0] ?? '' };
+      await second.ok(api.auth.verifyTwoFactor, { body: recovery });
+      await second.ok(api.orders.list);
+
+      const third = world.client();
+      await third.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      await third.fails(api.auth.verifyTwoFactor, { body: recovery });
+    });
+
+    it('ends other sessions when the password changes', async () => {
+      const { email } = await world.createUser('data_entry');
+      const [first, second] = [world.client(), world.client()];
+      for (const client of [first, second]) {
+        await client.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      }
+      await first.ok(api.auth.changePassword, {
+        body: { currentPassword: PASSWORD, newPassword: 'another long password' },
+      });
+      await first.ok(api.auth.me);
+      expect((await second.fails(api.auth.me)).code).toBe('not_signed_in');
+      await first.ok(api.auth.signOut);
+      await first.fails(api.auth.me);
+    });
+
+    it('refuses changes sent from another website', async () => {
+      const client = world.client();
+      client.cookie = owner.cookie;
+      client.origin = 'https://evil.example.com';
+      const problem = await client.fails(api.orders.create, { body: orderBody() });
+      expect(problem.code).toBe('origin_not_allowed');
+    });
+  });
+
+  describe('users', () => {
+    it('creates a user who must change the temporary password', async () => {
+      const { user, temporaryPassword } = await owner.ok(api.users.create, {
+        body: { email: 'New.User@example.com', displayName: 'New', roles: ['data_entry'] },
+      });
+      expect(user.email).toBe('new.user@example.com');
+      const client = world.client();
+      const body = { email: user.email, password: temporaryPassword };
+      expect((await client.ok(api.auth.signIn, { body })).next).toBe('change_password');
+      expect((await client.fails(api.orders.list)).code).toBe('password_change_required');
+      await client.ok(api.auth.changePassword, {
+        body: { currentPassword: temporaryPassword, newPassword: PASSWORD },
+      });
+      await client.ok(api.orders.list);
+
+      await owner.ok(
+        api.users.update,
+        { params: { id: user.id }, body: { active: false } },
+        { version: (await findUser(user.id)).version },
+      );
+      expect((await client.fails(api.orders.list)).code).toBe('not_signed_in');
+      expect(
+        (await owner.fails(api.users.update, { params: { id: user.id }, body: {} }, { version: 1 }))
+          .code,
+      ).toBe('version_conflict');
+    });
+
+    const findUser = async (id: string) => {
+      const { items } = await owner.ok(api.users.list, { query: { limit: 200 } });
+      const user = items.find((item) => item.id === id);
+      if (!user) throw new Error('The user is not listed');
+      return user;
+    };
+
+    it('stops people from changing their own roles', async () => {
+      const { user } = await owner.ok(api.auth.me);
+      const problem = await owner.fails(
+        api.users.update,
+        { params: { id: user.id }, body: { roles: ['data_entry'] } },
+        { version: 1 },
+      );
+      expect(problem.code).toBe('forbidden');
+    });
+
+    it('resets access', async () => {
+      const { id, email } = await world.createUser('data_entry');
+      const { temporaryPassword } = await owner.ok(api.users.resetAccess, { params: { id } });
+      const client = world.client();
+      await client.fails(api.auth.signIn, { body: { email, password: PASSWORD } });
+      await client.ok(api.auth.signIn, { body: { email, password: temporaryPassword } });
+      expect((await owner.ok(api.users.roles)).items).toHaveLength(5);
+    });
+  });
+
+  describe('orders', () => {
+    it('follows an order from sale to payout and clawback', async () => {
+      const order = await install();
+      expect(order).toMatchObject({
+        serviceStatus: 'installed',
+        commissionStatus: 'expected',
+        openExceptions: 0,
+        contact: { phone: '••• ••• 0123', email: 'j•••@example.com' },
+        address: { postalCode: 'T2T' },
+      });
+      const params = { id: order.id };
+      const pay = { params, body: { to: 'paid' as const, amountCents: 12_000 } };
+      const paid = await finance.ok(api.orders.recordPayout, pay);
+      expect(paid.commissionStatus).toBe('paid');
+      const clawed = await finance.ok(api.orders.recordPayout, {
+        params,
+        body: { to: 'clawed_back', amountCents: -12_000 },
+      });
+      expect(clawed.openExceptions).toBe(1);
+
+      const { items } = await finance.ok(api.orders.timeline, { params });
+      expect(items.filter((item) => item.kind === 'payout').map((item) => item.to)).toEqual([
+        'clawed_back',
+        'paid',
+        'expected',
+      ]);
+      const limited = await dataEntry.ok(api.orders.timeline, { params });
+      expect(limited.items.some((item) => item.kind === 'payout')).toBe(false);
+    });
+
+    it('voids commission on cancel and refuses impossible changes', async () => {
+      const { id } = await createOrder();
+      const params = { id };
+      const early = await owner.fails(api.orders.transition, { params, body: { to: 'installed' } });
+      expect(early.code).toBe('transition_not_allowed');
+      const noDate = await owner.fails(api.orders.transition, {
+        params,
+        body: { to: 'scheduled' },
+      });
+      expect(noDate.code).toBe('install_date_required');
+      expect((await move(id, 'cancelled')).commissionStatus).toBe('void');
+      const back = { params, body: { to: 'booked' as const, force: true } };
+      expect((await owner.fails(api.orders.transition, back)).code).toBe(
+        'override_reason_required',
+      );
+      const forced = await owner.ok(api.orders.transition, {
+        params,
+        body: { ...back.body, reason: 'Cancelled by mistake' },
+      });
+      expect(forced.serviceStatus).toBe('booked');
+    });
+
+    it('creates once when a request is repeated, also at the same moment', async () => {
+      const options = { idempotencyKey: `repeat-${provider}` };
+      const body = orderBody();
+      const orders = await Promise.all(
+        [1, 2, 3].map(() => owner.ok(api.orders.create, { body }, options)),
+      );
+      expect(new Set(orders.map((order) => order.id)).size).toBe(1);
+
+      const params = { id: orders[0]?.id ?? '' };
+      const cancel = { params, body: { to: 'cancelled' as const } };
+      await owner.ok(api.orders.transition, cancel, options);
+      await owner.ok(api.orders.transition, cancel, options);
+      const reused = { params, body: { to: 'scheduled' as const } };
+      expect((await owner.fails(api.orders.transition, reused, options)).code).toBe(
+        'idempotency_key_reused',
+      );
+    });
+
+    it('needs contact details to book, but not for a draft', async () => {
+      const customer = { type: 'person' as const, lastName: 'Example' };
+      const problem = await owner.fails(api.orders.create, { body: orderBody({ customer }) });
+      expect(problem.code).toBe('contact_required');
+      await createOrder({ customer, status: 'draft' });
+    });
+
+    it('allows a second order on an account only when linked', async () => {
+      const first = await createOrder();
+      const { accountNumber } = first;
+      const body = orderBody({ accountNumber });
+      expect((await owner.fails(api.orders.create, { body })).code).toBe('duplicate_account');
+      const linked = await createOrder({
+        accountNumber,
+        relatedOrderId: first.id,
+        linkType: 'renewal',
+      });
+      expect(linked.isRenewal).toBe(true);
+    });
+
+    it('asks an admin who gets the credit when the login differs', async () => {
+      await owner.ok(api.reference.addAgentAlias, {
+        params: { id: otherAgentId },
+        body: { system: 'oasys', alias: 'Other.Login' },
+      });
+      const order = await createOrder({ portalLogin: 'other.login' });
+      expect(order).toMatchObject({ openExceptions: 1, agent: { id: agentId } });
+      const settled = await owner.ok(
+        api.orders.update,
+        { params: { id: order.id }, body: { agentId: otherAgentId } },
+        { version: order.version },
+      );
+      expect(settled).toMatchObject({ openExceptions: 0, attributionRule: 'manual' });
+    });
+
+    it('detects that someone else changed the order', async () => {
+      const order = await createOrder();
+      const request = { params: { id: order.id }, body: { installDate: addDays(today, 3) } };
+      await owner.ok(api.orders.update, request, { version: order.version });
+      const problem = await owner.fails(api.orders.update, request, { version: order.version });
+      expect(problem.code).toBe('version_conflict');
+      const missing = await owner.fails(api.orders.update, request);
+      expect(missing.code).toBe('if_match_required');
+    });
+
+    it('pages through a filtered list without repeats', async () => {
+      const customer = { type: 'person' as const, lastName: `Paging${provider}` };
+      for (let day = 0; day < 5; day += 1) {
+        await createOrder({ customer, status: 'draft', saleDate: addDays(today, -(day >> 1)) });
+      }
+      for (const sort of ['saleDate', '-saleDate', 'createdAt', '-createdAt'] as const) {
+        const ids: string[] = [];
+        let cursor: string | null | undefined;
+        do {
+          const page = await owner.ok(api.orders.list, {
+            query: { search: `paging${provider}`, limit: 2, sort, ...(cursor && { cursor }) },
+          });
+          ids.push(...page.items.map((item) => item.id));
+          cursor = page.nextCursor;
+        } while (cursor);
+        expect(ids).toHaveLength(5);
+        expect(new Set(ids).size).toBe(5);
+      }
+      const bad = await owner.fails(api.orders.list, { query: { cursor: 'x' } });
+      expect(bad.code).toBe('validation_failed');
+    });
+
+    it('reports each invalid field', async () => {
+      const problem = await owner.fails(api.orders.create, {
+        body: orderBody({ saleDate: '2026-02-30' }),
+      });
+      expect(problem.issues?.[0]?.path).toBe('saleDate');
+      const phone = await owner.fails(api.orders.create, {
+        body: orderBody({
+          customer: { type: 'person', lastName: 'A', phone: '12', email: 'a@example.com' },
+        }),
+      });
+      expect(phone.issues?.[0]?.path).toBe('phone');
+    });
+
+    it('refuses sign-in details in notes', async () => {
+      const { id } = await createOrder();
+      await owner.ok(api.orders.addNote, { params: { id }, body: { body: 'Call after 5' } });
+      await owner.fails(api.orders.addNote, { params: { id }, body: { body: 'password: abc123' } });
+    });
+  });
+
+  it('reveals contact details only with permission, and audits it', async () => {
+    const order = await createOrder();
+    const params = { id: order.customer.id };
+    expect((await dataEntry.fails(api.customers.reveal, { params })).code).toBe('forbidden');
+    const contact = await owner.ok(api.customers.reveal, { params });
+    expect(contact).toMatchObject({ phone: '+16045550123', email: 'jane@example.com' });
+    const { items } = await auditor.ok(api.audit.list, {
+      query: { entity: 'customer', entityId: params.id },
+    });
+    expect(items.map((item) => item.action)).toContain('customer.revealed');
+
+    const customer = await owner.ok(api.customers.get, { params });
+    expect(customer.phone).toBe('••• ••• 0123');
+    await owner.ok(
+      api.customers.update,
+      { params, body: { lastName: 'Renamedperson' } },
+      { version: customer.version },
+    );
+    const found = await owner.ok(api.orders.list, { query: { search: 'renamedperson' } });
+    expect(found.items.map((item) => item.id)).toEqual([order.id]);
+    await owner.ok(api.customers.list, { query: { search: 'renamed', phone: '604 555 0123' } });
+  });
+
+  it('finds late commission at night and lets people settle exceptions', async () => {
+    const order = await install({ saleDate: addDays(today, -40) });
+    await world.app.prisma.order.update({
+      where: { id: order.id },
+      data: { installDate: new Date(addDays(today, -35)) },
+    });
+    await world.runJobs();
+    const late = await owner.ok(api.orders.get, { params: { id: order.id } });
+    expect(late).toMatchObject({ commissionStatus: 'missing', openExceptions: 1 });
+    await world.runJobs();
+
+    const list = await owner.ok(api.exceptions.list, { query: { orderId: order.id } });
+    const [exception] = list.items;
+    if (!exception) throw new Error('No exception was opened');
+    expect(exception.ruleCode).toBe('R4');
+    const params = { id: exception.id };
+    const options = { version: exception.version };
+    await owner.fails(api.exceptions.update, { params, body: { status: 'resolved' } }, options);
+    await owner.ok(
+      api.exceptions.update,
+      { params, body: { status: 'ignored', resolution: 'Known delay' } },
+      options,
+    );
+    const summary = await owner.ok(api.exceptions.summary);
+    expect(summary.items.every((item) => item.count > 0)).toBe(true);
+    const aging = await owner.ok(api.reports.missingAging);
+    expect(aging.items.find((item) => item.bucket === '31-60')?.missing).toBe(1);
+  });
+
+  it('manages agents, sources, products and policies', async () => {
+    const agent = await owner.ok(api.reference.createAgent, {
+      body: { code: 'NEWAGENT', displayName: 'New agent' },
+    });
+    const request = { params: { id: agent.id }, body: { displayName: 'Renamed' } };
+    await owner.ok(api.reference.updateAgent, request, { version: agent.version });
+    expect(
+      (await owner.fails(api.reference.updateAgent, request, { version: agent.version })).code,
+    ).toBe('version_conflict');
+    const taken = await owner.fails(api.reference.createAgent, {
+      body: { code: 'NEWAGENT', displayName: 'Again' },
+    });
+    expect(taken.code).toBe('already_exists');
+    const source = await owner.ok(api.reference.createSource, {
+      body: { code: 'WALK_IN', name: 'Walk-in' },
+    });
+    await owner.ok(
+      api.reference.updateSource,
+      { params: { id: source.id }, body: { name: 'Walk in' } },
+      { version: source.version },
+    );
+    const product = await owner.ok(api.reference.createProduct, {
+      body: { code: 'PHONE', name: 'Home phone', category: 'phone' },
+    });
+    const aliased = await owner.ok(api.reference.addProductAlias, {
+      params: { id: product.id },
+      body: { alias: 'home  phone' },
+    });
+    expect(aliased.aliases).toEqual(['HOME PHONE']);
+    await owner.ok(
+      api.reference.updateProduct,
+      { params: { id: product.id }, body: { active: false } },
+      { version: product.version },
+    );
+
+    const { items, currentVersion } = await owner.ok(api.policies.list);
+    const config = items[0]?.config;
+    if (!config) throw new Error('No policy');
+    expect(currentVersion).toBe(1);
+    const body = { effectiveFrom: addDays(today, 30), config, reason: 'Test of a later change' };
+    const past = { ...body, effectiveFrom: addDays(today, -1) };
+    await owner.fails(api.policies.create, { body: past });
+    expect((await owner.ok(api.policies.create, { body })).version).toBe(2);
+    expect((await owner.ok(api.policies.list)).currentVersion).toBe(1);
+  });
+
+  it('reports figures and exports without contact details', async () => {
+    await install({
+      customer: {
+        type: 'business',
+        legalName: '=HYPERLINK("x") Inc',
+        phone: '604-555-0199',
+        email: 'office@example.com',
+      },
+    });
+    const query = { from: addDays(today, -60), to: today };
+    const { current, previous } = await finance.ok(api.reports.summary, { query });
+    expect(current.orders).toBeGreaterThan(5);
+    expect(current.paidAmountCents).toBe(0);
+    expect(previous.orders).toBe(0);
+    const daily = await finance.ok(api.reports.daily, { query });
+    expect(daily.items).toHaveLength(61);
+    expect(daily.items.reduce((sum, day) => sum + day.sold, 0)).toBe(current.orders);
+    const statuses = await finance.ok(api.reports.statusCounts, { query });
+    expect(statuses.items.reduce((sum, item) => sum + item.count, 0)).toBe(current.orders);
+    for (const by of ['agent', 'source', 'product'] as const) {
+      const { items } = await finance.ok(api.reports.breakdown, { query: { ...query, by } });
+      expect(items.reduce((sum, item) => sum + item.orders, 0)).toBe(current.orders);
+    }
+    await finance.fails(api.reports.daily, { query: { from: '1900-01-01', to: today } });
+
+    const csv = await finance.ok(api.reports.exportOrders, { query: { saleFrom: today } });
+    expect(csv).toContain('Order ID');
+    expect(csv).toContain(`"'=HYPERLINK`);
+    expect(csv).not.toMatch(/office@example|5550199/);
+  });
+
+  it('shows metrics only with the token', async () => {
+    const get = (authorization: string) =>
+      world.app.nest.inject({ method: 'GET', url: '/metrics', headers: { authorization } });
+    expect((await get('Bearer wrong')).statusCode).toBe(401);
+    expect((await get('Bearer metrics-token-for-tests')).body).toContain(
+      'http_request_duration_seconds',
+    );
+  });
+
+  describe('imports', () => {
+    const HEADER =
+      'Name,Status,Products,Pay Status,Account Number,Order Number,Phone,Install date,Sale date,Email,Address,Agent,Source,Notes';
+    let files = 0;
+    const row = (change: Record<string, string> = {}) => {
+      const cells = {
+        name: 'Sam Sample',
+        status: 'Installed',
+        products: '"1.5Gig, Plus"',
+        payout: 'PAID',
+        account: nextAccount(),
+        order: '0012345678901',
+        phone: '604-555-0150',
+        install: '"September 8, 2026"',
+        sale: '"September 4, 2026"',
+        email: 'sam@example.com',
+        address: '"5 Test Rd, Calgary, AB T3T 3T3"',
+        agent: 'SADMAN',
+        source: 'Facebook',
+        notes: '',
+        ...change,
+      };
+      return Object.values(cells).join(',');
+    };
+    const upload = async (...rows: string[]) => {
+      files += 1;
+      const reply = await owner.upload([HEADER, ...rows].join('\n'), `${files}.csv`);
+      expect(reply.status, JSON.stringify(reply.body)).toBe(202);
+      await world.runJobs();
+      return owner.ok(api.imports.get, { params: { id: reply.body.id } });
+    };
+    const commit = async (id: string, acceptUnconfirmed = false) => {
+      await owner.ok(api.imports.commit, { params: { id }, body: { acceptUnconfirmed } });
+      await world.runJobs();
+      return owner.ok(api.imports.get, { params: { id } });
+    };
+    const rowsOf = async (id: string) =>
+      (await owner.ok(api.imports.rows, { params: { id }, query: { limit: 200 } })).items;
+    const orderOf = async (id: string, index = 0) =>
+      owner.ok(api.orders.get, { params: { id: (await rowsOf(id))[index]?.orderId ?? '' } });
+
+    it('checks, saves and repeats without changing anything', async () => {
+      const account = nextAccount();
+      const rows = [
+        row({ account, order: '' }),
+        row({ name: 'Pat Pending', payout: 'PENDING', order: '', phone: '', email: '' }),
+        row({ name: 'Bad Date', sale: 'someday', order: '' }),
+      ];
+      const preview = await upload(...rows);
+      expect(preview).toMatchObject({
+        status: 'previewed',
+        rowCount: 3,
+        counts: { create: 2, warnings: 1, errors: 1 },
+      });
+      const done = await commit(preview.id);
+      expect(done).toMatchObject({ status: 'committed', committedRows: 3 });
+      const order = await orderOf(preview.id);
+      expect(order).toMatchObject({
+        accountNumber: account,
+        serviceStatus: 'installed',
+        commissionStatus: 'paid',
+        saleDate: '2026-09-04',
+        installDate: '2026-09-08',
+      });
+      expect(order.products).toHaveLength(2);
+
+      const again = await owner.upload([HEADER, ...rows].join('\n'));
+      expect(again.status).toBe(409);
+      const copy = await upload(...rows, '');
+      // The second row is now late, so the CRM is ahead of the file and stays as it is.
+      expect(copy.counts).toMatchObject({ create: 0, update: 0, unchanged: 2 });
+    });
+
+    it('updates a known order, fills blanks, and can be undone', async () => {
+      const account = nextAccount();
+      const recent = {
+        name: 'Uma Update',
+        email: 'uma@example.com',
+        sale: addDays(today, -9),
+        install: addDays(today, -5),
+      };
+      const first = await commit(
+        (await upload(row({ ...recent, account, order: '', payout: 'PENDING', phone: '' }))).id,
+      );
+      const before = await orderOf(first.id);
+      expect(before.commissionStatus).toBe('expected');
+      const second = await upload(row({ ...recent, account, order: '0099999999999' }));
+      expect(second.counts.update).toBe(1);
+      await commit(second.id);
+      const after = await orderOf(second.id);
+      expect(after).toMatchObject({
+        id: before.id,
+        commissionStatus: 'paid',
+        orderNumber: '0099999999999',
+      });
+      expect(after.contact.phone).not.toBeNull();
+
+      const undone = await owner.ok(api.imports.rollback, { params: { id: second.id } });
+      expect(undone.status).toBe('rolled_back');
+      expect(await owner.ok(api.orders.get, { params: { id: before.id } })).toMatchObject({
+        commissionStatus: 'expected',
+        orderNumber: null,
+        contact: { phone: null },
+      });
+      await owner.ok(api.imports.rollback, { params: { id: first.id } });
+      await owner.fails(api.orders.get, { params: { id: before.id } });
+      const repeated = await upload(row({ account, order: '0099999999999' }));
+      expect(repeated.counts.create).toBe(1);
+    });
+
+    it('keeps two rows on one account as two orders and flags them', async () => {
+      const account = nextAccount();
+      const item = await commit(
+        (
+          await upload(
+            row({ name: 'One Shared', account, order: '' }),
+            row({ name: 'Two Shared', account, order: '' }),
+          )
+        ).id,
+      );
+      const [first, second] = [await orderOf(item.id, 0), await orderOf(item.id, 1)];
+      expect(first.id).not.toBe(second.id);
+      const { items } = await owner.ok(api.exceptions.list, { query: { orderId: second.id } });
+      expect(items.map((e) => e.ruleCode)).toContain('R7');
+    });
+
+    it('opens one exception when the commission does not fit the service status', async () => {
+      const item = await commit(
+        (await upload(row({ name: 'Cleo Clawback', order: '', payout: 'CLAWBACK' }))).id,
+      );
+      const { id } = await orderOf(item.id);
+      const { items } = await owner.ok(api.exceptions.list, { query: { orderId: id } });
+      expect(items.map((e) => e.ruleCode)).toEqual(['R3']);
+    });
+
+    it('does not undo an import whose orders were changed later', async () => {
+      const item = await commit((await upload(row({ order: '' }))).id);
+      const { id } = await orderOf(item.id);
+      await owner.ok(api.orders.addNote, { params: { id }, body: { body: 'Called' } });
+      const problem = await owner.fails(api.imports.rollback, { params: { id: item.id } });
+      expect(problem.code).toBe('import_changed_since');
+    });
+
+    it('needs an owner to accept meanings that are not confirmed', async () => {
+      const item = await upload(row({ order: '', payout: '"MISSING, PAY2"' }));
+      expect(item.usesUnconfirmedPolicy).toBe(true);
+      const params = { id: item.id };
+      expect((await owner.fails(api.imports.commit, { params, body: {} })).code).toBe(
+        'import_unconfirmed',
+      );
+      const admin = await world.as('admin');
+      await admin.fails(api.imports.commit, { params, body: { acceptUnconfirmed: true } });
+      expect((await commit(item.id, true)).status).toBe('committed');
+      expect((await orderOf(item.id)).commissionStatus).toBe('missing');
+    });
+
+    it('asks for a mapping when a column is not recognised', async () => {
+      const header = HEADER.replace('Pay Status', 'Payment');
+      const reply = await owner.upload([header, row({ order: '' })].join('\n'));
+      expect(reply.body).toMatchObject({ status: 'parsed', missingColumns: ['payout'] });
+      const params = { id: reply.body.id };
+      await owner.fails(api.imports.setMapping, { params, body: { mapping: { Name: 'name' } } });
+      await owner.ok(api.imports.setMapping, {
+        params,
+        body: { mapping: { ...reply.body.mapping, Payment: 'payout' } },
+      });
+      await world.runJobs();
+      const checked = await owner.ok(api.imports.get, { params });
+      expect(checked).toMatchObject({ status: 'previewed', counts: { create: 1 } });
+    });
+
+    it('continues after a failure in the middle without saving a row twice', async () => {
+      const rows = Array.from({ length: 150 }, (_, index) =>
+        row({ name: `Batch Person${index}`, order: '', phone: '', email: '' }),
+      );
+      const item = await upload(...rows);
+      const { importRow } = world.app.prisma;
+      const where = { importId_rowNumber: { importId: item.id, rowNumber: 120 } };
+      const { raw } = await importRow.findUniqueOrThrow({ where });
+      await importRow.update({ where, data: { raw: Prisma.JsonNull } });
+      const stopped = await commit(item.id);
+      expect(stopped).toMatchObject({ status: 'previewed', committedRows: 100 });
+      expect(stopped.error).not.toBeNull();
+
+      await importRow.update({ where, data: { raw: raw as Prisma.InputJsonObject } });
+      const done = await commit(item.id);
+      expect(done).toMatchObject({ status: 'committed', committedRows: 150, error: null });
+      const ids = (await rowsOf(item.id)).map((r) => r.orderId);
+      expect(new Set(ids).size).toBe(150);
+      const { items } = await owner.ok(api.orders.list, {
+        query: { search: 'batch person', limit: 200 },
+      });
+      expect(items).toHaveLength(150);
+    });
+
+    it('refuses files that are not CSV', async () => {
+      const reply = await owner.upload(Buffer.from([0xff, 0xfe, 0x00]));
+      expect(reply.status).toBe(422);
+    });
+  });
+});

@@ -1,0 +1,142 @@
+import { DEFAULT_ROLES, INITIAL_POLICY } from '@crm/domain';
+import type { PrismaClient } from './client.js';
+
+export const SYSTEM_USER_ID = '00000000-0000-7000-8000-000000000001';
+
+const AGENTS = ['SAIFUL', 'KM', 'SADMAN', 'TAMIM', 'AMAN', 'ABED'];
+
+const SOURCES = [
+  { code: 'SALES_CALL', name: 'Sales call' },
+  { code: 'FACEBOOK', name: 'Facebook' },
+  { code: 'REFERRAL', name: 'Referral' },
+];
+
+interface ProductSeed {
+  code: string;
+  name: string;
+  category: string;
+  speedMbps?: number;
+  aliases: string[];
+}
+
+const PRODUCTS: ProductSeed[] = [
+  {
+    code: 'INTERNET_100',
+    name: 'Internet 100 Mbps',
+    category: 'internet',
+    speedMbps: 100,
+    aliases: ['100 MBPS'],
+  },
+  {
+    code: 'INTERNET_500',
+    name: 'Internet 500 Mbps',
+    category: 'internet',
+    speedMbps: 500,
+    aliases: ['500 MBPS'],
+  },
+  {
+    code: 'INTERNET_1000',
+    name: 'Internet 1 Gig',
+    category: 'internet',
+    speedMbps: 1000,
+    aliases: ['1 GIG'],
+  },
+  {
+    code: 'INTERNET_1500',
+    name: 'Internet 1.5 Gig',
+    category: 'internet',
+    speedMbps: 1500,
+    aliases: ['1.5GIG'],
+  },
+  {
+    code: 'INTERNET_2000',
+    name: 'Internet 2 Gig',
+    category: 'internet',
+    speedMbps: 2000,
+    aliases: ['2 GIG'],
+  },
+  {
+    code: 'HOME_5G',
+    name: '5G Home Internet',
+    category: '5g',
+    aliases: ['5G', '5G HOME INTERNET'],
+  },
+  {
+    code: 'BUSINESS_WEST',
+    name: 'West Business Internet',
+    category: 'business',
+    aliases: ['WEST BUSINESS INTERNET'],
+  },
+  { code: 'TV_ESSENTIAL', name: 'TV Essential', category: 'tv', aliases: ['ESSENTIAL'] },
+  { code: 'TV_PLUS', name: 'TV Plus', category: 'tv', aliases: ['PLUS'] },
+  { code: 'TV_ULTIMATE', name: 'TV Ultimate', category: 'tv', aliases: ['ULTIMATE'] },
+  { code: 'STREAMSAVER', name: 'StreamSaver', category: 'tv', aliases: ['STREAMSAVER'] },
+  { code: 'APPLE_TV', name: 'Apple TV', category: 'tv', aliases: ['APPTV'] },
+  {
+    code: 'HOME_SECURITY',
+    name: 'Home Security',
+    category: 'security',
+    aliases: ['HOME SECURITY'],
+  },
+  { code: 'HOME_PHONE', name: 'Home Phone', category: 'phone', aliases: ['HOMEPHONE'] },
+  {
+    code: 'STORM_READY',
+    name: 'Storm-Ready',
+    category: 'internet',
+    aliases: ['STROM-READY', 'STORM-READY'],
+  },
+];
+
+/** Creates missing reference data. Never overwrites values that an admin has changed. */
+export async function seed(prisma: PrismaClient): Promise<void> {
+  const createdById = SYSTEM_USER_ID;
+  await prisma.$transaction(async (tx) => {
+    await tx.user.createMany({
+      data: [{ id: SYSTEM_USER_ID, email: 'system@crm.invalid', displayName: 'System' }],
+      skipDuplicates: true,
+    });
+    await tx.policyVersion.createMany({
+      data: [
+        {
+          version: 1,
+          effectiveFrom: new Date('2026-01-01'),
+          config: INITIAL_POLICY,
+          reason: 'Initial answers from the business owner, 2026-12-15',
+          createdById,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    await tx.agent.createMany({
+      data: AGENTS.map((code) => ({ code, displayName: code, createdById })),
+      skipDuplicates: true,
+    });
+    await tx.leadSource.createMany({
+      data: SOURCES.map((source) => ({ ...source, createdById })),
+      skipDuplicates: true,
+    });
+    for (const { aliases, ...product } of PRODUCTS) {
+      const { id: productId } = await tx.product.upsert({
+        where: { code: product.code },
+        create: { ...product, createdById },
+        update: {},
+        select: { id: true },
+      });
+      await tx.productAlias.createMany({
+        data: aliases.map((alias) => ({ alias, productId, createdById })),
+        skipDuplicates: true,
+      });
+    }
+    for (const { permissions, ...role } of DEFAULT_ROLES) {
+      const existing = await tx.role.findUnique({ where: { code: role.code } });
+      if (existing) continue;
+      await tx.role.create({
+        data: {
+          ...role,
+          createdById,
+          permissions: { create: permissions.map((permission) => ({ permission })) },
+        },
+      });
+    }
+  });
+}

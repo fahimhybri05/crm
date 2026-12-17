@@ -1,0 +1,22 @@
+[Unit]
+Description=Sales CRM API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=crm
+Group=crm
+WorkingDirectory=/srv/crm/api
+Environment=NODE_ENV=production
+ExecStart=/srv/crm/node_modules/.bin/node dist/main.js
+Restart=always
+RestartSec=5
+# The app needs up to 30 seconds to finish its current work.
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

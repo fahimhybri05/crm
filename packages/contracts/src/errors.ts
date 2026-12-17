@@ -1,0 +1,53 @@
+import { z } from 'zod';
+
+/** Stable error codes. Clients may branch on these; never rename one. */
+export const ERROR_CODES = {
+  validation_failed: [400, 'The request is not valid. See "issues" for each field.'],
+  idempotency_key_required: [400, 'The Idempotency-Key header is missing.'],
+  not_signed_in: [401, 'There is no valid session.'],
+  invalid_credentials: [401, 'The email, password or code is wrong.'],
+  two_factor_required: [403, 'The session still needs a two-factor code.'],
+  two_factor_setup_required: [403, 'The role requires two-factor sign-in, which is not set up.'],
+  password_change_required: [403, 'The temporary password must be changed first.'],
+  forbidden: [403, 'The user does not have the required permission.'],
+  origin_not_allowed: [403, 'The request came from another website.'],
+  not_found: [404, 'The record does not exist.'],
+  version_conflict: [409, 'The record changed since it was read. Reload it and try again.'],
+  already_exists: [409, 'A record with the same unique value exists.'],
+  duplicate_account: [409, 'Another order uses this account. Link them as a renewal or add-on.'],
+  idempotency_key_reused: [409, 'The Idempotency-Key was already used for a different request.'],
+  import_already_uploaded: [409, 'The same file was already imported.'],
+  import_not_ready: [409, 'The import is not in a state that allows this action.'],
+  import_unconfirmed: [409, 'The import uses business meanings that are not confirmed yet.'],
+  import_changed_since: [
+    409,
+    'Orders from this import were changed later, so it cannot be undone.',
+  ],
+  if_match_required: [428, 'The If-Match header is missing.'],
+  file_too_large: [413, 'The file is too large.'],
+  transition_not_allowed: [422, 'The status cannot change this way.'],
+  override_reason_required: [422, 'A forced change needs a reason.'],
+  contact_required: [422, 'A booked order needs more contact details.'],
+  install_date_required: [422, 'This status needs an install date.'],
+  invalid_reference: [422, 'A linked record does not exist or is inactive.'],
+  invalid_file: [422, 'The file is not a readable CSV export.'],
+  rate_limited: [429, 'There were too many requests. Wait and try again.'],
+  internal_error: [
+    500,
+    'Something failed on the server. Use the request ID to find the log entry.',
+  ],
+} as const satisfies Record<string, readonly [number, string]>;
+
+export type ErrorCode = keyof typeof ERROR_CODES;
+
+/** RFC 9457 problem details. */
+export const problemSchema = z.object({
+  type: z.string(),
+  title: z.string(),
+  status: z.int(),
+  code: z.string(),
+  detail: z.string().optional(),
+  requestId: z.string(),
+  issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+});
+export type Problem = z.infer<typeof problemSchema>;

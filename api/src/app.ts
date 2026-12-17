@@ -1,0 +1,171 @@
+import 'reflect-metadata';
+import { timingSafeEqual } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
+import type { Endpoint } from '@crm/contracts';
+import { createPrismaClient, type PrismaClient } from '@crm/db';
+import { Module, type DynamicModule, type ExecutionContext } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { collectDefaultMetrics, Histogram, Registry } from 'prom-client';
+import { AuthController } from './auth/auth.controller.js';
+import { AuthService } from './auth/auth.service.js';
+import { SessionService } from './auth/session.service.js';
+import { AccessGuard } from './common/access.guard.js';
+import { ContractInterceptor } from './common/contract.interceptor.js';
+import { PolicyService } from './common/policy.service.js';
+import { ProblemFilter } from './common/problem.filter.js';
+import { ENDPOINT } from './common/route.js';
+import { CONFIG, PRISMA } from './common/tokens.js';
+import type { Config } from './config.js';
+import { ImportProcessor } from './imports/import-processor.js';
+import { ImportsController } from './imports/imports.controller.js';
+import { CustomersController } from './modules/customers.controller.js';
+import { ExceptionsController } from './modules/exceptions.controller.js';
+import { GovernanceController } from './modules/governance.controller.js';
+import { JobsService } from './modules/jobs.service.js';
+import { ReferenceController } from './modules/reference.controller.js';
+import { ReportsController } from './modules/reports.controller.js';
+import { SystemController } from './modules/system.controller.js';
+import { UsersController } from './modules/users.controller.js';
+import { OrderReader } from './orders/order-reader.js';
+import { OrderWriter } from './orders/order-writer.js';
+import { OrdersController } from './orders/orders.controller.js';
+import { Reconciler } from './orders/reconciler.js';
+
+const DEFAULT_RATE_LIMIT = 600;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+const rateLimit = (context: ExecutionContext): number =>
+  (Reflect.getMetadata(ENDPOINT, context.getHandler()) as Endpoint | undefined)?.rateLimit ??
+  DEFAULT_RATE_LIMIT;
+
+@Module({})
+class AppModule {}
+
+export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
+  return {
+    module: AppModule,
+    imports: [
+      ThrottlerModule.forRoot({
+        throttlers: [{ ttl: 60_000, limit: rateLimit }],
+        skipIf: () => !config.rateLimits,
+      }),
+    ],
+    controllers: [
+      SystemController,
+      AuthController,
+      UsersController,
+      OrdersController,
+      CustomersController,
+      ExceptionsController,
+      ImportsController,
+      ReportsController,
+      ReferenceController,
+      GovernanceController,
+    ],
+    providers: [
+      { provide: CONFIG, useValue: config },
+      { provide: PRISMA, useValue: prisma },
+      { provide: APP_GUARD, useClass: ThrottlerGuard },
+      { provide: APP_GUARD, useClass: AccessGuard },
+      { provide: APP_INTERCEPTOR, useClass: ContractInterceptor },
+      { provide: APP_FILTER, useClass: ProblemFilter },
+      AuthService,
+      SessionService,
+      PolicyService,
+      OrderReader,
+      OrderWriter,
+      Reconciler,
+      ImportProcessor,
+      JobsService,
+    ],
+  };
+}
+
+export interface App {
+  nest: NestFastifyApplication;
+  prisma: PrismaClient;
+  close(): Promise<void>;
+}
+
+export async function createApp(config: Config): Promise<App> {
+  const prisma = createPrismaClient(config.databaseUrl, {
+    maxConnections: config.databasePoolSize,
+  });
+  const adapter = new FastifyAdapter({
+    // Only a proxy on this machine may say who the visitor is; others could invent an address.
+    trustProxy: config.trustProxy ? 'loopback' : false,
+    bodyLimit: 1024 * 1024,
+    genReqId: () => crypto.randomUUID(),
+    logger: {
+      level: config.logLevel,
+      // Search text can hold a customer's name, so only the path of a request is logged.
+      serializers: {
+        req: (request: { method: string; url: string }) => ({
+          method: request.method,
+          path: request.url.split('?')[0],
+        }),
+      },
+      redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]'],
+    },
+  });
+  const nest = await NestFactory.create<NestFastifyApplication>(
+    appModule(config, prisma),
+    adapter,
+    { logger: config.logLevel === 'silent' ? false : ['fatal', 'error', 'warn', 'log'] },
+  );
+  nest.setGlobalPrefix('api/v1');
+  await nest.register(cookie);
+  await nest.register(helmet);
+  await nest.register(multipart, {
+    limits: { files: 1, fields: 5, fileSize: MAX_UPLOAD_BYTES },
+  });
+  const server = nest.getHttpAdapter().getInstance();
+  server.addHook('onSend', async (request, reply) => {
+    void reply.header('x-request-id', request.id).header('cache-control', 'no-store');
+  });
+  if (config.metricsToken) addMetrics(server, config.metricsToken);
+  await nest.init();
+  await server.ready();
+  return {
+    nest,
+    prisma,
+    close: async () => {
+      await nest.close();
+      await prisma.$disconnect();
+    },
+  };
+}
+
+function addMetrics(
+  server: ReturnType<ReturnType<NestFastifyApplication['getHttpAdapter']>['getInstance']>,
+  token: string,
+): void {
+  const registry = new Registry();
+  collectDefaultMetrics({ register: registry });
+  const duration = new Histogram({
+    name: 'http_request_duration_seconds',
+    help: 'Time to answer a request',
+    labelNames: ['method', 'route', 'status'],
+    registers: [registry],
+  });
+  server.addHook('onResponse', async (request, reply) => {
+    const labels = {
+      method: request.method,
+      route: request.routeOptions.url ?? 'unknown',
+      status: reply.statusCode,
+    };
+    duration.observe(labels, reply.elapsedTime / 1000);
+  });
+  const expected = Buffer.from(`Bearer ${token}`);
+  server.get('/metrics', async (request, reply) => {
+    const given = Buffer.from(request.headers.authorization ?? '');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      return reply.status(401).send();
+    }
+    return reply.header('content-type', registry.contentType).send(await registry.metrics());
+  });
+}

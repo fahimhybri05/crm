@@ -1,0 +1,23 @@
+# Customer personal data: never commit
+/resources/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Local files
+*.log
+.DS_Store
+.claude/settings.local.json
+/packages/db/src/generated/
+next-env.d.ts
+test-results/

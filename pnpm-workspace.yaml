@@ -1,0 +1,9 @@
+packages:
+  - 'api'
+  - 'admin'
+  - 'website'
+  - 'packages/*'
+allowBuilds:
+  '@prisma/engines': true
+  prisma: true
+  '@embedded-postgres/linux-x64': true

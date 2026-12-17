@@ -1,0 +1,236 @@
+# Sales Orders CRM: Data Analysis and Implementation Plan
+
+2026-12-15. For the development team and the business owner.
+
+This document checks `docs/CRM_PLAN.md` against the September and October 2026 order exports, then sets the build order. `CRM_PLAN.md` remains the product scope. `CLAUDE.md` decides the stack (NestJS, Next.js, PostgreSQL or MySQL) and the engineering rules. Customer details are left out on purpose.
+
+## 1. Summary
+
+- The product plan is sound, and its headline numbers match the data. Its migration rules need correcting before anyone writes the schema.
+- **55 installed orders have missing commission, and 53 of them were installed more than 30 days ago.** They can be chased now, without waiting for the CRM.
+- `PAY2` most likely means "second pay period", not "second installment". The planned mapping would count 31 unpaid orders as paid.
+- The `K#######` values stored as business account numbers appear to be order numbers.
+- The exports contain no commission amounts. No report can show missing dollars until amounts or provider statements are supplied.
+- There is no data for sales in November or December. Those months must be imported before the spreadsheets are retired.
+
+**Build order:** decisions, foundation, import, orders, payouts, dashboard, go-live.
+
+## 2. What the data shows
+
+### Confirmed
+
+| Measure | September | October |
+| --- | --- | --- |
+| Orders | 330 | 295 |
+| Installed / cancelled / scheduled | 297 / 33 / 0 | 259 / 34 / 2 |
+| PAID, share of all orders | 248 (75%) | 231 (78%) |
+| PAID, share of installed orders | 84% | 89% |
+| Any MISSING | 41 | 32 |
+| Any CLAWBACK | 9 | 3 |
+| PAID rate, Sales call / Facebook | 78% / 70% | 86% / 71% |
+| Cancel rate, Sales call / Facebook | 9% / 13% | 7% / 15% |
+
+- Each `_all.csv` contains exactly the same rows as its partner. Import one file per month.
+- No account number appears twice within or across the two months.
+- No order has an install date before its sale date, and none lacks a sale date.
+- One agent, SAIFUL, is credited with 535 of 625 orders (86%).
+
+### Missing commission
+
+The 73 MISSING orders are not all the same problem:
+
+| Service status | Orders | Meaning |
+| --- | --- | --- |
+| Installed | 55 | Likely recoverable. Dispute these. |
+| Cancelled | 16 | Not owed, as the owner confirmed. Import as `void`. |
+| Scheduled | 2 | Not due yet. Confirm the install first. |
+
+Of the 55 installed, 30 were installed 61 to 90 days ago, 23 were 31 to 60 days ago, one is under 30 days and one has no install date.
+
+Two products stand out: 5G (8 of 15 orders missing) and orders with a `K` number (8 of 20 missing, 7 of 20 cancelled).
+
+### Where the product plan needs correcting
+
+| # | Plan says | Data shows | Change |
+| --- | --- | --- | --- |
+| 1 | `MISSING, PAY2` = first installment paid, second missing | All 31 rows were installed on or after Sep 29; 30 were installed in October. No row reads `PAID, PAY2`. | Treat as one missing payment expected in pay period 2, once confirmed. The plan's mapping would also break its own sign-off, giving 279 paid orders instead of 248. |
+| 2 | Business accounts match `K#######` | All 20 are in October, which has no Order Number column. In 2 rows the note calls the same value the order number. September notes also use `K` for order numbers. | Import as the order number, leave the account blank and open an exception, once confirmed. |
+| 3 | 10-digit values are an account format | All 5 begin with a Canadian area code (236, 431, 519, 709). | Probably phone numbers. Open an exception; do not save as an account. |
+| 4 | Legacy rows fit the two state machines | 16 cancelled + missing, 2 scheduled + missing, 12 installed + cancelled payout, 1 cancelled + pending, and 3 `RENEW` rows do not fit. | Load them as opening balances (section 3). |
+| 5 | R7 blocks any second order on an account | Renewals and later add-ons normally reuse an account. | Block accidental duplicates; allow a linked renewal or add-on. |
+| 6 | About 91 late-September rows lack contact data | 91 lack an order number, 86 lack both phone and email, and 84 lack all three. The first is dated Sep 4. | Use these counts for sign-off. |
+| 7 | 13 October notes lost dollar amounts | 9 notes show the damaged activation credit. | Re-enter from the agreements. |
+| 8 | October contact data can be matched | October has no phone or email column; 25 notes contain a phone number. | Missing contact must be a warning, not an error. |
+| 9 | Payout enum has `pending`, `partially_paid` | The plan's own state diagram uses `expected`. | Use the states in `CLAUDE.md`. |
+| 10 | PDF intake extracts agreement text | All 17 sample PDFs have no extractable text. None matches an order by its filename number. | PDF intake needs OCR. Keep it in Phase 2. |
+
+Other cleanup the importer must handle: 70 names ending in `(1)`, 239 address cells with line breaks, 26 blank addresses, 8 blank account numbers, 1 blank product, 2 blank payout values, and one install date with a time and zone. Three September rows have a phone or account number in the order number field.
+
+### Privacy finding
+
+One September note appears to contain a customer's login details and a date. Remove it from the source and have the password changed if it is real. The importer must detect notes like this and keep the value out of both `notes` and the stored raw row.
+
+`CRM_PLAN.md` also contains customer names and phone numbers. Replace them with invented examples before the first commit.
+
+## 3. Design decisions
+
+Items marked **decided** were settled by the owner on 2026-12-15. Items marked **confirm** depend on the open questions in section 6. The rest are recommendations.
+
+1. **Opening balances.** Each migrated order gets one service event and one or more payout events marked `origin = legacy_import`. They record the spreadsheet's state without passing through the transition rules, and keep the original text. Contradictions also open an exception. Normal transition rules apply from then on.
+2. **One commission status, many ledger events.** The order holds a single current status; amounts and pay periods live on events. `pay_period` is a column, so `PAY2` needs no status of its own. **Confirm.**
+3. **Separate identifiers.** Account number, order number and BAN are separate typed fields. An unrecognised value is stored as entered on the import row and raises an exception.
+4. **Duplicate rule R7.** Block a second order on the same account unless the user links it to the earlier order as a renewal or add-on. **Decided.**
+5. **Amounts are optional.** A missing amount is `null`, never zero. Reports show counts, plus how many orders have no amount.
+6. **Attribution is explicit.** Store the credited agent, the portal login and the rule used. When the login and the credited agent differ, an admin chooses who gets the credit; the system never decides. 13 October notes have such a mismatch. They import with the spreadsheet's agent and open an exception. **Decided.**
+7. **Product and segment are separate.** Business orders are recorded as `1.5GIG`, so the product name cannot identify them. Store customer type separately.
+8. **Contact data.** A new order needs both phone and email before it can be booked; a draft can be saved without them. **Decided.** Imported orders may lack them and open an exception instead.
+9. **Cancelled orders marked MISSING** were not owed commission. Import all 16 as `void`, keep the original text, and leave them out of missing totals and disputes. **Decided.**
+10. **Unconfirmed values stay neutral.** Until confirmed, `PAY2` orders count as missing and not paid, `K` numbers are saved only on the import row, and `RENEW` orders are flagged as renewals with commission under review. All three open exceptions.
+
+## 4. Build plan
+
+Each milestone starts when the previous gate passes, except where work is marked parallel.
+
+### M0. Decisions and immediate actions
+
+- Get answers to the open questions in section 6.
+- Build a dispute list of the 55 installed orders with missing commission and assign an owner.
+- Obtain exports for sales from November onward and one provider commission statement (PDF or email).
+- Remove the login details, clean the examples in `CRM_PLAN.md`, then initialise git.
+
+**Gate:** the dispute list has an owner and the repository is clean of personal data. `PAY2`, `K` numbers and `RENEW` may stay open during M1 and the staging import, but they block the production import.
+
+### M1. Foundation
+
+- Monorepo, CI (Docker comes later, at the owner's request), `VERSION`, `CHANGELOG.md`.
+- `packages/domain`: both state machines, normalizers and validators, with unit tests.
+- Schema and migrations: reference data, customers, addresses, accounts, orders, lines, events, exceptions, imports, audit and outbox.
+- Sign-in, 2FA, roles and permissions, audit log, personal-data masking.
+- Backups, with one successful restore.
+
+**Gate:** every role is tested, each write is audited, and event and audit rows cannot be edited or deleted by the app's database role.
+
+### M2. Import and migration
+
+- Upload, parse, map, normalize, validate and match, preview, commit, rollback.
+- Header, product and agent alias tables; configurable legacy payout map.
+- Notes parser, including detection of login details.
+- Exception queue with assignment.
+- Trial import of both months on staging.
+
+**Gate:** the sign-off checks in section 5 pass, and importing the same file twice changes nothing.
+
+### M3. Orders, customers and agents
+
+Can start in parallel once the M1 API and contracts are stable.
+
+- Shared table with server-side filters and saved views.
+- Order list, detail with timeline, create form, and transition actions.
+- Customers with duplicate detection and merge; agents, aliases, sources and products.
+
+**Gate:** an admin can create an order and take it from booked to installed without using a spreadsheet.
+
+### M4. Payouts and reconciliation
+
+- Payout ledger, rules R1 to R8, nightly job.
+- Missing-commission board by age, dispute workflow, clawback register.
+- Manual payout entry first. Then provider statement intake: statements arrive as PDF or email, so data must be extracted and reviewed by a person before matching. This part is blocked until a sample arrives; a scanned PDF would also need OCR.
+
+**Gate:** the board shows the 55 installed orders, adjusted for any resolved since export, separately from the 18 cancelled or scheduled ones. At least 95% of a sample statement matches automatically.
+
+### M5. Dashboard and reports
+
+- KPI tiles, daily orders, payout funnel, missing-commission aging, agent scorecard, using Apache ECharts.
+- Five standard reports with CSV and XLSX export.
+- Show PAID rate against installed orders as the main figure, with the share of all orders beside it.
+
+**Gate:** every figure equals the order list under the same filters.
+
+### M6. Go-live
+
+- Import the remaining months, triage exceptions, train admins, run acceptance tests.
+- Take a backup, run the final import, then make the spreadsheets read-only.
+
+**Gate:** admins complete a full month's import without developer help, and the owner signs off the counts.
+
+### Schedule
+
+`CRM_PLAN.md` targets go-live on 2027-03-12, assuming two developers, part-time QA and a 2027-01-04 start. That estimate was made for a Laravel API, so the team should re-estimate it for NestJS at the end of M0. If time runs short, defer statement matching, customer merge and scheduled reports. Do not defer audit, backups, import rollback or masking.
+
+## 5. Migration sign-off
+
+| Check | September | October |
+| --- | --- | --- |
+| Orders | 330 | 295 |
+| Installed / cancelled / scheduled | 297 / 33 / 0 | 259 / 34 / 2 |
+| Orders with a paid event | 248 | 231 |
+| Orders marked missing in the source | 41 | 32 |
+| Orders marked clawback in the source | 9 | 3 |
+
+Expected exceptions on the first run. One order can appear in several rows:
+
+| Exception | Orders |
+| --- | --- |
+| No phone or email, September | 86 |
+| No phone or email column, October | 295, less any contact recovered from notes |
+| `PAY2` meaning unconfirmed | 31 |
+| `K` number in the account field | 20 |
+| Cancelled + missing (imported as `void`, for information) | 16 |
+| Login or representative differs from credited agent | 13 |
+| Installed + cancelled payout | 12 |
+| Blank account number | 8 |
+| Account format not recognised (5 ten-digit, 3 with prefix 014, 031 or 039) | 8 |
+| Installed + clawback, excluding rows that also say cancelled | 7 |
+| `RENEW` meaning unconfirmed | 3 |
+| Scheduled + missing | 2 |
+| Blank payout status | 2 |
+
+Open one grouped exception for October contact data, not 295 separate ones, or the queue will be unusable on day one.
+
+## 6. Questions for the business owner
+
+### Answered on 2026-12-15
+
+These answers are provisional. Each is stored as versioned policy and can be changed without a release; see `docs/adr/0001-changeable-business-policy.md`.
+
+| Question | Answer |
+| --- | --- |
+| Can one account have several orders? | Yes, if linked as a renewal or add-on |
+| Who gets credit when the login and the folder differ? | An admin decides each time |
+| Is commission owed on cancelled orders marked MISSING? | No |
+| Which contact fields must a new order have? | Phone and email |
+| Does the provider send a commission statement? | Yes, as PDF or email |
+
+### Open
+
+**Blocking the production import** (the owner is not sure; ask the provider or whoever maintained the spreadsheets)
+
+1. Does `PAY2` mean the payment was expected in the second pay period? The data suggests yes.
+2. Are `K#######` values order numbers? If so, where is the business account number? The data suggests they are.
+3. What does `RENEW` mean for commission: a different rate, or none?
+
+**Blocking M4**
+
+4. Please supply a sample commission statement.
+5. How much commission is due per product? Is there a deadline for disputing a missing payment?
+
+**Before go-live**
+
+6. Where are the orders sold since November 1?
+7. How long must customer data be kept after a cancellation?
+8. What does `Ref` mean? All Sales call and Referral rows say Yes; Facebook rows are split 42 Yes, 74 No.
+
+## 7. Main risks
+
+| Risk | Response |
+| --- | --- |
+| A wrong `PAY2` mapping overstates paid orders | Keep the mapping configurable and block the production import until it is confirmed |
+| Dispute deadlines pass during development | Work the dispute list in M0 |
+| The exception queue is too large to use | Group by cause, sort by money at risk, allow bulk resolution |
+| Admins keep using spreadsheets | Import recent months before go-live, then make the sheets read-only |
+| Personal data leaks through the repo, logs or raw rows | Git-ignore exports, use synthetic fixtures, mask by role, restrict and expire raw rows |
+| No statement sample arrives | Ship manual payout entry first; add matching later |
+
+## Method and limits
+
+Both months were read with a CSV parser and compared with their `_all.csv` copies. Ages are measured to 2026-12-15 and assume the export's payout status is still current. The meanings of `PAY2`, `K` numbers and 10-digit values are inferred from patterns, not confirmed. PDFs were tested for extractable text and filename matches only; their contents were not reviewed.

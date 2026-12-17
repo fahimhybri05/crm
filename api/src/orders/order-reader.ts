@@ -1,0 +1,158 @@
+import type { api, RequestOf, ResponseOf } from '@crm/contracts';
+import type { Prisma, PrismaClient } from '@crm/db';
+import { Inject, Injectable } from '@nestjs/common';
+import { can, type Actor } from '../common/actor.js';
+import { ApiError } from '../common/api-error.js';
+import { toDate } from '../common/format.js';
+import { decodeCursor, toPage } from '../common/paging.js';
+import { PRISMA } from '../common/tokens.js';
+import {
+  detailOrder,
+  OPEN_EXCEPTION,
+  orderInclude,
+  summarizeOrder,
+  type OrderDetail,
+} from './order-view.js';
+
+type ListQuery = RequestOf<typeof api.orders.list>['query'];
+export type OrderFilters = Omit<ListQuery, 'cursor' | 'limit' | 'sort'>;
+type Timeline = ResponseOf<typeof api.orders.timeline>;
+
+export function orderWhere(filters: OrderFilters): Prisma.OrderWhereInput {
+  const { saleFrom, saleTo, installFrom, installTo } = filters;
+  return {
+    deletedAt: null,
+    serviceStatus: filters.serviceStatus,
+    commissionStatus: filters.commissionStatus,
+    agentId: filters.agentId,
+    sourceId: filters.sourceId,
+    saleDate: { gte: saleFrom && toDate(saleFrom), lte: saleTo && toDate(saleTo) },
+    ...((installFrom ?? installTo) && {
+      installDate: { gte: installFrom && toDate(installFrom), lte: installTo && toDate(installTo) },
+    }),
+    ...(filters.search && { searchText: { contains: filters.search.toLowerCase() } }),
+    ...(filters.productId && {
+      lines: { some: { productId: filters.productId, deletedAt: null } },
+    }),
+    ...(filters.province && { serviceAddress: { province: filters.province } }),
+    ...(filters.hasExceptions !== undefined && {
+      exceptions: filters.hasExceptions ? { some: OPEN_EXCEPTION } : { none: OPEN_EXCEPTION },
+    }),
+  };
+}
+
+@Injectable()
+export class OrderReader {
+  constructor(@Inject(PRISMA) private readonly prisma: PrismaClient) {}
+
+  async list(query: ListQuery): Promise<ResponseOf<typeof api.orders.list>> {
+    const { cursor, limit, sort, ...filters } = query;
+    const field = sort.endsWith('saleDate') ? 'saleDate' : 'createdAt';
+    const direction = sort.startsWith('-') ? 'desc' : 'asc';
+    const rows = await this.prisma.order.findMany({
+      where: { AND: [orderWhere(filters), cursor ? after(cursor, field, direction) : {}] },
+      orderBy: [{ [field]: direction }, { id: direction }],
+      take: limit + 1,
+      include: orderInclude,
+    });
+    return toPage(rows, limit, summarizeOrder, (row) => row[field].toISOString());
+  }
+
+  async get(id: string, tx: Prisma.TransactionClient = this.prisma): Promise<OrderDetail> {
+    const order = await tx.order.findFirst({
+      where: { id, deletedAt: null },
+      include: orderInclude,
+    });
+    if (!order) throw new ApiError('not_found');
+    return detailOrder(order);
+  }
+
+  async timeline(orderId: string, actor: Actor): Promise<Timeline> {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, deletedAt: null },
+      select: {
+        serviceEvents: true,
+        payoutEvents: can(actor, 'payouts.view'),
+        notes: { where: { deletedAt: null } },
+      },
+    });
+    if (!order) throw new ApiError('not_found');
+    // The result type ignores the permission switch above, so the list may be absent.
+    const payouts = (order.payoutEvents as typeof order.payoutEvents | undefined) ?? [];
+    const users = await this.prisma.user.findMany({
+      where: {
+        id: {
+          in: [...order.serviceEvents, ...payouts, ...order.notes].map((e) => e.createdById),
+        },
+      },
+      select: { id: true, displayName: true },
+    });
+    const names = new Map(users.map((user) => [user.id, user.displayName]));
+    const empty = {
+      from: null,
+      to: null,
+      forced: false,
+      amountCents: null,
+      payPeriod: null,
+      reference: null,
+      legacyValue: null,
+    };
+    const items: Timeline['items'] = [
+      ...order.serviceEvents.map((e) => ({
+        ...empty,
+        id: e.id,
+        kind: 'service' as const,
+        at: e.occurredAt.toISOString(),
+        recordedAt: e.createdAt.toISOString(),
+        actor: names.get(e.createdById) ?? '',
+        from: e.fromStatus,
+        to: e.toStatus,
+        forced: e.forced,
+        origin: e.origin,
+        text: e.reason,
+      })),
+      ...payouts.map((e) => ({
+        id: e.id,
+        kind: 'payout' as const,
+        at: e.occurredAt.toISOString(),
+        recordedAt: e.createdAt.toISOString(),
+        actor: names.get(e.createdById) ?? '',
+        from: e.fromStatus,
+        to: e.toStatus,
+        forced: e.forced,
+        origin: e.origin,
+        text: e.reason,
+        amountCents: e.amountCents === null ? null : Number(e.amountCents),
+        payPeriod: e.payPeriod,
+        reference: e.reference,
+        legacyValue: e.legacyValue,
+      })),
+      ...order.notes.map((note) => ({
+        ...empty,
+        id: note.id,
+        kind: 'note' as const,
+        at: note.createdAt.toISOString(),
+        recordedAt: note.createdAt.toISOString(),
+        actor: names.get(note.createdById) ?? '',
+        origin: 'user' as const,
+        text: note.body,
+      })),
+    ];
+    // Ids sort by creation time, which settles entries with the same moment.
+    items.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+    return { items };
+  }
+}
+
+function after(
+  cursor: string,
+  field: 'saleDate' | 'createdAt',
+  direction: 'asc' | 'desc',
+): Prisma.OrderWhereInput {
+  const [value, id] = decodeCursor(cursor);
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime()))
+    throw new ApiError('validation_failed', 'The cursor is not valid.');
+  const beyond = direction === 'desc' ? 'lt' : 'gt';
+  return { OR: [{ [field]: { [beyond]: at } }, { [field]: at, id: { [beyond]: id } }] };
+}

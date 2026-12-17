@@ -1,0 +1,169 @@
+import 'reflect-metadata';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import {
+  api,
+  errorCodesOf,
+  problemSchema,
+  toHttpRequest,
+  type ClientOptions,
+  type ClientRequestOf,
+  type Endpoint,
+  type Problem,
+  type ResponseOf,
+} from '@crm/contracts';
+import { seed, SYSTEM_USER_ID, type DatabaseProvider } from '@crm/db';
+import { startServer } from '@crm/db/testing';
+import { expect } from 'vitest';
+import { createApp, type App } from '../src/app.js';
+import { hashPassword } from '../src/auth/auth.service.js';
+import { totpAt, totpStep } from '../src/auth/crypto.js';
+import { parseConfig } from '../src/config.js';
+import { JobsService } from '../src/modules/jobs.service.js';
+
+export const PASSWORD = 'a long test password';
+const ORIGIN = 'https://crm.example.com';
+
+interface Reply<T> {
+  status: number;
+  body: T;
+  headers: Record<string, unknown>;
+}
+
+/** A browser-like caller that keeps its session cookie. */
+export class Client {
+  cookie = '';
+  origin = ORIGIN;
+
+  constructor(private readonly app: App) {}
+
+  async raw(request: {
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT';
+    url: string;
+    headers?: Record<string, string>;
+    body?: string | Buffer;
+  }): Promise<Reply<unknown>> {
+    const response = await this.app.nest.inject({
+      method: request.method,
+      url: `/api/v1${request.url}`,
+      headers: { origin: this.origin, cookie: this.cookie, ...request.headers },
+      ...(request.body !== undefined && { payload: request.body }),
+    });
+    const session = response.cookies.find((cookie) => cookie.name === 'crm_session');
+    if (session) this.cookie = `crm_session=${session.value}`;
+    const isJson = /json/.test(String(response.headers['content-type']));
+    return {
+      status: response.statusCode,
+      body: isJson ? response.json() : response.body,
+      headers: response.headers,
+    };
+  }
+
+  /** Calls an endpoint and expects its documented success status. */
+  async ok<E extends Endpoint>(
+    endpoint: E,
+    request?: ClientRequestOf<E>,
+    options: ClientOptions = {},
+  ): Promise<ResponseOf<E>> {
+    const reply = await this.raw(toHttpRequest(endpoint, request, withKey(endpoint, options)));
+    expect(reply.status, JSON.stringify(reply.body)).toBe(endpoint.status ?? 200);
+    return reply.body as ResponseOf<E>;
+  }
+
+  /** Calls an endpoint and returns its problem, which must be a documented one. */
+  async fails<E extends Endpoint>(
+    endpoint: E,
+    request?: ClientRequestOf<E>,
+    options: ClientOptions = {},
+  ): Promise<Problem> {
+    const reply = await this.raw(toHttpRequest(endpoint, request, withKey(endpoint, options)));
+    const problem = problemSchema.parse(reply.body);
+    expect(problem.status).toBe(reply.status);
+    expect(errorCodesOf(endpoint), `${endpoint.method} ${endpoint.path}`).toContain(problem.code);
+    return problem;
+  }
+
+  upload(csv: string | Buffer, fileName = 'orders.csv') {
+    const boundary = 'crm-test-boundary';
+    const head = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: text/csv\r\n\r\n`;
+    return this.raw({
+      method: 'POST',
+      url: '/imports',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      body: Buffer.concat([
+        Buffer.from(head),
+        Buffer.from(csv),
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]),
+    }) as Promise<Reply<ResponseOf<typeof api.imports.upload>>>;
+  }
+}
+
+const withKey = (endpoint: Endpoint, options: ClientOptions): ClientOptions =>
+  endpoint.idempotent ? { idempotencyKey: randomUUID(), ...options } : options;
+
+export interface World {
+  app: App;
+  client(): Client;
+  /** Signs in as a new user with this role, completing two-factor when the role needs it. */
+  as(role: string): Promise<Client>;
+  createUser(role: string): Promise<{ id: string; email: string }>;
+  runJobs(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export async function startWorld(provider: DatabaseProvider): Promise<World> {
+  const server = await startServer(provider);
+  execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
+    cwd: fileURLToPath(new URL('../../packages/db', import.meta.url)),
+    env: { ...process.env, DATABASE_URL: server.url },
+    stdio: 'pipe',
+  });
+  const app = await createApp(
+    parseConfig({
+      NODE_ENV: 'test',
+      LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
+      DATABASE_URL: server.url,
+      APP_SECRET: 'test-secret-test-secret-test-secret',
+      ADMIN_ORIGIN: ORIGIN,
+      METRICS_TOKEN: 'metrics-token-for-tests',
+    }),
+  );
+  const { prisma } = app;
+  await seed(prisma);
+  const passwordHash = await hashPassword(PASSWORD);
+
+  const createUser = async (roleCode: string) => {
+    const role = await prisma.role.findUniqueOrThrow({ where: { code: roleCode } });
+    return prisma.user.create({
+      data: {
+        email: `${roleCode}-${randomUUID().slice(0, 8)}@example.com`,
+        displayName: `Test ${roleCode}`,
+        passwordHash,
+        createdById: SYSTEM_USER_ID,
+        roles: { create: { roleId: role.id } },
+      },
+    });
+  };
+  return {
+    app,
+    client: () => new Client(app),
+    createUser,
+    as: async (role) => {
+      const { email } = await createUser(role);
+      const client = new Client(app);
+      const session = await client.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      if (session.next === 'set_up_two_factor') {
+        const { secret } = await client.ok(api.auth.startTwoFactor);
+        await client.ok(api.auth.confirmTwoFactor, { body: { code: totpAt(secret, totpStep()) } });
+      }
+      return client;
+    },
+    runJobs: () => app.nest.get(JobsService).tick(),
+    stop: async () => {
+      await app.close();
+      await server.stop();
+    },
+  };
+}

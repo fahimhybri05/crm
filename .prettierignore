@@ -1,0 +1,11 @@
+*.md
+pnpm-lock.yaml
+resources/
+dist/
+generated/
+.turbo/
+.claude/
+.agent/
+.next/
+next-env.d.ts
+test-results/
