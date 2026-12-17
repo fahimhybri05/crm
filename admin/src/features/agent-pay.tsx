@@ -281,10 +281,10 @@ export function AgentPayPage() {
       ) : query.isPending && !totals ? (
         <div
           aria-hidden
-          className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs lg:grid-cols-4"
+          className="glass-panel grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-[22px] border bg-line/70 lg:grid-cols-4"
         >
           {Array.from({ length: 4 }, (_, index) => (
-            <div key={index} className="grid gap-1.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+            <div key={index} className="grid gap-1.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
               <div className="h-3.5 w-24 animate-pulse rounded bg-ground" />
               <div className="h-7 w-28 animate-pulse rounded bg-ground" />
               <div className="h-3 w-32 animate-pulse rounded bg-ground" />
@@ -295,11 +295,11 @@ export function AgentPayPage() {
         totals && (
           <dl
             className={cn(
-              'grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs lg:grid-cols-4',
+              'glass-panel grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-[22px] border bg-line/70 lg:grid-cols-4',
               query.isPlaceholderData && 'opacity-70 transition-opacity',
             )}
           >
-            <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+            <div className="grid content-start gap-0.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
               <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
                 <span className="size-2 rounded-full bg-service" aria-hidden />
                 Earned
@@ -313,7 +313,7 @@ export function AgentPayPage() {
               </dd>
             </div>
 
-            <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+            <div className="grid content-start gap-0.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
               <dt className="text-xs font-medium text-muted">Clawed back</dt>
               <dd
                 className={cn(
@@ -330,7 +330,7 @@ export function AgentPayPage() {
               </dd>
             </div>
 
-            <div className="grid content-start gap-1 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+            <div className="grid content-start gap-1 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
               <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
                 <span className="size-2 rounded-full bg-commission" aria-hidden />
                 Paid
@@ -355,7 +355,7 @@ export function AgentPayPage() {
               </dd>
             </div>
 
-            <div className="grid content-start gap-0.5 bg-selected/25 px-4 py-3 md:px-5 md:py-3.5">
+            <div className="grid content-start gap-0.5 bg-selected/40 px-4 py-3 md:px-5 md:py-3.5">
               <dt className="text-xs font-medium text-muted">Payable at month end</dt>
               <dd
                 className={cn(

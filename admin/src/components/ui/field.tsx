@@ -4,7 +4,7 @@ import { useId, type ComponentProps, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 const CONTROL =
-  'h-9 w-full rounded-md border bg-surface px-3 text-sm transition-colors placeholder:text-muted focus:border-primary aria-invalid:border-critical disabled:opacity-60';
+  'h-9 w-full rounded-xl border bg-surface/75 px-3 text-sm shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] backdrop-blur-sm transition-all placeholder:text-muted hover:border-primary/40 focus:border-primary focus:bg-surface/95 focus:ring-4 focus:ring-primary/20 aria-invalid:border-critical disabled:opacity-60';
 
 interface FieldProps {
   label: string;

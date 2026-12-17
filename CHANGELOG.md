@@ -2,6 +2,29 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.8.2] - 2026-12-17
+
+### Fixed
+
+- `admin`: added unconditional `overflow-hidden` and removed the overriding `border` utility on `Panel` (`page.tsx`) so embedded tables and footers clip cleanly inside `rounded-[22px]` glass corners with intact `--glass-border` specular rims.
+- `admin`: eliminated horizontal overflow on the Dashboard `Breakdown` table (`dashboard.tsx`) using `initialDensity="compact"`, compact `Name` width, and a tighter `Paid rate` column, and converted Dashboard outcome/summary chips to matching `rounded-full` pills.
+
+## [0.8.1] - 2026-12-17
+
+### Changed
+
+- `admin`: refined the UI into an Apple / macOS Liquid Glass theme (`globals.css`, `Shell`, `CommandPalette`, `Button`, `Dialog`, `Field`, `Panel`, `ViewportPage`, `DataTable`, `ColumnHeader`, `SignIn`, `Dashboard`, and Agent Pay KPI strips) with SF Pro system typography, Apple HIG System Blue palette and macOS ambient mesh backdrop, floating inset sidebar with decorative macOS window dots, Spotlight-style `⌘K` command modal, capsule pill buttons, and `NSSegmentedControl`-style pill controls across light and dark modes.
+
+## [0.8.0] - 2026-12-17
+
+### Added
+
+- `admin`: global `⌘K` / `Ctrl+K` Quick-Jump Command Palette (`components/command-palette.tsx`) with permission-aware navigation and quick theme switching, launched from keyboard shortcut or sidebar/mobile triggers in `Shell`.
+
+### Changed
+
+- `admin`: full Glassmorphism UI and UX overhaul across `globals.css` (light/dark frosted glass tokens, dual-wire ambient mesh gradient backdrop, `prefers-reduced-transparency` fallback), `Shell` rail and user avatar footer, `Panel`/`Page`, `Button`, `Dialog`, `Field`, `Tag`/`Notice`, `FilterBar`, `Toaster`, `DataTable` frosted headers/rows/popovers/footers, `ColumnHeader`, `GridSkeletonOverlay`, `SignIn`, `Dashboard`, and Agent Pay KPI strips.
+
 ## [0.7.3] - 2026-12-17
 
 ### Changed

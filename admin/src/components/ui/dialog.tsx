@@ -21,9 +21,9 @@ export function Dialog({
   return (
     <Radix.Root open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
       <Radix.Portal>
-        <Radix.Overlay className="fixed inset-0 z-40 bg-black/45" />
+        <Radix.Overlay className="fixed inset-0 z-40 bg-black/28 backdrop-blur-md" />
         <Radix.Content
-          className="fixed top-1/2 left-1/2 z-50 grid max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] -translate-1/2 gap-5 overflow-y-auto rounded-xl border bg-raised p-6 shadow-2xl"
+          className="glass-elevated fixed top-1/2 left-1/2 z-50 grid max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] -translate-1/2 gap-5 overflow-y-auto rounded-[24px] border p-6"
           {...(!description && { 'aria-describedby': undefined })}
         >
           <div className="grid gap-1 pr-8">
@@ -33,7 +33,7 @@ export function Dialog({
             )}
           </div>
           <Radix.Close
-            className="absolute top-5 right-5 rounded p-1 text-muted hover:bg-ground"
+            className="absolute top-5 right-5 rounded-full bg-black/[0.06] p-1.5 text-muted transition-colors hover:bg-black/[0.11] hover:text-ink dark:bg-white/[0.1] dark:hover:bg-white/[0.16]"
             aria-label="Close"
           >
             <X className="size-5" />

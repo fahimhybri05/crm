@@ -1,6 +1,6 @@
 {
   "name": "crm",
-  "version": "0.7.3",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.28.0",

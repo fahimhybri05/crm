@@ -136,11 +136,11 @@ export function AgentStatementPage({ id }: { id: string }) {
 
       <dl
         className={cn(
-          'grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs md:grid-cols-5',
+          'glass-panel grid grid-cols-2 gap-px overflow-hidden rounded-[22px] border bg-line/70 md:grid-cols-5',
           query.isPlaceholderData && 'opacity-70 transition-opacity',
         )}
       >
-        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+        <div className="grid content-start gap-0.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
           <dt className="text-xs font-medium text-muted">Brought forward</dt>
           <dd
             className={cn(
@@ -154,7 +154,7 @@ export function AgentStatementPage({ id }: { id: string }) {
           </dd>
         </div>
 
-        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+        <div className="grid content-start gap-0.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-service" aria-hidden />
             Earned
@@ -164,7 +164,7 @@ export function AgentStatementPage({ id }: { id: string }) {
           </dd>
         </div>
 
-        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+        <div className="grid content-start gap-0.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
           <dt className="text-xs font-medium text-muted">Clawed back</dt>
           <dd
             className={cn(
@@ -182,7 +182,7 @@ export function AgentStatementPage({ id }: { id: string }) {
           )}
         </div>
 
-        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+        <div className="grid content-start gap-0.5 bg-surface/75 px-4 py-3 md:px-5 md:py-3.5">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-commission" aria-hidden />
             Paid
@@ -192,7 +192,7 @@ export function AgentStatementPage({ id }: { id: string }) {
           </dd>
         </div>
 
-        <div className="col-span-2 grid content-start gap-0.5 bg-selected/25 px-4 py-3 md:col-span-1 md:px-5 md:py-3.5">
+        <div className="col-span-2 grid content-start gap-0.5 bg-selected/40 px-4 py-3 md:col-span-1 md:px-5 md:py-3.5">
           <dt className="text-xs font-medium text-muted">Payable at month end</dt>
           <dd
             className={cn(

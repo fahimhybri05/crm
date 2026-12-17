@@ -63,7 +63,9 @@ export function FilterBar({
       </div>
 
       {secondary && expanded && (
-        <div className="grid gap-3 rounded-lg border bg-ground/60 p-3">{secondary}</div>
+        <div className="grid gap-3 rounded-xl border bg-surface-subtle/70 p-3 backdrop-blur-sm">
+          {secondary}
+        </div>
       )}
 
       {hasFilters && (
@@ -75,7 +77,7 @@ export function FilterBar({
               type="button"
               onClick={chip.onClear}
               aria-label={`Remove ${chip.label}: ${chip.value}`}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-full border bg-selected/60 px-2.5 py-0.5 text-xs font-medium text-ink transition-colors hover:bg-selected"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/20 bg-selected/75 px-2.5 py-0.5 text-xs font-medium text-ink backdrop-blur-xs transition-colors hover:bg-selected"
             >
               <span className="text-muted">{chip.label}:</span>
               <span className="truncate font-semibold text-primary">{chip.value}</span>

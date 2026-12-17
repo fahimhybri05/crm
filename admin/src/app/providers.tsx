@@ -35,6 +35,7 @@ function Toasts() {
       richColors
       theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
       style={{ fontFamily: 'inherit' }}
+      toastOptions={{ className: 'backdrop-blur-xl shadow-lg' }}
     />
   );
 }

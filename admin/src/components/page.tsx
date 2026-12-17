@@ -21,9 +21,9 @@ export function Page({
       {back && (
         <Link
           href={back.href}
-          className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-primary"
+          className="inline-flex w-fit items-center gap-1.5 rounded-full border bg-surface/70 px-3 py-1 text-xs font-medium text-muted backdrop-blur-md transition-all hover:border-primary/30 hover:bg-surface hover:text-primary"
         >
-          <ArrowLeft className="size-4" aria-hidden />
+          <ArrowLeft className="size-3.5" aria-hidden />
           {back.label}
         </Link>
       )}
@@ -43,7 +43,7 @@ export function ViewportPage({ children, className }: { children: ReactNode; cla
   return (
     <div
       className={cn(
-        'flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col gap-3 overflow-hidden p-3 md:h-dvh md:p-5',
+        'flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col gap-3 overflow-hidden p-3 md:h-dvh md:py-3 md:pr-3 md:pl-1',
         className,
       )}
     >
@@ -74,8 +74,8 @@ export function Panel({
   return (
     <section
       className={cn(
-        'min-w-0 rounded-xl border bg-surface shadow-xs',
-        fillHeight && 'flex min-h-0 flex-1 flex-col overflow-hidden',
+        'glass-panel min-w-0 overflow-hidden rounded-[22px]',
+        fillHeight && 'flex min-h-0 flex-1 flex-col',
         className,
       )}
       aria-label={title}

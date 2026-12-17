@@ -169,7 +169,7 @@ export function ColumnHeader<Row>({
               align={isNumeric ? 'end' : 'start'}
               sideOffset={6}
               onClick={(event) => event.stopPropagation()}
-              className="z-50 grid min-w-56 max-w-80 gap-2 rounded-lg border bg-raised p-2.5 text-sm text-ink shadow-xl"
+              className="glass-elevated z-50 grid min-w-56 max-w-80 gap-2 rounded-[18px] border p-2.5 text-sm text-ink"
             >
               <HeaderFilterBody
                 header={header}

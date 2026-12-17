@@ -117,7 +117,7 @@ function ColumnSettingsBody({
               placeholder="Search columns"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              className="h-9 w-full rounded-md border bg-surface pr-3 pl-8 text-sm placeholder:text-muted focus:border-primary"
+              className="h-9 w-full rounded-lg border bg-surface/80 pr-3 pl-8 text-sm backdrop-blur-xs placeholder:text-muted focus:border-primary focus:bg-surface focus:ring-3 focus:ring-primary/15"
             />
           </div>
           <div className="flex items-center justify-between text-xs text-muted">

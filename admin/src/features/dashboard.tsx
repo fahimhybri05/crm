@@ -198,13 +198,13 @@ export function Dashboard() {
 
       <section
         aria-label="Dashboard filters"
-        className="grid gap-3 rounded-xl border bg-surface px-4 py-3 shadow-xs"
+        className="glass-panel grid gap-3 rounded-[22px] px-4 py-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="group"
             aria-label="Date range presets"
-            className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-surface-subtle p-1"
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-black/[0.06] bg-black/[0.055] p-1 dark:border-white/[0.08] dark:bg-white/[0.08]"
           >
             {periods.map((period) => {
               const selected = activePreset?.key === period.key;
@@ -215,10 +215,10 @@ export function Dashboard() {
                   aria-pressed={selected}
                   onClick={() => set({ from: period.from, to: period.to })}
                   className={cn(
-                    'rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors',
+                    'rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-all',
                     selected
-                      ? 'bg-selected font-semibold text-primary shadow-xs'
-                      : 'text-muted hover:bg-ground hover:text-ink',
+                      ? 'bg-surface/95 font-semibold text-ink shadow-xs ring-1 ring-black/[0.06] dark:bg-white/[0.16] dark:ring-white/[0.12]'
+                      : 'text-muted hover:text-ink',
                   )}
                 >
                   {period.shortLabel}
@@ -289,7 +289,7 @@ export function Dashboard() {
                 type="button"
                 onClick={chip.onClear}
                 aria-label={`Remove ${chip.label}: ${chip.value}`}
-                className="inline-flex max-w-full items-center gap-1 rounded-full border bg-selected/60 px-2.5 py-0.5 text-xs font-medium text-ink transition-colors hover:bg-selected"
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/20 bg-selected/75 px-2.5 py-0.5 text-xs font-medium text-ink backdrop-blur-xs transition-colors hover:bg-selected"
               >
                 <span className="text-muted">{chip.label}:</span>
                 <span className="truncate font-semibold text-primary">{chip.value}</span>
@@ -356,9 +356,9 @@ function Figures({ query }: { query: SummaryQueryState }) {
   if (error && !data) return <ErrorNotice error={error} onRetry={() => void refetch()} />;
   if (!data) {
     return (
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs md:grid-cols-3 xl:grid-cols-6">
+      <div className="glass-panel grid grid-cols-2 gap-px overflow-hidden rounded-[22px] bg-line/70 md:grid-cols-3 xl:grid-cols-6">
         {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className="grid gap-2 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <div key={index} className="grid gap-2 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
             <div className="h-3.5 w-20 animate-pulse rounded bg-ground" />
             <div className="h-7 w-16 animate-pulse rounded bg-ground" />
             <div className="h-3 w-28 animate-pulse rounded bg-ground" />
@@ -373,8 +373,8 @@ function Figures({ query }: { query: SummaryQueryState }) {
   return (
     <div className={cn('grid gap-2', isPlaceholderData && 'opacity-70 transition-opacity')}>
       {error && <ErrorNotice error={error} onRetry={() => void refetch()} />}
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs md:grid-cols-3 xl:grid-cols-6">
-        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+      <dl className="glass-panel grid grid-cols-2 gap-px overflow-hidden rounded-[22px] bg-line/70 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-service" aria-hidden />
             Orders sold
@@ -386,7 +386,7 @@ function Figures({ query }: { query: SummaryQueryState }) {
           <dd className="text-xs text-muted">{formatNumber(previous.orders)} prior period</dd>
         </div>
 
-        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-primary" aria-hidden />
             Installed
@@ -398,7 +398,7 @@ function Figures({ query }: { query: SummaryQueryState }) {
           <dd className="text-xs text-muted">vs {formatRate(previous.installRate)} prior</dd>
         </div>
 
-        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-commission" aria-hidden />
             Commission paid
@@ -412,7 +412,7 @@ function Figures({ query }: { query: SummaryQueryState }) {
           </dd>
         </div>
 
-        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-good" aria-hidden />
             Known amount paid
@@ -430,7 +430,7 @@ function Figures({ query }: { query: SummaryQueryState }) {
           </dd>
         </div>
 
-        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="text-xs font-medium text-muted">Missing &amp; clawed back</dt>
           <dd
             className={cn(
@@ -449,7 +449,7 @@ function Figures({ query }: { query: SummaryQueryState }) {
           </dd>
         </div>
 
-        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="text-xs font-medium text-muted">Days to install</dt>
           <dd className="text-xl font-semibold tracking-tight tabular-nums">
             {current.medianDaysToInstall === null ? '—' : `${current.medianDaysToInstall}d`}
@@ -473,7 +473,7 @@ function MoneyOut() {
     <section
       aria-label="Missing commission"
       className={cn(
-        'grid content-start gap-4 rounded-xl border border-l-4 bg-surface p-5 shadow-xs md:p-6',
+        'glass-panel grid content-start gap-4 rounded-[22px] border-l-4 p-5 md:p-6',
         accentClass,
       )}
     >
@@ -504,7 +504,7 @@ function MoneyOut() {
       </div>
 
       {total !== undefined && total > 0 && (
-        <div className="grid grid-cols-3 gap-2 rounded-lg border bg-surface-subtle px-4 py-2.5">
+        <div className="grid grid-cols-3 gap-2 rounded-xl border bg-surface-subtle/70 px-4 py-2.5 backdrop-blur-xs">
           <div>
             <p className="text-xs text-muted">Missing</p>
             <p className="text-base font-semibold tabular-nums text-warning">
@@ -596,7 +596,7 @@ function OperationsPulse({
   return (
     <section
       aria-label="Conversion funnel and exceptions"
-      className="flex flex-col justify-between gap-4 rounded-xl border bg-surface p-5 shadow-xs md:p-6"
+      className="glass-panel flex flex-col justify-between gap-4 rounded-[22px] p-5 md:p-6"
     >
       <div className="grid gap-3">
         <div className="flex items-center justify-between gap-2">
@@ -643,7 +643,7 @@ function OperationsPulse({
             <div className="mt-1 flex flex-wrap gap-2">
               <Link
                 href="/commission?view=missing"
-                className="inline-flex items-center gap-1.5 rounded-md border bg-surface-subtle px-2.5 py-1 text-xs font-medium transition-colors hover:bg-ground"
+                className="inline-flex items-center gap-1.5 rounded-full border bg-surface-subtle px-3 py-1 text-xs font-medium transition-colors hover:bg-ground"
               >
                 <span className="text-muted">Missing:</span>
                 <span className="font-semibold tabular-nums text-warning">
@@ -652,7 +652,7 @@ function OperationsPulse({
               </Link>
               <Link
                 href="/commission?view=clawed_back"
-                className="inline-flex items-center gap-1.5 rounded-md border bg-surface-subtle px-2.5 py-1 text-xs font-medium transition-colors hover:bg-ground"
+                className="inline-flex items-center gap-1.5 rounded-full border bg-surface-subtle px-3 py-1 text-xs font-medium transition-colors hover:bg-ground"
               >
                 <span className="text-muted">Clawed back:</span>
                 <span
@@ -666,7 +666,7 @@ function OperationsPulse({
               </Link>
               <Link
                 href={`/orders?serviceStatus=cancelled&${filterParams.toString()}`}
-                className="inline-flex items-center gap-1.5 rounded-md border bg-surface-subtle px-2.5 py-1 text-xs font-medium transition-colors hover:bg-ground"
+                className="inline-flex items-center gap-1.5 rounded-full border bg-surface-subtle px-3 py-1 text-xs font-medium transition-colors hover:bg-ground"
               >
                 <span className="text-muted">Cancelled:</span>
                 <span className="font-semibold tabular-nums text-ink">
@@ -837,20 +837,20 @@ function Daily({ filter }: { filter: ReportFilter }) {
       actions={
         days.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md border bg-surface-subtle px-2.5 py-1 text-xs">
+            <span className="rounded-full border bg-glass-subtle px-3 py-1 text-xs">
               <span className="text-muted">Sold: </span>
               <strong className="font-semibold tabular-nums">
                 {formatNumber(dailySummary.totalSold)}
               </strong>
             </span>
-            <span className="rounded-md border bg-surface-subtle px-2.5 py-1 text-xs">
+            <span className="rounded-full border bg-glass-subtle px-3 py-1 text-xs">
               <span className="text-muted">Installed: </span>
               <strong className="font-semibold tabular-nums">
                 {formatNumber(dailySummary.totalInstalled)}
               </strong>
             </span>
             {dailySummary.peak && (
-              <span className="hidden rounded-md border bg-surface-subtle px-2.5 py-1 text-xs sm:inline">
+              <span className="hidden rounded-full border bg-glass-subtle px-3 py-1 text-xs sm:inline">
                 <span className="text-muted">Peak: </span>
                 <strong className="font-semibold">{formatDate(dailySummary.peak.date)}</strong>
               </span>
@@ -886,7 +886,7 @@ function Daily({ filter }: { filter: ReportFilter }) {
         <div className={cn('grid gap-4', isPlaceholderData && 'opacity-70 transition-opacity')}>
           <LazyChart label="Orders sold and installed each day" option={option} />
           {showTable && (
-            <div className="overflow-hidden rounded-lg border bg-surface">
+            <div className="overflow-hidden rounded-2xl border bg-glass-subtle">
               <DataTable
                 label="Orders each day"
                 gridId="dashboard-daily"
@@ -944,7 +944,7 @@ const breakdownColumns: ColumnDef<BreakdownRow>[] = [
     id: 'name',
     header: 'Name',
     accessorKey: 'name',
-    meta: { hideable: false, filterVariant: 'text', minWidth: '9rem' },
+    meta: { hideable: false, filterVariant: 'text', minWidth: '6.5rem' },
     cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
   },
   {
@@ -999,13 +999,13 @@ const breakdownColumns: ColumnDef<BreakdownRow>[] = [
   },
   {
     id: 'rate',
-    header: 'Paid of installed',
+    header: 'Paid rate',
     accessorFn: (row) => row.paidRate ?? -1,
     cell: ({ row }) => {
       const { paidRate } = row.original;
       return (
-        <div className="flex items-center gap-2.5">
-          <span className="h-1.5 w-20 overflow-hidden rounded-full bg-line" aria-hidden>
+        <div className="flex items-center gap-2">
+          <span className="h-1.5 w-14 overflow-hidden rounded-full bg-line" aria-hidden>
             <span
               className="block h-full rounded-full bg-commission"
               style={{ width: `${(paidRate ?? 0) * 100}%` }}
@@ -1042,6 +1042,7 @@ function Breakdown({ filter }: { filter: ReportFilter }) {
         subtitle="Compare conversion and commission collection across dimensions."
         label="Orders by group"
         gridId="dashboard-breakdown"
+        initialDensity="compact"
         maxHeight="max-h-[28rem]"
         query={query}
         segments={segments}

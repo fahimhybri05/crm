@@ -435,7 +435,7 @@ export function DataTable<Row>({
         )}
       >
         {showToolbar && (title || segments || search || extraFilters || toolbarExtra) && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-gradient-to-b from-surface to-surface-subtle px-4 py-2.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-glass-subtle px-4 py-2.5 backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-3">
               {title && (
                 <div className="grid gap-0.5">
@@ -508,7 +508,7 @@ export function DataTable<Row>({
       )}
 
       {showToolbarRow && (
-        <div className="grid shrink-0 gap-2 border-b bg-gradient-to-b from-surface to-surface-subtle px-4 py-2.5">
+        <div className="grid shrink-0 gap-2 border-b bg-glass-subtle px-4 py-2.5 backdrop-blur-md">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               {title ? (
@@ -592,7 +592,7 @@ export function DataTable<Row>({
                     <Popover.Content
                       align="end"
                       sideOffset={6}
-                      className="z-50 grid w-[min(26rem,calc(100vw-2rem))] gap-3 rounded-xl border bg-raised p-4 shadow-xl"
+                      className="glass-elevated z-50 grid w-[min(26rem,calc(100vw-2rem))] gap-3 rounded-[18px] border p-4"
                     >
                       <div className="flex items-center justify-between border-b pb-2">
                         <span className="text-sm font-semibold">More filters</span>
@@ -731,7 +731,7 @@ export function DataTable<Row>({
             )}
           >
             <table className="w-full border-collapse" aria-label={label}>
-              <thead className="sticky top-0 z-20 bg-surface-subtle shadow-[0_1px_0_var(--line)]">
+              <thead className="sticky top-0 z-20 bg-glass-strong shadow-[0_1px_0_var(--line)] backdrop-blur-2xl">
                 {table.getHeaderGroups().map((group) => (
                   <tr key={group.id} className="h-10 border-b text-left text-[13px] text-ink">
                     {group.headers.map((header) => {
@@ -766,7 +766,7 @@ export function DataTable<Row>({
                             density === 'compact' ? 'px-2.5' : 'px-3',
                             isNumeric && 'text-right',
                             isPinnedRight &&
-                              'sticky right-0 z-30 bg-surface-subtle shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
+                              'sticky right-0 z-30 bg-glass-strong shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] backdrop-blur-2xl dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
                           )}
                         >
                           <ColumnHeader
@@ -817,10 +817,10 @@ export function DataTable<Row>({
                           : undefined
                       }
                       className={cn(
-                        'group border-b transition-colors last:border-0 odd:bg-surface even:bg-surface-subtle/70 hover:bg-selected/35',
+                        'group border-b transition-colors last:border-0 odd:bg-surface/35 even:bg-surface-subtle/30 hover:bg-primary/[0.07]',
                         onRowClick && 'cursor-pointer',
                         isActive &&
-                          'bg-selected/50 shadow-[inset_3px_0_0_var(--primary)] hover:bg-selected/60',
+                          'bg-primary/[0.12] shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/[0.16]',
                       )}
                     >
                       {row.getVisibleCells().map(({ id, column, getContext }) => {
@@ -834,7 +834,7 @@ export function DataTable<Row>({
                               cellClass,
                               column.columnDef.meta?.numeric && 'text-right',
                               isPinnedRight &&
-                                'sticky right-0 z-10 bg-surface shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] group-even:bg-surface-subtle group-hover:bg-selected dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
+                                'sticky right-0 z-10 bg-glass-strong shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] backdrop-blur-2xl group-hover:bg-selected/95 dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
                             )}
                           >
                             {flexRender(column.columnDef.cell, getContext())}
@@ -848,7 +848,7 @@ export function DataTable<Row>({
             </table>
             {infinite?.isFetchingNextPage && (
               <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center py-1">
-                <div className="inline-flex items-center gap-2 rounded-full border bg-raised px-3.5 py-1.5 text-xs font-medium text-ink shadow-md">
+                <div className="glass-elevated inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium text-ink">
                   <LoaderCircle className="size-3.5 animate-spin text-primary" aria-hidden />
                   Loading more rows…
                 </div>
@@ -860,9 +860,9 @@ export function DataTable<Row>({
         {isPlaceholderData && !infinite?.isFetchingNextPage && (
           <div
             role="status"
-            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-surface/55 p-4 backdrop-blur-[1px]"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-surface/40 p-4 backdrop-blur-[2px]"
           >
-            <div className="inline-flex items-center gap-2.5 rounded-xl border bg-raised/95 px-4 py-2.5 text-sm font-medium text-ink shadow-md">
+            <div className="glass-elevated inline-flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-sm font-medium text-ink">
               <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden />
               <span>Loading {label.toLowerCase()}…</span>
             </div>
@@ -874,7 +874,7 @@ export function DataTable<Row>({
             role="status"
             className="pointer-events-none absolute inset-x-0 top-12 z-30 flex justify-center"
           >
-            <div className="inline-flex items-center gap-2 rounded-full border bg-raised/95 px-3 py-1 text-xs font-medium text-ink shadow-md">
+            <div className="glass-elevated inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium text-ink">
               <LoaderCircle className="size-3.5 animate-spin text-primary" aria-hidden />
               <span>Updating…</span>
             </div>
@@ -883,7 +883,7 @@ export function DataTable<Row>({
       </div>
 
       {renderFooter && visibleCount > 0 && (
-        <div className="shrink-0 border-t bg-surface-subtle/80 px-5 py-2 text-xs">
+        <div className="shrink-0 border-t bg-glass-subtle px-5 py-2 text-xs backdrop-blur-md">
           {renderFooter(table.getRowModel().rows.map((row) => row.original))}
         </div>
       )}
@@ -894,7 +894,7 @@ export function DataTable<Row>({
       (pageSize && totalOnPage > 0) ? (
         <nav
           aria-label="Pages"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-surface px-5 py-2.5"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-glass-subtle px-5 py-2.5 backdrop-blur-md"
         >
           <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
             {paginationMode === 'scroll' && infinite && totalOnPage > 0 && (
@@ -932,7 +932,7 @@ export function DataTable<Row>({
               <div
                 role="group"
                 aria-label="Pagination mode"
-                className="inline-flex rounded-md border bg-surface p-0.5"
+                className="inline-flex rounded-full border border-black/[0.06] bg-black/[0.055] p-0.5 dark:border-white/[0.08] dark:bg-white/[0.08]"
               >
                 {(
                   [
@@ -946,10 +946,10 @@ export function DataTable<Row>({
                     aria-pressed={paginationMode === mode}
                     onClick={() => onPaginationModeChange(mode)}
                     className={cn(
-                      'rounded px-2 py-1 text-xs font-medium transition-colors',
+                      'rounded-full px-2.5 py-1 text-xs font-medium transition-all',
                       paginationMode === mode
-                        ? 'bg-selected font-semibold text-primary ring-1 ring-primary'
-                        : 'text-muted hover:bg-ground hover:text-ink',
+                        ? 'bg-surface/95 font-semibold text-ink shadow-xs ring-1 ring-black/[0.06] dark:bg-white/[0.16] dark:ring-white/[0.12]'
+                        : 'text-muted hover:text-ink',
                     )}
                   >
                     {text}
@@ -1036,7 +1036,7 @@ function SearchInput({
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-full rounded-md border bg-surface pr-7 pl-8 text-sm placeholder:text-muted focus:border-primary"
+        className="h-8 w-full rounded-full border border-black/[0.06] bg-black/[0.045] pr-7 pl-8 text-sm shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] transition-all placeholder:text-muted focus:border-primary focus:bg-surface/95 focus:ring-4 focus:ring-primary/20 dark:border-white/[0.08] dark:bg-white/[0.07]"
       />
       {value && (
         <button
@@ -1057,7 +1057,7 @@ function SegmentButtons({ segments, disabled }: { segments: GridSegmentGroup; di
     <div
       role="group"
       aria-label={segments.label}
-      className="inline-flex flex-wrap rounded-md border bg-surface p-0.5"
+      className="inline-flex flex-wrap rounded-full border border-black/[0.06] bg-black/[0.055] p-0.5 dark:border-white/[0.08] dark:bg-white/[0.08]"
     >
       {segments.items.map((item) => {
         const active = item.value === segments.value;
@@ -1069,10 +1069,10 @@ function SegmentButtons({ segments, disabled }: { segments: GridSegmentGroup; di
             aria-pressed={active}
             onClick={() => segments.onChange(item.value)}
             className={cn(
-              'rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
+              'rounded-full px-3 py-1 text-xs font-medium transition-all disabled:opacity-50',
               active
-                ? 'bg-selected font-semibold text-primary ring-1 ring-primary'
-                : 'text-muted hover:bg-ground hover:text-ink',
+                ? 'bg-surface/95 font-semibold text-ink shadow-xs ring-1 ring-black/[0.06] dark:bg-white/[0.16] dark:text-ink dark:ring-white/[0.12]'
+                : 'text-muted hover:text-ink',
             )}
           >
             {item.label}

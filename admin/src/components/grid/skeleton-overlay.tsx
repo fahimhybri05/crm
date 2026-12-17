@@ -43,7 +43,7 @@ export function GridSkeletonOverlay({
         ))}
       </div>
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-        <div className="inline-flex items-center gap-2.5 rounded-xl border bg-raised/95 px-4 py-2.5 text-sm font-medium text-ink shadow-md backdrop-blur-xs">
+        <div className="glass-elevated inline-flex items-center gap-2.5 rounded-full border px-4 py-2.5 text-sm font-medium text-ink">
           <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden />
           <span>Loading {label.toLowerCase()}…</span>
         </div>
