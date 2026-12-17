@@ -162,6 +162,65 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect(await prisma.serviceEvent.count({ where })).toBe(1);
     });
 
+    it('keeps the agent pay ledger append-only and its amounts consistent', async () => {
+      const { id: orderId, agentId } = await createOrder('2026-09-01', '2026-09-10');
+      const row = {
+        agentId,
+        period: day('2026-09-01'),
+        occurredOn: day('2026-09-10'),
+        policyVersion: 1,
+        createdById,
+      };
+      const earn = { ...row, orderId, kind: 'earned' as const };
+      const idempotencyKey = `agent-pay:earned:${orderId}`;
+      const earned = await prisma.agentLedgerEntry.create({
+        data: { ...earn, amountCents: 5000n, idempotencyKey },
+      });
+      await expect(
+        prisma.agentLedgerEntry.create({ data: { ...earn, amountCents: 1n, idempotencyKey } }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+      await expect(
+        prisma.agentLedgerEntry.create({ data: { ...earn, amountCents: 1n, idempotencyKey: 'x' } }),
+      ).rejects.toThrow('agent_ledger_one_per_order');
+      await expect(
+        prisma.agentLedgerEntry.update({ where: { id: earned.id }, data: { reason: 'x' } }),
+      ).rejects.toThrow('UPDATE on agent_ledger is not allowed');
+      await expect(prisma.agentLedgerEntry.delete({ where: { id: earned.id } })).rejects.toThrow(
+        'DELETE on agent_ledger is not allowed',
+      );
+      await expect(
+        prisma.agentLedgerEntry.create({ data: { ...row, kind: 'payment', amountCents: 100n } }),
+      ).rejects.toThrow('agent_ledger_amount_matches_kind');
+      await expect(
+        prisma.agentLedgerEntry.create({ data: { ...row, kind: 'adjustment', amountCents: 100n } }),
+      ).rejects.toThrow('agent_ledger_amount_matches_kind');
+      await expect(
+        prisma.agentLedgerEntry.create({
+          data: { ...row, period: day('2026-09-02'), kind: 'payment', amountCents: -100n },
+        }),
+      ).rejects.toThrow('agent_ledger_period_is_month');
+    });
+
+    it('keeps agent rates consistent with their scope', async () => {
+      const { id: productId } = await prisma.product.findFirstOrThrow();
+      const { id: agentId } = await prisma.agent.findFirstOrThrow();
+      const rate = { productId, effectiveFrom: day('2026-01-01'), createdById };
+      const created = await prisma.agentRate.create({
+        data: { ...rate, scopeKey: agentId, agentId, amountCents: 5000n },
+      });
+      await expect(
+        prisma.agentRate.create({
+          data: { ...rate, scopeKey: 'default', agentId, amountCents: 1n },
+        }),
+      ).rejects.toThrow('agent_rates_scope_matches_agent');
+      await expect(
+        prisma.agentRate.create({ data: { ...rate, scopeKey: 'default', amountCents: -1n } }),
+      ).rejects.toThrow('agent_rates_amount_not_negative');
+      await expect(prisma.agentRate.delete({ where: { id: created.id } })).rejects.toThrow(
+        'DELETE on agent_rates is not allowed',
+      );
+    });
+
     it('refuses a hard delete and allows a soft delete', async () => {
       const { id } = await createOrder();
       await expect(prisma.order.delete({ where: { id } })).rejects.toThrow(

@@ -10,6 +10,9 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/cor
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { collectDefaultMetrics, Histogram, Registry } from 'prom-client';
+import { AgentPayController } from './agent-pay/agent-pay.controller.js';
+import { AgentPayService } from './agent-pay/agent-pay.service.js';
+import { AgentPayPoster } from './agent-pay/poster.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { SessionService } from './auth/session.service.js';
@@ -63,6 +66,7 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       ExceptionsController,
       ImportsController,
       ReportsController,
+      AgentPayController,
       ReferenceController,
       GovernanceController,
     ],
@@ -78,6 +82,8 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       PolicyService,
       OrderReader,
       OrderWriter,
+      AgentPayService,
+      AgentPayPoster,
       Reconciler,
       ImportProcessor,
       JobsService,

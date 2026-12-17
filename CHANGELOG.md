@@ -2,6 +2,20 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.7.0] - 2026-12-17
+
+### Added
+
+- Agent pay. Set what each agent earns per product, with a default rate card and start dates (`agent_rates`). An order earns at the rates in force on its install date, in the month it was installed. A provider clawback takes the amount back in the month it is recorded. Payments to agents and adjustments with a reason are recorded in an append-only ledger (`agent_ledger`).
+- `admin`: Agent pay page (each agent's month: brought forward, earned, clawed back, adjustments, paid, payable; CSV export), an agent statement with 12 months, a chart and every entry, and an Agent rates page.
+- `api`: `/agent-rates`, `/agent-pay`, `/agent-pay/agents/:id`, its entries, payments and adjustments, `/agent-pay/waiting` and `/agent-pay.csv`. The worker posts earned amounts and clawbacks.
+- Permissions `commission.rates` (Super Admin) and `commission.pay` (Super Admin, Admin, Finance). The migration adds them to existing roles.
+- Business rule "When the provider claws an order back, the agent's pay for it is taken back / kept".
+
+### Upgrade
+
+- Run `pnpm db:deploy` for migration `20261217081956_agent_pay`. It only adds tables and permissions.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

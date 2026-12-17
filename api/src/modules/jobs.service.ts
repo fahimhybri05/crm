@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@crm/db';
+import { AgentPayPoster } from '../agent-pay/poster.js';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { SessionService } from '../auth/session.service.js';
 import { isUniqueViolation } from '../common/api-error.js';
@@ -22,6 +23,7 @@ export class JobsService {
     @Inject(ImportProcessor) private readonly imports: ImportProcessor,
     @Inject(Reconciler) private readonly reconciler: Reconciler,
     @Inject(SessionService) private readonly sessions: SessionService,
+    @Inject(AgentPayPoster) private readonly agentPay: AgentPayPoster,
   ) {}
 
   /** Does everything that is due now. */
@@ -32,6 +34,11 @@ export class JobsService {
     });
     await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
     while (await this.imports.runNext());
+    // After imports, so that installs from an import earn in the same pass.
+    const posted = await this.agentPay.sweep();
+    if (posted.earned + posted.reversed > 0) {
+      this.logger.log(`Agent pay: ${posted.earned} earned, ${posted.reversed} taken back`);
+    }
   }
 
   /** Runs a job once per business date, with up to five attempts. */

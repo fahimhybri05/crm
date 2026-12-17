@@ -240,7 +240,7 @@ Read `CHANGELOG.md` first. The CRM is unavailable for a few minutes while it bui
 3. `sudo rsync -a --delete /srv/crm/ /srv/crm-previous/`
 4. Copy the new code (step 3), then install and build (step 5).
 5. Compare `.env.example` with `.env` and add new settings.
-6. Run `pnpm db:deploy` as the owner, then `pnpm db:seed`.
+6. Run `pnpm db:deploy` as the owner, then `pnpm db:seed`. `CHANGELOG.md` names each new migration under "Upgrade".
 7. Copy changed files from `infra/` (steps 7 and 8), then `sudo systemctl daemon-reload`.
 8. `sudo systemctl start crm-api crm-worker crm-admin`, then check `health/ready` and sign in.
 
@@ -266,6 +266,7 @@ If a migration fails, do not start the new version. On PostgreSQL the failed mig
 | Logs | `journalctl -u crm-api -f`, also `crm-worker` and `crm-admin` |
 | One failed request | Search the log for the `requestId` in the error |
 | Nightly jobs | `SELECT job, run_date, attempts, finished_at, error FROM job_runs ORDER BY run_date DESC LIMIT 10` |
+| Agent pay | The worker posts earned amounts and clawbacks every few seconds and logs `Agent pay: N earned, N taken back`. If Agent pay never updates, check that `crm-worker` runs |
 | Backups | `systemctl list-timers crm-backup.timer` |
 | Metrics | `curl -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:4000/metrics` |
 

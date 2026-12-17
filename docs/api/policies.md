@@ -32,6 +32,8 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.legacyPayoutMap.*.commission` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `items[].config.legacyPayoutMap.*.isRenewal` | boolean | Default: `false` |
 | `items[].config.legacyPayoutMap.*.confirmed` | boolean |  |
+| `items[].config.agentCommission` | object | Default: `{"clawback":"deduct"}` |
+| `items[].config.agentCommission.clawback` | choice | One of: `deduct`, `keep` |
 | `items[].reason` | string |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].createdBy` | string |  |
@@ -70,6 +72,9 @@ Response shape, with example values:
             "isRenewal": true,
             "confirmed": true
           }
+        },
+        "agentCommission": {
+          "clawback": "deduct"
         }
       },
       "reason": "text",
@@ -108,6 +113,8 @@ Response shape, with example values:
 | `config.legacyPayoutMap.*.commission` | choice | yes | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `config.legacyPayoutMap.*.isRenewal` | boolean | no | Default: `false` |
 | `config.legacyPayoutMap.*.confirmed` | boolean | yes |  |
+| `config.agentCommission` | object | no | Default: `{"clawback":"deduct"}` |
+| `config.agentCommission.clawback` | choice | yes | One of: `deduct`, `keep` |
 | `reason` | string | yes | at most 1000 characters |
 
 ### Response 201
@@ -128,6 +135,8 @@ Response shape, with example values:
 | `config.legacyPayoutMap.*.commission` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `config.legacyPayoutMap.*.isRenewal` | boolean | Default: `false` |
 | `config.legacyPayoutMap.*.confirmed` | boolean |  |
+| `config.agentCommission` | object | Default: `{"clawback":"deduct"}` |
+| `config.agentCommission.clawback` | choice | One of: `deduct`, `keep` |
 | `reason` | string |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `createdBy` | string |  |
@@ -163,6 +172,9 @@ Response shape, with example values:
         "isRenewal": true,
         "confirmed": true
       }
+    },
+    "agentCommission": {
+      "clawback": "deduct"
     }
   },
   "reason": "text",

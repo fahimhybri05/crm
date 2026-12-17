@@ -34,6 +34,16 @@ enum CommissionStatus {
   @@map("commission_status")
 }
 
+/// What a row in the agent pay ledger records. The sign of the amount follows the kind.
+enum AgentLedgerKind {
+  earned
+  clawback
+  adjustment
+  payment
+
+  @@map("agent_ledger_kind")
+}
+
 enum AccountType {
   wireline
   business
@@ -182,32 +192,35 @@ model UserRole {
 
 /// Append-only. Holds the business decisions that may change; see docs/adr/0001.
 model PolicyVersion {
-  version       Int            @id
-  effectiveFrom DateTime       @map("effective_from") @db.Date
+  version       Int                @id
+  effectiveFrom DateTime           @map("effective_from") @db.Date
   config        Json
-  reason        String         @db.Text
+  reason        String             @db.Text
   serviceEvents ServiceEvent[]
   payoutEvents  PayoutEvent[]
-  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  createdById   String         @map("created_by") @db.Uuid
+  agentLedger   AgentLedgerEntry[]
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById   String             @map("created_by") @db.Uuid
 
   @@index([effectiveFrom])
   @@map("policy_versions")
 }
 
 model Agent {
-  id          String       @id @default(uuid(7)) @db.Uuid
-  code        String       @unique
-  displayName String       @map("display_name")
+  id          String             @id @default(uuid(7)) @db.Uuid
+  code        String             @unique
+  displayName String             @map("display_name")
   team        String?
-  active      Boolean      @default(true)
+  active      Boolean            @default(true)
   aliases     AgentAlias[]
   orders      Order[]
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt   DateTime?    @map("deleted_at") @db.Timestamptz(3)
-  createdById String       @map("created_by") @db.Uuid
-  version     Int          @default(1)
+  rates       AgentRate[]
+  ledger      AgentLedgerEntry[]
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?          @map("deleted_at") @db.Timestamptz(3)
+  createdById String             @map("created_by") @db.Uuid
+  version     Int                @default(1)
 
   @@map("agents")
 }
@@ -254,6 +267,7 @@ model Product {
   active      Boolean        @default(true)
   aliases     ProductAlias[]
   orderLines  OrderLine[]
+  agentRates  AgentRate[]
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz(3)
@@ -376,11 +390,12 @@ model Order {
   serviceEvents ServiceEvent[]
   payoutEvents  PayoutEvent[]
   exceptions    OrderException[]
-  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt     DateTime?        @map("deleted_at") @db.Timestamptz(3)
-  createdById   String           @map("created_by") @db.Uuid
-  version       Int              @default(1)
+  agentLedger   AgentLedgerEntry[]
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt     DateTime?          @map("deleted_at") @db.Timestamptz(3)
+  createdById   String             @map("created_by") @db.Uuid
+  version       Int                @default(1)
 
   @@index([customerId])
   @@index([serviceAddressId])
@@ -466,6 +481,66 @@ model PayoutEvent {
   @@map("payout_events")
 }
 
+/// Append-only. What the company pays an agent for one unit of a product, from a date.
+/// A change is a new row with a later effective_from. agent_id null is the default rate card.
+model AgentRate {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  /// The agent id, or "default". Keeps the unique key the same on both databases.
+  scopeKey      String    @map("scope_key") @db.VarChar(36)
+  agentId       String?   @map("agent_id") @db.Uuid
+  agent         Agent?    @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  productId     String    @map("product_id") @db.Uuid
+  product       Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  amountCents   BigInt    @map("amount_cents")
+  currency      String    @default("CAD") @db.Char(3)
+  effectiveFrom DateTime  @map("effective_from") @db.Date
+  reason        String?   @db.Text
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById   String    @map("created_by") @db.Uuid
+  version       Int       @default(1)
+
+  @@unique([scopeKey, productId, effectiveFrom])
+  @@index([agentId])
+  @@index([productId])
+  @@map("agent_rates")
+}
+
+/// Append-only. Money owed to and paid to agents: earned on install, clawbacks, adjustments
+/// and payments. An agent's balance is the sum of amount_cents.
+model AgentLedgerEntry {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  agentId        String          @map("agent_id") @db.Uuid
+  agent          Agent           @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  kind           AgentLedgerKind
+  /// Positive adds to what the company owes the agent; negative takes away.
+  amountCents    BigInt          @map("amount_cents")
+  currency       String          @default("CAD") @db.Char(3)
+  orderId        String?         @map("order_id") @db.Uuid
+  order          Order?          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  /// First day of the business month the row counts in.
+  period         DateTime        @db.Date
+  occurredOn     DateTime        @map("occurred_on") @db.Date
+  method         String?
+  reference      String?
+  reason         String?         @db.Text
+  /// How an earned amount was calculated: rate id, product, quantity and amount per line.
+  detail         Json?
+  policyVersion  Int             @map("policy_version")
+  policy         PolicyVersion   @relation(fields: [policyVersion], references: [version], onDelete: Restrict)
+  /// Earned and clawback rows use "agent-pay:<kind>:<order id>", so each happens once per order.
+  idempotencyKey String?         @unique @map("idempotency_key")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById    String          @map("created_by") @db.Uuid
+
+  @@index([orderId])
+  @@index([agentId, period])
+  @@index([period])
+  @@index([policyVersion])
+  @@map("agent_ledger")
+}
+
 model OrderException {
   id          String            @id @default(uuid(7)) @db.Uuid
   ruleCode    String            @map("rule_code")
@@ -502,7 +577,7 @@ model Import {
   checkpointRow Int          @default(0) @map("checkpoint_row")
   committedAt   DateTime?    @map("committed_at") @db.Timestamptz(3)
   rowCount      Int          @default(0) @map("row_count")
-  stats Json?
+  stats         Json?
   lockedUntil   DateTime?    @map("locked_until") @db.Timestamptz(3)
   error         String?      @db.Text
 

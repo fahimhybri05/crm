@@ -95,7 +95,13 @@ test('a new owner sets up the CRM and runs an order from sale to payment', async
     await expect(page.getByText('120 new orders')).toBeVisible();
     await shot(page, '03-import');
     await page.getByRole('button', { name: 'Save as orders' }).click();
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    // "Saved" is also a row filter, so wait for the actions of a saved import instead.
+    await expect(page.getByRole('button', { name: 'Undo import' })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByRole('button', { name: /Save as orders|Continue saving/ })).toHaveCount(
+      0,
+    );
   });
 
   await test.step('read the dashboard', async () => {
@@ -179,6 +185,52 @@ test('a new owner sets up the CRM and runs an order from sale to payment', async
     await page.getByRole('button', { name: 'Save new version' }).click();
     await expect(page.getByText(/^Version 2, from/)).toBeVisible();
     await shot(page, '11-rules');
+  });
+
+  await test.step('set agent rates and pay an agent', async () => {
+    await page.getByRole('link', { name: 'Agent pay' }).click();
+    await expect(page.getByRole('heading', { name: 'Agent pay', level: 1 })).toBeVisible();
+    await expect(page.getByText(/installed orders? earns? nothing yet/)).toBeVisible();
+    await page.getByRole('link', { name: 'Set the rates' }).click();
+    await expect(page.getByRole('heading', { name: 'Agent rates', level: 1 })).toBeVisible();
+    const buttons = page.getByRole('button', { name: 'Set rate' });
+    await expect(buttons.first()).toBeVisible();
+    const count = await buttons.count();
+    for (let index = 0; index < count; index += 1) {
+      await buttons.nth(index).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Amount per unit').fill('50');
+      await dialog.getByLabel('In force from').fill('2020-01-01');
+      await dialog.getByRole('button', { name: 'Save rate' }).click();
+      await expect(dialog).toBeHidden();
+    }
+    await expect(page.getByText('No rate')).toHaveCount(0);
+    await shot(page, '12-agent-rates');
+
+    await page.getByRole('link', { name: 'Agent pay', exact: true }).first().click();
+    await expect(page.getByRole('heading', { name: 'Agent pay', level: 1 })).toBeVisible();
+    // The worker calculates the pay within seconds.
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByText(/earns? nothing yet/)).toHaveCount(0);
+      await expect(page.getByRole('table', { name: /Agent pay for/ })).toBeVisible();
+    }).toPass({ timeout: 30_000 });
+    await page.getByLabel('Month', { exact: true }).fill(date(10).slice(0, 7));
+    await expect(page.getByRole('table', { name: /Agent pay for/ })).toBeVisible();
+    await shot(page, '13-agent-pay');
+    await page.getByRole('link', { name: 'SAIFUL' }).click();
+    await expect(page.getByRole('heading', { name: 'SAIFUL', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'Record payment' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Amount paid').fill('25.00');
+    await dialog.getByLabel('Method').fill('e-transfer');
+    await dialog.getByRole('button', { name: 'Record payment' }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByLabel('Month', { exact: true }).fill(date(0).slice(0, 7));
+    await expect(
+      page.getByRole('table', { name: /Pay entries in/ }).getByText('Payment'),
+    ).toBeVisible();
+    await shot(page, '14-agent-statement');
   });
 
   await test.step('open every other page', async () => {

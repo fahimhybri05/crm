@@ -8,6 +8,7 @@ import {
   ChartNoAxesColumn,
   CircleAlert,
   FileUp,
+  HandCoins,
   ListOrdered,
   LogOut,
   Menu,
@@ -47,6 +48,7 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
         icon: BadgeDollarSign,
         permission: 'payouts.view',
       },
+      { href: '/agent-pay', label: 'Agent pay', icon: HandCoins, permission: 'payouts.view' },
       {
         href: '/exceptions',
         label: 'Exceptions',

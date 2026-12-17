@@ -6,6 +6,7 @@ import { stringify } from 'csv-stringify/sync';
 import type { FastifyReply } from 'fastify';
 import type { Actor } from '../common/actor.js';
 import { audit } from '../common/audit.js';
+import { safeCell } from '../common/csv.js';
 import { addDays, toDate, toIsoDate } from '../common/format.js';
 import { PolicyService } from '../common/policy.service.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
@@ -40,12 +41,6 @@ function median(values: number[]): number | null {
   const upper = sorted[middle] ?? 0;
   return sorted.length % 2 ? upper : ((sorted[middle - 1] ?? 0) + upper) / 2;
 }
-
-/** A spreadsheet runs cells that start with these characters as formulas. */
-const safeCell = (value: unknown): string => {
-  const text = typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
-  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-};
 
 const EXPORT_COLUMNS: Readonly<Record<string, (order: OrderSummary) => unknown>> = {
   'Order ID': (o) => o.id,

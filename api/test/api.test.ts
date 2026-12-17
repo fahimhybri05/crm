@@ -524,6 +524,180 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     );
   });
 
+  describe('agent pay', () => {
+    const month = today.slice(0, 7);
+    let payAgentId: string;
+    let orderId: string;
+    const rows = async () =>
+      (await owner.ok(api.agentPay.summary, { query: { month } })).items.find(
+        (item) => item.agent.id === payAgentId,
+      );
+
+    beforeAll(async () => {
+      const agent = await owner.ok(api.reference.createAgent, {
+        body: { code: 'PAYTEST', displayName: 'Pay Test' },
+      });
+      payAgentId = agent.id;
+    });
+
+    it('waits for a rate before an installed order earns', async () => {
+      ({ id: orderId } = await install({ agentId: payAgentId }));
+      await world.runJobs();
+      const waiting = await owner.ok(api.agentPay.waiting, { query: { agentId: payAgentId } });
+      expect(waiting.items).toMatchObject([
+        { id: orderId, missingProducts: [{ id: productId }], agent: { id: payAgentId } },
+      ]);
+      expect(
+        (await owner.ok(api.agentPay.summary, { query: { month } })).waitingOrders,
+      ).toBeGreaterThanOrEqual(1);
+      expect(await rows()).toMatchObject({ earnedCents: 0, closingCents: 0 });
+    });
+
+    it("earns at the agent's own rate and keeps the amount when the rate changes", async () => {
+      const rate = (agent: string | null, amountCents: number) =>
+        owner.ok(api.agentPay.setRate, {
+          body: { agentId: agent, productId, amountCents, effectiveFrom: '2026-01-01' },
+        });
+      await rate(null, 5000);
+      await rate(payAgentId, 7000);
+      await world.runJobs();
+      await world.runJobs();
+      const entries = await finance.ok(api.agentPay.entries, { params: { id: payAgentId } });
+      expect(entries.items).toMatchObject([
+        {
+          kind: 'earned',
+          amountCents: 7000,
+          month,
+          order: { id: orderId },
+          detail: [{ quantity: 1, rateCents: 7000, amountCents: 7000 }],
+          createdBy: 'System',
+        },
+      ]);
+
+      await rate(payAgentId, 9000);
+      await world.runJobs();
+      const card = await owner.ok(api.agentPay.rates, { query: { agentId: payAgentId } });
+      expect(card.items.find((item) => item.product.id === productId)).toMatchObject({
+        currentCents: 9000,
+        ownRate: true,
+        history: [{ amountCents: 9000, effectiveFrom: '2026-01-01' }],
+      });
+      expect(await rows()).toMatchObject({
+        earnedOrders: 1,
+        earnedCents: 7000,
+        closingCents: 7000,
+      });
+      expect(
+        (await owner.ok(api.agentPay.waiting, { query: { agentId: payAgentId } })).items,
+      ).toEqual([]);
+    });
+
+    it('records a payment once per key', async () => {
+      const params = { id: payAgentId };
+      const body = { amountCents: 3000, paidOn: today, method: 'e-transfer' };
+      const options = { idempotencyKey: `pay-${provider}-1` };
+      const first = await finance.ok(api.agentPay.recordPayment, { params, body }, options);
+      const again = await finance.ok(api.agentPay.recordPayment, { params, body }, options);
+      expect(again.id).toBe(first.id);
+      expect(first).toMatchObject({ kind: 'payment', amountCents: -3000, method: 'e-transfer' });
+      const reused = await finance.fails(
+        api.agentPay.recordPayment,
+        { params, body: { ...body, amountCents: 1 } },
+        options,
+      );
+      expect(reused.code).toBe('idempotency_key_reused');
+      const future = await finance.fails(api.agentPay.recordPayment, {
+        params,
+        body: { ...body, paidOn: addDays(today, 2) },
+      });
+      expect(future.code).toBe('validation_failed');
+      expect(await rows()).toMatchObject({ paidCents: 3000, closingCents: 4000 });
+    });
+
+    it('takes the earned amount back after a provider clawback', async () => {
+      const params = { id: orderId };
+      await owner.ok(api.orders.recordPayout, { params, body: { to: 'paid', amountCents: 12000 } });
+      await owner.ok(api.orders.recordPayout, {
+        params,
+        body: { to: 'clawed_back', amountCents: -12000 },
+      });
+      await world.runJobs();
+      await world.runJobs();
+      expect(await rows()).toMatchObject({
+        earnedCents: 7000,
+        clawbackCents: 7000,
+        paidCents: 3000,
+        closingCents: -3000,
+      });
+    });
+
+    it('corrects a balance with an adjustment that has a reason', async () => {
+      const params = { id: payAgentId };
+      const noReason = await finance.fails(api.agentPay.addAdjustment, {
+        params,
+        body: { amountCents: 3000 } as never,
+      });
+      expect(noReason.code).toBe('validation_failed');
+      const otherOrder = await createOrder();
+      const wrongOrder = await finance.fails(api.agentPay.addAdjustment, {
+        params,
+        body: { amountCents: 3000, reason: 'x', orderId: otherOrder.id },
+      });
+      expect(wrongOrder.code).toBe('invalid_reference');
+      await finance.ok(api.agentPay.addAdjustment, {
+        params,
+        body: { amountCents: 3000, reason: 'Overpaid after the clawback; agent repaid' },
+      });
+      expect(await rows()).toMatchObject({ adjustmentCents: 3000, closingCents: 0 });
+      const previous = addDays(`${month}-01`, -1).slice(0, 7);
+      const statement = await auditor.ok(api.agentPay.statement, {
+        params,
+        query: { from: previous, to: month },
+      });
+      expect(statement.months).toMatchObject([
+        { month: previous, openingCents: 0, closingCents: 0 },
+        { month, openingCents: 0, earnedCents: 7000, closingCents: 0 },
+      ]);
+    });
+
+    it('exports the month as CSV and audits it', async () => {
+      const reply = await owner.raw(toHttpRequest(api.agentPay.export, { query: { month } }));
+      expect(reply.status).toBe(200);
+      expect(String(reply.body)).toContain('PAYTEST,Pay Test');
+      expect(
+        await world.app.prisma.auditLog.count({ where: { action: 'agent_pay.exported' } }),
+      ).toBe(1);
+    });
+
+    it('lets only the owner set rates and hides amounts from data entry', async () => {
+      const admin = await world.as('admin');
+      const body = { agentId: null, productId, amountCents: 1, effectiveFrom: today };
+      expect((await admin.fails(api.agentPay.setRate, { body })).code).toBe('forbidden');
+      expect((await finance.fails(api.agentPay.setRate, { body })).code).toBe('forbidden');
+      expect((await dataEntry.fails(api.agentPay.summary, { query: { month } })).code).toBe(
+        'forbidden',
+      );
+      expect(
+        (
+          await auditor.fails(api.agentPay.recordPayment, {
+            params: { id: payAgentId },
+            body: { amountCents: 1, paidOn: today },
+          })
+        ).code,
+      ).toBe('forbidden');
+      await admin.ok(api.agentPay.recordPayment, {
+        params: { id: payAgentId },
+        body: { amountCents: 1, paidOn: today },
+      });
+    });
+
+    it('refuses to change the ledger', async () => {
+      await expect(
+        world.app.prisma.agentLedgerEntry.updateMany({ data: { reason: 'x' } }),
+      ).rejects.toThrow(/agent_ledger/);
+    });
+  });
+
   describe('imports', () => {
     const HEADER =
       'Name,Status,Products,Pay Status,Account Number,Order Number,Phone,Install date,Sale date,Email,Address,Agent,Source,Notes';

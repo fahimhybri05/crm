@@ -82,7 +82,7 @@ Permissions are granular (`orders.create`, `payouts.record`, `imports.run`, `rep
 
 ### Out of scope for Phase 1
 
-- Commission rate cards and automatic payout calculation (Phase 2; Phase 1 records amounts as entered).
+- Commission rate cards and automatic payout calculation (Phase 2; Phase 1 records amounts as entered). Agent pay rates per product moved into Phase 1 on 2026-12-17; see `docs/adr/0004-agent-pay-ledger.md`.
 - Agent portal, notifications, OASYS integration, PDF agreement parsing (Phase 2–3).
 
 ## Domain model and database schema

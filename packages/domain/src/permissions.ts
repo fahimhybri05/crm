@@ -9,6 +9,8 @@ export const PERMISSIONS = [
   'customers.unmask',
   'payouts.view',
   'payouts.record',
+  'commission.rates',
+  'commission.pay',
   'imports.upload',
   'imports.run',
   'exceptions.view',
@@ -29,7 +31,12 @@ export interface RoleDefinition {
   permissions: readonly Permission[];
 }
 
-const OWNER_ONLY: readonly Permission[] = ['orders.override', 'policies.manage', 'users.manage'];
+const OWNER_ONLY: readonly Permission[] = [
+  'orders.override',
+  'policies.manage',
+  'users.manage',
+  'commission.rates',
+];
 
 /** Starting roles. Once seeded, the database is the source of truth. */
 export const DEFAULT_ROLES: readonly RoleDefinition[] = [
@@ -61,6 +68,7 @@ export const DEFAULT_ROLES: readonly RoleDefinition[] = [
       'customers.view',
       'payouts.view',
       'payouts.record',
+      'commission.pay',
       'exceptions.view',
       'reports.view',
       'reports.export',

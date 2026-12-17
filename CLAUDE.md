@@ -126,6 +126,13 @@ R1 installed + payout void/not_due · R2 cancelled before install + paid · R3 i
 | Address | Strip line breaks; title case; 2-letter province; postal code `A1A 1A1` |
 | Products | Split on comma; map aliases via the `product_aliases` table (`1.5Gig`→`1.5GIG`, `5G`→`5G Home Internet`) |
 
+### Agent pay (see `docs/adr/0004-agent-pay-ledger.md`)
+
+- What the company pays an agent is separate from what the provider pays the company. Never mix the two.
+- Rates are per product, per agent or the default card, from a start date (`agent_rates`). An order earns at the rates in force on its install date, in the install month.
+- `agent_ledger` is append-only: `earned` and `clawback` rows are posted by the worker with the key `agent-pay:<kind>:<order id>`; people add `payment` and `adjustment` rows. Never update a row; correct with an adjustment.
+- Whether a provider clawback takes the agent's pay back is `BusinessPolicy.agentCommission.clawback`.
+
 ### Agent attribution
 
 Each order stores `attribution_rule` (`folder | oasys_login | manual`). Portal logins live in `agent_aliases`. Never infer the agent from free text at query time. When the login and the credited agent differ, an admin decides; never choose automatically.

@@ -160,6 +160,22 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
             disabled={!canEdit}
             onChange={(stalledInstallAfterDays) => change({ stalledInstallAfterDays })}
           />
+          <SelectField
+            label="When the provider claws an order back, the agent's pay for it is"
+            options={[
+              ['deduct', 'Taken back in that month'],
+              ['keep', 'Kept by the agent'],
+            ]}
+            value={config.agentCommission.clawback}
+            disabled={!canEdit}
+            onChange={(event) =>
+              change({
+                agentCommission: {
+                  clawback: event.target.value as BusinessPolicy['agentCommission']['clawback'],
+                },
+              })
+            }
+          />
         </div>
       </Panel>
       <PayValues

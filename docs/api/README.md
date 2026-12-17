@@ -159,6 +159,20 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/reports/status-counts` | [Count orders by service and commission status](reports.md#count-orders-by-service-and-commission-status) | `reports.view` |
 | GET | `/reports/orders.csv` | [Download orders as CSV](reports.md#download-orders-as-csv) | `reports.export` |
 
+### [Agent pay](agent-pay.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/agent-rates` | [List the pay rate for each product, with its history](agent-pay.md#list-the-pay-rate-for-each-product-with-its-history) | `payouts.view` |
+| POST | `/agent-rates` | [Set what an agent earns for one product from a date](agent-pay.md#set-what-an-agent-earns-for-one-product-from-a-date) | `commission.rates` |
+| GET | `/agent-pay` | [Each agent's pay for one month](agent-pay.md#each-agents-pay-for-one-month) | `payouts.view` |
+| GET | `/agent-pay/agents/:id` | [One agent's pay month by month](agent-pay.md#one-agents-pay-month-by-month) | `payouts.view` |
+| GET | `/agent-pay/agents/:id/entries` | [An agent's pay entries, newest first](agent-pay.md#an-agents-pay-entries-newest-first) | `payouts.view` |
+| GET | `/agent-pay/waiting` | [Installed orders that earn nothing yet because a product has no rate](agent-pay.md#installed-orders-that-earn-nothing-yet-because-a-product-has-no-rate) | `payouts.view` |
+| POST | `/agent-pay/agents/:id/payments` | [Record a payment made to an agent](agent-pay.md#record-a-payment-made-to-an-agent) | `commission.pay` |
+| POST | `/agent-pay/agents/:id/adjustments` | [Correct an agent's balance](agent-pay.md#correct-an-agents-balance) | `commission.pay` |
+| GET | `/agent-pay.csv` | [Download one month's agent pay as CSV](agent-pay.md#download-one-months-agent-pay-as-csv) | `reports.export` |
+
 ### [Reference data](reference.md)
 
 | Method | Path | Purpose | Permission |

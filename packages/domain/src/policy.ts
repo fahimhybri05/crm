@@ -21,6 +21,13 @@ export const businessPolicySchema = z.strictObject({
   missingAfterDays: z.int().positive(),
   stalledInstallAfterDays: z.int().positive(),
   legacyPayoutMap: z.record(z.string(), legacyPayoutSchema),
+  /** Agent pay. Earned on install; versions saved before this setting get the default. */
+  agentCommission: z
+    .strictObject({
+      /** What happens to an agent's earned amount when the provider claws an order back. */
+      clawback: z.enum(['deduct', 'keep']),
+    })
+    .default({ clawback: 'deduct' }),
 });
 
 export type BusinessPolicy = z.infer<typeof businessPolicySchema>;
@@ -46,4 +53,5 @@ export const INITIAL_POLICY: BusinessPolicy = {
     PENDING: { commission: 'expected', isRenewal: false, confirmed: true },
     RENEW: { commission: 'not_due', isRenewal: true, confirmed: false },
   },
+  agentCommission: { clawback: 'deduct' },
 };

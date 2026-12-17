@@ -19,6 +19,10 @@ const TAGS: Readonly<Record<string, [title: string, about: string]>> = {
   exceptions: ['Exceptions', 'Problems that the rules found and a person must settle.'],
   imports: ['Imports', 'Monthly CSV files: check, save and undo.'],
   reports: ['Reports', 'Figures for the dashboard and the CSV export.'],
+  'agent-pay': [
+    'Agent pay',
+    'What each agent earns per product, monthly pay statements, payments and adjustments.',
+  ],
   reference: ['Reference data', 'Agents, portal logins, lead sources and products.'],
   policies: ['Business policies', 'Versioned business rules that can change over time.'],
   audit: ['Audit log', 'Who did what, and when.'],
