@@ -1,16 +1,20 @@
 'use client';
 
 import { api, toHttpRequest, type ResponseOf } from '@crm/contracts';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ArrowUpRight, Download } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
-import { DataTable, type GridSegmentGroup } from '@/components/data-table';
+import { useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { DataTable, type GridSegmentGroup, type GridSelection } from '@/components/data-table';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Notice, Tag, type Tone } from '@/components/ui/feedback';
-import { useApi, usePaginatedApi } from '@/lib/api';
+import { TextArea, TextField } from '@/components/ui/field';
+import { callApi, newIdempotencyKey, useApi, usePaginatedApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatMoney, formatNumber, plural } from '@/lib/format';
 import { useSession } from '@/lib/session';
@@ -78,6 +82,13 @@ export function AgentPayPage() {
   const [tab, setTab] = useState<Tab>('all');
   const [payTarget, setPayTarget] = useState<Row | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<Row | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchOpen, setBatchOpen] = useState(false);
+
+  const changeMonth = (nextMonth: string) => {
+    setSelectedIds(new Set());
+    setMonth(nextMonth);
+  };
 
   const items = useMemo(() => query.data?.items ?? [], [query.data?.items]);
   const totals = query.data?.totals;
@@ -246,7 +257,7 @@ export function AgentPayPage() {
             current={current}
             previous={previous}
             next={next}
-            onChange={setMonth}
+            onChange={changeMonth}
           />
           {can('payouts.view') && (
             <Button asChild variant="secondary">
@@ -430,6 +441,39 @@ export function AgentPayPage() {
             segments={segments}
             getRowId={(row) => row.agent.id}
             onRowClick={(row) => router.push(`/agent-pay/${row.agent.id}?month=${month}`)}
+            selection={
+              canPay
+                ? ({
+                    selectedIds,
+                    onChange: setSelectedIds,
+                    renderBulkBar: (selectedRows) => {
+                      const payableRows = selectedRows.filter((row) => row.closingCents > 0);
+                      const payableSum = payableRows.reduce(
+                        (sum, row) => sum + row.closingCents,
+                        0,
+                      );
+                      return (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-xs text-muted">
+                            Combined payable:{' '}
+                            <strong className="font-semibold text-ink tabular-nums">
+                              {formatMoney(payableSum)}
+                            </strong>
+                          </span>
+                          <Button
+                            variant="primary"
+                            className="h-8 px-3 text-xs"
+                            disabled={payableRows.length === 0}
+                            onClick={() => setBatchOpen(true)}
+                          >
+                            Record batch payments ({formatNumber(payableRows.length)})
+                          </Button>
+                        </div>
+                      );
+                    },
+                  } satisfies GridSelection<Row>)
+                : undefined
+            }
             renderFooter={(rows) => {
               const orders = rows.reduce((sum, row) => sum + row.earnedOrders, 0);
               const earned = rows.reduce((sum, row) => sum + row.earnedCents, 0);
@@ -530,7 +574,137 @@ export function AgentPayPage() {
           onClose={() => setAdjustTarget(null)}
         />
       )}
+
+      {batchOpen && (
+        <BatchPaymentModal
+          rows={items.filter((row) => selectedIds.has(row.agent.id) && row.closingCents > 0)}
+          open
+          onClose={() => setBatchOpen(false)}
+          onDone={() => {
+            setBatchOpen(false);
+            setSelectedIds(new Set());
+          }}
+        />
+      )}
     </ViewportPage>
+  );
+}
+
+function BatchPaymentModal({
+  rows,
+  open,
+  onClose,
+  onDone,
+}: {
+  rows: readonly Row[];
+  open: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { today } = useSession();
+  const queryClient = useQueryClient();
+  const keysRef = useRef<Map<string, string>>(new Map());
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const totalCents = rows.reduce((sum, row) => sum + row.closingCents, 0);
+
+  return (
+    <Dialog
+      title={`Record ${rows.length} agent payment${rows.length === 1 ? '' : 's'}`}
+      description={`Total payable across selected agents: ${formatMoney(totalCents)}`}
+      open={open}
+      onClose={() => {
+        if (!pending) {
+          setError(null);
+          onClose();
+        }
+      }}
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const read = (name: string) => String(form.get(name) ?? '').trim() || undefined;
+          setPending(true);
+          setError(null);
+          let recorded = 0;
+          let failed = 0;
+          for (const row of rows) {
+            let key = keysRef.current.get(row.agent.id);
+            if (!key) {
+              key = newIdempotencyKey();
+              keysRef.current.set(row.agent.id, key);
+            }
+            try {
+              await callApi(
+                api.agentPay.recordPayment,
+                {
+                  params: { id: row.agent.id },
+                  body: {
+                    amountCents: row.closingCents,
+                    paidOn: read('paidOn') ?? today,
+                    ...(read('method') && { method: read('method') }),
+                    ...(read('reference') && { reference: read('reference') }),
+                    ...(read('note') && { note: read('note') }),
+                  },
+                },
+                { idempotencyKey: key },
+              );
+              keysRef.current.delete(row.agent.id);
+              recorded += 1;
+            } catch (err) {
+              failed += 1;
+              if (err instanceof Error) setError(err);
+            }
+          }
+          setPending(false);
+          await queryClient.invalidateQueries({ queryKey: ['agent-pay'] });
+          if (recorded > 0) {
+            toast.success(`Recorded ${recorded} payment${recorded === 1 ? '' : 's'}`);
+          }
+          if (failed === 0) {
+            onDone();
+          } else {
+            toast.error(`${failed} payment${failed === 1 ? '' : 's'} failed — retry safely`);
+          }
+        }}
+      >
+        <div className="max-h-40 overflow-y-auto rounded-xl border bg-surface-subtle/70 px-3 py-2 text-xs">
+          <ul className="grid gap-1">
+            {rows.map((row) => (
+              <li key={row.agent.id} className="flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">{row.agent.displayName}</span>
+                <span className="font-semibold tabular-nums text-primary">
+                  {formatMoney(row.closingCents)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <TextField
+          label="Paid on"
+          name="paidOn"
+          type="date"
+          max={today}
+          defaultValue={today}
+          hint="Counts in the month of this date."
+          required
+        />
+        <TextField
+          label="Method"
+          name="method"
+          placeholder="E-transfer, cheque, cash"
+          maxLength={50}
+        />
+        <TextField label="Reference" name="reference" maxLength={191} />
+        <TextArea label="Note" name="note" maxLength={2000} />
+        <ErrorNotice error={error} />
+        <Button type="submit" variant="primary" pending={pending}>
+          Record {rows.length} payment{rows.length === 1 ? '' : 's'} ({formatMoney(totalCents)})
+        </Button>
+      </form>
+    </Dialog>
   );
 }
 

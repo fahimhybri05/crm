@@ -2,6 +2,25 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.9.1] - 2026-12-17
+
+### Changed
+
+- `admin`: removed the decorative traffic-light window dots from the sidebar header (`shell.tsx`), sign-in card (`sign-in.tsx`), and unused CSS color variables (`globals.css`), keeping `Sales CRM` on one clean single-line header.
+
+## [0.9.0] - 2026-12-17
+
+### Added
+
+- `admin`: reusable macOS Liquid Glass `Drawer` (`components/ui/drawer.tsx`) and slide-over Quick-Look inspector drawers on `Orders`, `Commission` (`OrderQuickLook` with quick transitions and recent timeline), and `Exceptions` (`ExceptionQuickLook` with inline `Take` & `Settle`).
+- `admin`: collapsible macOS icon sidebar (`⌘\` shortcut and header toggle persisted via `useSyncExternalStore`) in `Shell`, plus debounced CRM-wide `Orders` & `Customers` live search inside Spotlight (`⌘K`).
+- `admin`: multi-row selection checkboxes and floating bulk action bars in `DataTable` supporting `Take selected` & `Settle selected` on `Exceptions` and `Record batch payments` (`BatchPaymentModal` with per-agent idempotency keys) on `Agent pay`.
+- `admin`: interactive chart & table cross-filtering on `Dashboard` (`AgingChart` bucket clicks to `Commission`, `Daily` chart point clicks to filtered `Orders`, and `Breakdown` row clicks to filter by agent/source or drill into product orders).
+
+### Changed
+
+- `admin`: upgraded `DataTable` to keep column headers and inline filter funnels visible above empty filtered states, and added `J`/`K`/`Arrow`/`Enter`/`/` keyboard row navigation.
+
 ## [0.8.2] - 2026-12-17
 
 ### Fixed

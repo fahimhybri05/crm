@@ -1,19 +1,22 @@
 'use client';
 
 import { api, type ResponseOf } from '@crm/contracts';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
+import { ArrowUpRight } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { DataTable } from '@/components/data-table';
+import { DataTable, type GridSelection } from '@/components/data-table';
 import type { FilterChipItem } from '@/components/filter-bar';
-import { Panel, ViewportPage } from '@/components/page';
+import { Facts, Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { Drawer } from '@/components/ui/drawer';
 import { Empty, ErrorNotice, Tag, type Tone } from '@/components/ui/feedback';
 import { CheckField, SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
-import { useAction, useApi, usePaginatedApi } from '@/lib/api';
+import { callApi, useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatTime, humanize } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
@@ -121,6 +124,8 @@ export function SettleButton({ exception }: { exception: Exception }) {
 
 export function ExceptionsPage() {
   const { can, user } = useSession();
+  const canResolve = can('exceptions.resolve');
+  const queryClient = useQueryClient();
   const { values, set } = useFilters(FILTERS);
   const status = STATUSES.find((name) => name === values.status);
   const severity = (['error', 'warning', 'info'] as const).find((name) => name === values.severity);
@@ -130,6 +135,11 @@ export function ExceptionsPage() {
   const orderId = uuidSchema.safeParse(values.orderId).success ? values.orderId : undefined;
   const parsedLimit = Number(values.limit);
   const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
+
+  const [preview, setPreview] = useState<Exception | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTaking, setBulkTaking] = useState(false);
+  const [bulkSettleOpen, setBulkSettleOpen] = useState(false);
 
   const filterKey = JSON.stringify({
     ruleCode: values.ruleCode,
@@ -159,6 +169,10 @@ export function ExceptionsPage() {
     },
     { filterKey },
   );
+
+  const activePreview = preview
+    ? (paged.query.data?.items.find((item) => item.id === preview.id) ?? preview)
+    : null;
 
   const ruleOptions = useMemo<Option[]>(
     () =>
@@ -343,6 +357,63 @@ export function ExceptionsPage() {
   const clearAll = () =>
     set({ ruleCode: '', status: '', severity: '', assigneeId: '', orderId: '' });
 
+  const handleBulkTake = async (rows: Exception[], clear: () => void) => {
+    setBulkTaking(true);
+    let updated = 0;
+    let failed = 0;
+    for (const item of rows) {
+      try {
+        await callApi(
+          api.exceptions.update,
+          { params: { id: item.id }, body: { assigneeId: user.id, status: 'in_progress' } },
+          { version: item.version },
+        );
+        updated += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBulkTaking(false);
+    await queryClient.invalidateQueries({ queryKey: ['exceptions'] });
+    clear();
+    if (updated > 0) toast.success(`Assigned ${updated} problem${updated === 1 ? '' : 's'} to you`);
+    if (failed > 0) {
+      toast.error(`${failed} could not be updated — refresh to see latest state`);
+    }
+  };
+
+  const selection: GridSelection<Exception> | undefined = canResolve
+    ? {
+        selectedIds,
+        onChange: setSelectedIds,
+        isRowSelectable: (item) => item.status === 'open' || item.status === 'in_progress',
+        renderBulkBar: (selectedRows, clear) => (
+          <>
+            <Button
+              variant="secondary"
+              className="h-8 px-3 text-xs"
+              pending={bulkTaking}
+              onClick={() => void handleBulkTake(selectedRows, clear)}
+            >
+              Take selected
+            </Button>
+            <Button
+              variant="primary"
+              className="h-8 px-3 text-xs"
+              disabled={bulkTaking}
+              onClick={() => setBulkSettleOpen(true)}
+            >
+              Settle selected
+            </Button>
+          </>
+        ),
+      }
+    : undefined;
+
+  const selectedRowsForDialog = (paged.query.data?.items ?? []).filter((item) =>
+    selectedIds.has(item.id),
+  );
+
   return (
     <ViewportPage>
       <Panel flush fillHeight>
@@ -360,6 +431,10 @@ export function ExceptionsPage() {
           paginationMode={paged.paginationMode}
           onPaginationModeChange={paged.setPaginationMode}
           scrollResetKey={paged.scrollResetKey}
+          getRowId={(item) => item.id}
+          activeRowId={activePreview?.id}
+          onRowClick={(item) => setPreview(item)}
+          selection={selection}
           toolbarExtra={
             <div className="flex flex-wrap items-center gap-2">
               <SelectField
@@ -443,6 +518,229 @@ export function ExceptionsPage() {
           }
         />
       </Panel>
+
+      <ExceptionQuickLook exception={activePreview} onClose={() => setPreview(null)} />
+
+      <BulkSettleDialog
+        rows={selectedRowsForDialog}
+        open={bulkSettleOpen}
+        onClose={() => setBulkSettleOpen(false)}
+        onDone={() => {
+          setBulkSettleOpen(false);
+          setSelectedIds(new Set());
+        }}
+      />
     </ViewportPage>
+  );
+}
+
+function ExceptionQuickLook({
+  exception,
+  onClose,
+}: {
+  exception: Exception | null;
+  onClose: () => void;
+}) {
+  const { can, user } = useSession();
+  const [status, setStatus] = useState<'resolved' | 'ignored'>('resolved');
+  const take = useAction(api.exceptions.update, ['exceptions'], () => {
+    toast.success('Assigned to you');
+  });
+  const settle = useAction(api.exceptions.update, ['exceptions', 'orders'], () => {
+    toast.success('Problem settled');
+    onClose();
+  });
+
+  if (!exception) return null;
+  const [severityLabel, tone] = SEVERITIES[exception.severity];
+  const isOpen = exception.status === 'open' || exception.status === 'in_progress';
+  const recordHref = exception.orderId
+    ? `/orders/${exception.orderId}`
+    : exception.importId
+      ? `/imports/${exception.importId}`
+      : null;
+
+  return (
+    <Drawer
+      open
+      onClose={onClose}
+      title={exception.customerName ?? (exception.importId ? 'Import problem' : 'Problem')}
+      subtitle={`${exception.ruleCode} · Found ${formatTime(exception.createdAt)}`}
+      headerExtra={
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Tag tone={tone}>{severityLabel}</Tag>
+          <Tag>{humanize(exception.status)}</Tag>
+        </div>
+      }
+      footer={
+        recordHref && (
+          <div className="flex justify-end">
+            <Button asChild variant="secondary">
+              <Link href={recordHref}>
+                <span>{exception.orderId ? 'Open order' : 'Open import'}</span>
+                <ArrowUpRight aria-hidden />
+              </Link>
+            </Button>
+          </div>
+        )
+      }
+    >
+      <div className="grid gap-5">
+        <p className="text-base font-medium text-ink">{exception.message}</p>
+
+        <div className="rounded-2xl border bg-surface/60 p-4 backdrop-blur-xs">
+          <Facts
+            items={[
+              ['Rule', exception.ruleCode],
+              ['State', humanize(exception.status)],
+              ['Assigned to', exception.assignee?.name ?? 'Unassigned'],
+              ['Found', formatTime(exception.createdAt)],
+              ['Resolution', exception.resolution],
+            ]}
+          />
+        </div>
+
+        {isOpen && can('exceptions.resolve') && (
+          <div className="grid gap-4 rounded-2xl border bg-surface/60 p-4 backdrop-blur-xs">
+            {exception.assignee?.id !== user.id && (
+              <div className="flex items-center justify-between gap-3 border-b pb-3">
+                <span className="text-xs text-muted">Assign to yourself before settling</span>
+                <Button
+                  variant="secondary"
+                  className="h-8 px-3 text-xs"
+                  pending={take.isPending}
+                  onClick={() =>
+                    take.mutate({
+                      request: {
+                        params: { id: exception.id },
+                        body: { assigneeId: user.id, status: 'in_progress' },
+                      },
+                      version: exception.version,
+                    })
+                  }
+                >
+                  Take problem
+                </Button>
+              </div>
+            )}
+
+            <form
+              key={exception.id}
+              className="grid gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const resolution = String(new FormData(event.currentTarget).get('resolution'));
+                settle.mutate({
+                  request: { params: { id: exception.id }, body: { status, resolution } },
+                  version: exception.version,
+                });
+              }}
+            >
+              <SelectField
+                label="Settle how"
+                options={[
+                  ['resolved', 'It is fixed. Show it again if it comes back'],
+                  ['ignored', 'It is fine. Do not show it again'],
+                ]}
+                value={status}
+                onChange={(event) => setStatus(event.target.value as typeof status)}
+              />
+              <TextArea label="What did you find?" name="resolution" required />
+              <ErrorNotice error={take.error ?? settle.error} />
+              <Button type="submit" variant="primary" pending={settle.isPending}>
+                Settle problem
+              </Button>
+            </form>
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function BulkSettleDialog({
+  rows,
+  open,
+  onClose,
+  onDone,
+}: {
+  rows: readonly Exception[];
+  open: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<'resolved' | 'ignored'>('resolved');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  return (
+    <Dialog
+      title={`Settle ${rows.length} selected problem${rows.length === 1 ? '' : 's'}`}
+      description="Applies the same decision and explanation to every selected open exception."
+      open={open}
+      onClose={() => {
+        if (!pending) {
+          setError(null);
+          onClose();
+        }
+      }}
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const resolution = String(
+            new FormData(event.currentTarget).get('resolution') ?? '',
+          ).trim();
+          if (!resolution) return;
+          setPending(true);
+          setError(null);
+          let settled = 0;
+          let failed = 0;
+          for (const item of rows) {
+            try {
+              await callApi(
+                api.exceptions.update,
+                { params: { id: item.id }, body: { status, resolution } },
+                { version: item.version },
+              );
+              settled += 1;
+            } catch (err) {
+              failed += 1;
+              if (err instanceof Error) setError(err);
+            }
+          }
+          setPending(false);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['exceptions'] }),
+            queryClient.invalidateQueries({ queryKey: ['orders'] }),
+          ]);
+          if (settled > 0) {
+            toast.success(`Settled ${settled} problem${settled === 1 ? '' : 's'}`);
+          }
+          if (failed === 0) {
+            onDone();
+          } else {
+            toast.error(`${failed} could not be settled`);
+          }
+        }}
+      >
+        <SelectField
+          label="How"
+          options={[
+            ['resolved', 'It is fixed. Show it again if it comes back'],
+            ['ignored', 'It is fine. Do not show it again'],
+          ]}
+          value={status}
+          onChange={(event) => setStatus(event.target.value as typeof status)}
+        />
+        <TextArea label="What did you find?" name="resolution" required />
+        <ErrorNotice error={error} />
+        <Button type="submit" variant="primary" pending={pending}>
+          Settle selected ({rows.length})
+        </Button>
+      </form>
+    </Dialog>
   );
 }

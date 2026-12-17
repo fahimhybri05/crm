@@ -239,7 +239,7 @@ interface ActionInput<E extends Endpoint> {
 }
 
 /** `crypto.randomUUID` does not exist on a page opened over plain HTTP, such as by a LAN address. */
-const newKey = (): string =>
+export const newIdempotencyKey = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('');
@@ -255,7 +255,7 @@ export function useAction<E extends Endpoint>(
   const key = useRef<string | null>(null);
   return useMutation({
     mutationFn: ({ request, version }: ActionInput<E>) => {
-      key.current ??= newKey();
+      key.current ??= newIdempotencyKey();
       return callApi(endpoint, request, {
         ...(version !== undefined && { version }),
         ...(endpoint.idempotent && { idempotencyKey: key.current }),

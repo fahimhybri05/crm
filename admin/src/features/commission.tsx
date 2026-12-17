@@ -1,7 +1,6 @@
 'use client';
 
 import { api, orderFilters } from '@crm/contracts';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import type { z } from 'zod';
 import { DataTable } from '@/components/data-table';
@@ -16,6 +15,7 @@ import { useSession } from '@/lib/session';
 import { useDebouncedValue } from '@/lib/use-debounce';
 import { useFilters } from '@/lib/use-filters';
 import { AgingChart } from './aging-chart';
+import { OrderQuickLook } from './order-quick-look';
 import { buildOrderColumns, ORDER_PROVINCE_OPTIONS, ORDER_SERVICE_OPTIONS } from './orders-table';
 
 const VIEWS = [
@@ -50,10 +50,10 @@ const VALID_SORTS = new Set(['saleDate', '-saleDate', 'createdAt', '-createdAt']
 const VALID_LIMITS = new Set([25, 50, 100, 200]);
 
 export function CommissionPage() {
-  const router = useRouter();
   const { can } = useSession();
   const { values, set } = useFilters(ALL_URL_KEYS);
   const [search, setSearch] = useState('');
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const text = useDebouncedValue(search.trim(), 250);
   const [view, , empty] = VIEWS.find(([name]) => name === values.view) ?? VIEWS[0];
 
@@ -270,7 +270,9 @@ export function CommissionPage() {
           paginationMode={paged.paginationMode}
           onPaginationModeChange={paged.setPaginationMode}
           scrollResetKey={paged.scrollResetKey}
-          onRowClick={(order) => router.push(`/orders/${order.id}`)}
+          getRowId={(order) => order.id}
+          activeRowId={previewId ?? undefined}
+          onRowClick={(order) => setPreviewId(order.id)}
           segments={{
             label: 'Commission status',
             value: view,
@@ -398,6 +400,7 @@ export function CommissionPage() {
           }
         />
       </Panel>
+      <OrderQuickLook orderId={previewId} onClose={() => setPreviewId(null)} />
     </ViewportPage>
   );
 }

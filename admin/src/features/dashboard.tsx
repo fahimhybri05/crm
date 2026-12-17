@@ -15,6 +15,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { z } from 'zod';
 import type { ChartColors, ChartOption } from '@/components/chart';
 import { DataTable, type GridSegmentGroup } from '@/components/data-table';
@@ -310,7 +311,18 @@ export function Dashboard() {
       <Daily filter={queryFilter} />
 
       <div className="grid items-start gap-5 xl:grid-cols-[1.45fr_1fr]">
-        <Breakdown filter={queryFilter} />
+        <Breakdown
+          filter={queryFilter}
+          onFilterSelect={(dimension, id, label) => {
+            if (dimension === 'agent') {
+              set({ agentId: id });
+              toast.success(`Filtered dashboard to agent ${label}`);
+            } else if (dimension === 'source') {
+              set({ sourceId: id });
+              toast.success(`Filtered dashboard to source ${label}`);
+            }
+          }}
+        />
         <StatusBreakdown filter={queryFilter} />
       </div>
     </div>
@@ -753,6 +765,7 @@ const dailyColumns: ColumnDef<DailyRow>[] = [
 ];
 
 function Daily({ filter }: { filter: ReportFilter }) {
+  const router = useRouter();
   const [showTable, setShowTable] = useState(false);
   const { data, error, isPending, isPlaceholderData, isFetching, refetch } = useApi(
     api.reports.daily,
@@ -833,7 +846,7 @@ function Daily({ filter }: { filter: ReportFilter }) {
   return (
     <Panel
       title="Orders each day"
-      description="Sold and installed orders across the selected period"
+      description="Sold and installed orders across the selected period. Click any point to open orders from that day."
       actions={
         days.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -884,7 +897,23 @@ function Daily({ filter }: { filter: ReportFilter }) {
       )}
       {days.length > 0 && (
         <div className={cn('grid gap-4', isPlaceholderData && 'opacity-70 transition-opacity')}>
-          <LazyChart label="Orders sold and installed each day" option={option} />
+          <LazyChart
+            label="Orders sold and installed each day"
+            option={option}
+            onPointClick={({ dataIndex, seriesName }) => {
+              const row = data?.items[dataIndex];
+              if (!row) return;
+              const isInstalled = seriesName === 'Installed';
+              const params = new URLSearchParams({
+                ...(isInstalled
+                  ? { installFrom: row.date, installTo: row.date }
+                  : { saleFrom: row.date, saleTo: row.date }),
+                ...(filter.agentId && { agentId: filter.agentId }),
+                ...(filter.sourceId && { sourceId: filter.sourceId }),
+              });
+              router.push(`/orders?${params.toString()}`);
+            }}
+          />
           {showTable && (
             <div className="overflow-hidden rounded-2xl border bg-glass-subtle">
               <DataTable
@@ -1024,7 +1053,15 @@ const GROUPINGS = [
   ['product', 'Products'],
 ] as const;
 
-function Breakdown({ filter }: { filter: ReportFilter }) {
+function Breakdown({
+  filter,
+  onFilterSelect,
+}: {
+  filter: ReportFilter;
+  onFilterSelect: (dimension: 'agent' | 'source', id: string, label: string) => void;
+}) {
+  const router = useRouter();
+  const { agents, sources, products } = useReferenceOptions();
   const [by, setBy] = useState<(typeof GROUPINGS)[number][0]>('agent');
   const query = useApi(api.reports.breakdown, { query: { ...filter, by } });
 
@@ -1039,7 +1076,11 @@ function Breakdown({ filter }: { filter: ReportFilter }) {
     <Panel flush>
       <DataTable
         title="Who and what brings paid orders"
-        subtitle="Compare conversion and commission collection across dimensions."
+        subtitle={
+          by === 'product'
+            ? 'Click a product to open its matching orders.'
+            : `Click ${by === 'agent' ? 'an agent' : 'a source'} to filter this dashboard.`
+        }
         label="Orders by group"
         gridId="dashboard-breakdown"
         initialDensity="compact"
@@ -1047,6 +1088,28 @@ function Breakdown({ filter }: { filter: ReportFilter }) {
         query={query}
         segments={segments}
         columns={breakdownColumns}
+        onRowClick={(row) => {
+          const target = row.name.trim().toLowerCase();
+          if (by === 'agent') {
+            const match = agents.find(([, label]) => label.toLowerCase() === target);
+            if (match) onFilterSelect('agent', match[0], match[1]);
+          } else if (by === 'source') {
+            const match = sources.find(([, label]) => label.toLowerCase() === target);
+            if (match) onFilterSelect('source', match[0], match[1]);
+          } else {
+            const match = products.find(([, label]) => label.toLowerCase() === target);
+            if (match) {
+              const params = new URLSearchParams({
+                productId: match[0],
+                saleFrom: filter.from,
+                saleTo: filter.to,
+                ...(filter.agentId && { agentId: filter.agentId }),
+                ...(filter.sourceId && { sourceId: filter.sourceId }),
+              });
+              router.push(`/orders?${params.toString()}`);
+            }
+          }
+        }}
         renderFooter={(rows) => {
           const orders = rows.reduce((sum, row) => sum + row.orders, 0);
           const installed = rows.reduce((sum, row) => sum + row.installed, 0);

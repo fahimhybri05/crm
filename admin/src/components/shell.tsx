@@ -14,6 +14,8 @@ import {
   Menu,
   Moon,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   ScrollText,
   Search,
   Settings2,
@@ -25,7 +27,7 @@ import {
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTheme } from 'next-themes';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useAction, useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/session';
@@ -73,6 +75,39 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
   },
 ];
 
+const SIDEBAR_KEY = 'crm:sidebar:collapsed';
+const sidebarListeners = new Set<() => void>();
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function subscribeSidebar(listener: () => void): () => void {
+  sidebarListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SIDEBAR_KEY || event.key === null) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    sidebarListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+function toggleSidebarCollapsed() {
+  const next = !readSidebarCollapsed();
+  try {
+    window.localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0');
+  } catch {
+    // Ignore storage quota or private mode failures.
+  }
+  for (const listener of sidebarListeners) listener();
+}
+
 function BrandMark() {
   return (
     <span
@@ -102,18 +137,28 @@ function initialsOf(name: string): string {
 export function Shell({ children }: { children: ReactNode }) {
   const [isOpen, setOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeSidebar, readSidebarCollapsed, () => false);
 
   useEffect(() => {
-    if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
+        event.preventDefault();
+        toggleSidebarCollapsed();
+      } else if (isOpen && event.key === 'Escape') {
+        setOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen]);
 
   return (
-    <div className="md:grid md:grid-cols-[16.25rem_1fr]">
+    <div
+      className={cn(
+        'transition-[grid-template-columns] duration-200 md:grid',
+        collapsed ? 'md:grid-cols-[5.25rem_1fr]' : 'md:grid-cols-[16.25rem_1fr]',
+      )}
+    >
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-lg"
@@ -122,18 +167,33 @@ export function Shell({ children }: { children: ReactNode }) {
       </a>
       <div className="md:sticky md:top-0 md:h-dvh md:p-3">
         <aside className="glass-rail flex flex-col border-b md:h-full md:overflow-hidden md:rounded-[22px] md:border">
-          <div className="flex items-center justify-between gap-2.5 px-4 py-3 md:px-4 md:py-3.5">
-            <div className="flex items-center gap-3">
-              <div className="hidden items-center gap-1.5 md:flex" aria-hidden="true">
-                <span className="size-2.5 rounded-full bg-mac-close/90 shadow-2xs" />
-                <span className="size-2.5 rounded-full bg-mac-min/90 shadow-2xs" />
-                <span className="size-2.5 rounded-full bg-mac-max/90 shadow-2xs" />
-              </div>
-              <Link href="/" className="flex items-center gap-2 text-base font-bold tracking-tight">
-                <BrandMark />
-                <span>Sales CRM</span>
-              </Link>
-            </div>
+          <div
+            className={cn(
+              'flex items-center justify-between gap-2 px-4 py-3 md:py-3.5',
+              collapsed && 'md:flex-col md:gap-2.5 md:px-2',
+            )}
+          >
+            <Link
+              href="/"
+              title="Sales CRM"
+              className="flex min-w-0 items-center gap-2.5 text-base font-bold tracking-tight whitespace-nowrap"
+            >
+              <BrandMark />
+              <span className={cn(collapsed && 'md:sr-only')}>Sales CRM</span>
+            </Link>
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={collapsed ? 'Expand sidebar (⌘\\)' : 'Collapse sidebar (⌘\\)'}
+              className="hidden rounded-full p-1.5 text-muted transition-colors hover:bg-black/[0.06] hover:text-ink md:inline-flex dark:hover:bg-white/[0.1]"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="size-4" aria-hidden />
+              ) : (
+                <PanelLeftClose className="size-4" aria-hidden />
+              )}
+            </button>
             <div className="flex items-center gap-1 md:hidden">
               <button
                 type="button"
@@ -156,20 +216,26 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          <div className="hidden px-3 pb-2.5 md:block">
+          <div className={cn('hidden pb-2.5 md:block', collapsed ? 'px-2.5' : 'px-3')}>
             <button
               type="button"
               aria-label="Quick search"
+              title="Spotlight search (⌘K)"
               onClick={() => setPaletteOpen(true)}
-              className="flex h-8.5 w-full items-center justify-between gap-2 rounded-full border border-black/[0.06] bg-black/[0.045] px-3 text-xs text-muted shadow-[inset_0_1px_2px_rgba(0,0,0,0.05)] transition-all hover:bg-black/[0.07] hover:text-ink dark:border-white/[0.08] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]"
+              className={cn(
+                'flex h-8.5 w-full items-center rounded-full border border-black/[0.06] bg-black/[0.045] text-xs text-muted shadow-[inset_0_1px_2px_rgba(0,0,0,0.05)] transition-all hover:bg-black/[0.07] hover:text-ink dark:border-white/[0.08] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]',
+                collapsed ? 'justify-center px-0' : 'justify-between gap-2 px-3',
+              )}
             >
               <span className="flex items-center gap-2">
                 <Search className="size-3.5 shrink-0" aria-hidden />
-                <span>Spotlight…</span>
+                <span className={cn(collapsed && 'sr-only')}>Spotlight…</span>
               </span>
-              <kbd className="rounded-full bg-surface/80 px-2 py-0.5 text-[10px] font-semibold shadow-2xs dark:bg-white/[0.12]">
-                ⌘K
-              </kbd>
+              {!collapsed && (
+                <kbd className="rounded-full bg-surface/80 px-2 py-0.5 text-[10px] font-semibold shadow-2xs dark:bg-white/[0.12]">
+                  ⌘K
+                </kbd>
+              )}
             </button>
           </div>
 
@@ -180,8 +246,8 @@ export function Shell({ children }: { children: ReactNode }) {
               isOpen ? 'flex border-t md:border-t-0' : 'hidden',
             )}
           >
-            <Navigation onNavigate={() => setOpen(false)} />
-            <UserMenu onNavigate={() => setOpen(false)} />
+            <Navigation collapsed={collapsed} onNavigate={() => setOpen(false)} />
+            <UserMenu collapsed={collapsed} onNavigate={() => setOpen(false)} />
           </div>
         </aside>
       </div>
@@ -193,7 +259,7 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function Navigation({ onNavigate }: { onNavigate: () => void }) {
+function Navigation({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
   const { can } = useSession();
   const summary = useApi(
@@ -205,13 +271,21 @@ function Navigation({ onNavigate }: { onNavigate: () => void }) {
   const isCurrent = (href: string) =>
     href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
   return (
-    <nav aria-label="Main" className="grid gap-4 px-3 py-2 pb-4">
+    <nav
+      aria-label="Main"
+      className={cn('grid gap-4 py-2 pb-4', collapsed ? 'md:px-2 px-3' : 'px-3')}
+    >
       {GROUPS.map((group, index) => {
         const items = group.items.filter((item) => can(item.permission));
         return (
           items.length > 0 && (
             <div key={group.title} className={cn('grid gap-1', index > 0 && 'border-t pt-3.5')}>
-              <p className="px-2.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
+              <p
+                className={cn(
+                  'px-2.5 text-[11px] font-semibold tracking-wider text-muted uppercase',
+                  collapsed && 'md:sr-only',
+                )}
+              >
                 {group.title}
               </p>
               <ul className="grid gap-0.5">
@@ -221,19 +295,28 @@ function Navigation({ onNavigate }: { onNavigate: () => void }) {
                     <li key={href}>
                       <Link
                         href={href}
+                        title={collapsed ? label : undefined}
                         onClick={onNavigate}
                         aria-current={active ? 'page' : undefined}
                         className={cn(
-                          'flex items-center gap-2.5 rounded-[11px] px-2.5 py-2 text-sm transition-all',
+                          'relative flex items-center gap-2.5 rounded-[11px] px-2.5 py-2 text-sm transition-all',
+                          collapsed && 'md:justify-center md:px-0',
                           active
                             ? 'bg-primary/14 font-semibold text-primary shadow-2xs ring-1 ring-inset ring-primary/15 dark:bg-primary/22'
                             : 'hover:bg-black/[0.045] dark:hover:bg-white/[0.06]',
                         )}
                       >
                         <Icon className="size-4.5 shrink-0" aria-hidden />
-                        <span className="truncate">{label}</span>
+                        <span className={cn('truncate', collapsed && 'md:sr-only')}>{label}</span>
                         {href === '/exceptions' && open > 0 && (
-                          <span className="ml-auto rounded-full border border-warning/20 bg-warning-wash px-2 py-0.5 text-xs leading-none font-semibold text-warning">
+                          <span
+                            className={cn(
+                              'rounded-full border border-warning/20 bg-warning-wash px-2 py-0.5 text-xs leading-none font-semibold text-warning',
+                              collapsed
+                                ? 'ml-auto md:absolute md:top-1 md:right-1 md:ml-0 md:px-1 md:text-[10px]'
+                                : 'ml-auto',
+                            )}
+                          >
                             {open}
                           </span>
                         )}
@@ -250,18 +333,27 @@ function Navigation({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
-function UserMenu({ onNavigate }: { onNavigate: () => void }) {
+function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {
   const { user } = useSession();
   const { resolvedTheme, setTheme } = useTheme();
   const signOut = useAction(api.auth.signOut, [], () => location.assign('/sign-in'));
   const button =
     'rounded-full p-2 text-muted transition-colors hover:bg-black/[0.06] hover:text-ink dark:hover:bg-white/[0.1]';
   return (
-    <div className="flex items-center gap-1.5 border-t bg-glass-subtle px-3 py-3">
+    <div
+      className={cn(
+        'flex items-center gap-1.5 border-t bg-glass-subtle px-3 py-3',
+        collapsed && 'md:flex-col md:px-2',
+      )}
+    >
       <Link
         href="/account"
+        title={collapsed ? `${user.displayName} (Your account)` : undefined}
         onClick={onNavigate}
-        className="mr-auto flex min-w-0 items-center gap-2.5 rounded-[12px] px-2 py-1 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
+        className={cn(
+          'flex min-w-0 items-center gap-2.5 rounded-[12px] px-2 py-1 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.06]',
+          collapsed ? 'md:px-1' : 'mr-auto',
+        )}
       >
         <span
           className="grid size-8 shrink-0 place-items-center rounded-full bg-selected text-xs font-bold text-primary ring-1 ring-primary/20"
@@ -269,7 +361,7 @@ function UserMenu({ onNavigate }: { onNavigate: () => void }) {
         >
           {initialsOf(user.displayName)}
         </span>
-        <span className="min-w-0">
+        <span className={cn('min-w-0', collapsed && 'md:sr-only')}>
           <span className="block truncate text-sm font-medium">{user.displayName}</span>
           <span className="block truncate text-xs text-muted">Your account</span>
         </span>
@@ -278,6 +370,7 @@ function UserMenu({ onNavigate }: { onNavigate: () => void }) {
         type="button"
         className={button}
         aria-label="Switch between light and dark"
+        title="Switch between light and dark"
         onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
       >
         <Sun className="hidden size-4.5 dark:block" />
@@ -287,6 +380,7 @@ function UserMenu({ onNavigate }: { onNavigate: () => void }) {
         type="button"
         className={button}
         aria-label="Sign out"
+        title="Sign out"
         disabled={signOut.isPending}
         onClick={() => signOut.mutate({})}
       >

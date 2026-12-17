@@ -61,19 +61,31 @@ const readColors = (element: Element): ChartColors => {
   };
 };
 
+export interface ChartPointClick {
+  dataIndex: number;
+  name: string;
+  seriesName?: string;
+}
+
 export interface ChartProps {
   /** Describes the chart for screen readers. */
   label: string;
   height?: number;
   /** Must be stable between renders; wrap it in useCallback. */
   option: (colors: ChartColors) => ChartOption;
+  onPointClick?: (params: ChartPointClick) => void;
 }
 
 /** The only place that talks to ECharts. Use it through `components/lazy-chart`. */
-export default function Chart({ label, height = 260, option }: ChartProps) {
+export default function Chart({ label, height = 260, option, onPointClick }: ChartProps) {
   const element = useRef<HTMLDivElement>(null);
   const chartRef = useRef<EChartsType | null>(null);
   const optionRef = useRef(option);
+  const onPointClickRef = useRef(onPointClick);
+
+  useEffect(() => {
+    onPointClickRef.current = onPointClick;
+  }, [onPointClick]);
 
   useEffect(() => {
     const container = element.current;
@@ -94,6 +106,13 @@ export default function Chart({ label, height = 260, option }: ChartProps) {
       );
     };
     draw();
+    chart.on('click', (params) => {
+      onPointClickRef.current?.({
+        dataIndex: params.dataIndex,
+        name: params.name,
+        seriesName: params.seriesName,
+      });
+    });
     const resize = new ResizeObserver(() => chart.resize());
     resize.observe(container);
     // The theme is a class on <html>; the colors can be read only once it has changed.
@@ -125,5 +144,13 @@ export default function Chart({ label, height = 260, option }: ChartProps) {
     );
   }, [option]);
 
-  return <div ref={element} role="img" aria-label={label} style={{ height }} />;
+  return (
+    <div
+      ref={element}
+      role="img"
+      aria-label={label}
+      className={onPointClick ? 'cursor-pointer' : undefined}
+      style={{ height }}
+    />
+  );
 }

@@ -27,7 +27,15 @@ import {
   X,
 } from 'lucide-react';
 import { Popover } from 'radix-ui';
-import { useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+  type UIEvent,
+} from 'react';
 import type { FilterChipItem } from '@/components/filter-bar';
 import {
   ColumnHeader,
@@ -105,6 +113,13 @@ export interface GridExtraFilters {
   render: (close: () => void) => ReactNode;
 }
 
+export interface GridSelection<Row> {
+  selectedIds: ReadonlySet<string>;
+  onChange: (next: Set<string>) => void;
+  isRowSelectable?: (row: Row) => boolean;
+  renderBulkBar: (selectedRows: Row[], clear: () => void) => ReactNode;
+}
+
 /** The parts of a query result that the table shows. */
 interface TableQuery<Row> {
   data: { items: Row[]; nextCursor?: string | null } | undefined;
@@ -151,6 +166,8 @@ interface Props<Row> {
   pageSize?: PageSizeControl;
   toolbarExtra?: ReactNode;
   renderFooter?: (visibleRows: Row[]) => ReactNode;
+  selection?: GridSelection<Row>;
+  enableKeyboardNav?: boolean;
   maxHeight?: string;
   onRowClick?: (row: Row) => void;
   activeRowId?: string;
@@ -248,6 +265,8 @@ export function DataTable<Row>({
   pageSize,
   toolbarExtra,
   renderFooter,
+  selection,
+  enableKeyboardNav,
   maxHeight,
   onRowClick,
   activeRowId,
@@ -255,31 +274,95 @@ export function DataTable<Row>({
 }: Props<Row>) {
   const { data, error, isPending, isPlaceholderData, isFetching, refetch } = query;
 
-  const resolvedColumns = useMemo<ColumnDef<Row>[]>(
-    () =>
-      columns.map((column) => {
-        if (column.filterFn || column.meta?.headerFilter) return column;
-        switch (column.meta?.filterVariant) {
-          case 'singleSelect':
-            return { ...column, filterFn: exactMatch as FilterFn<Row> };
-          case 'multiSelect':
-            return { ...column, filterFn: multiMatch as FilterFn<Row> };
-          case 'number':
-            return { ...column, filterFn: numberMatch as FilterFn<Row> };
-          case 'dateRange':
-            return { ...column, filterFn: dateRangeMatch as FilterFn<Row> };
-          default:
-            return column;
-        }
-      }),
+  const schemaHash = useMemo(
+    () => computeSchemaHash(columns.map((col, idx) => col.id ?? String(idx))),
     [columns],
   );
-
-  const schemaHash = useMemo(
-    () => computeSchemaHash(resolvedColumns.map((col, idx) => col.id ?? String(idx))),
-    [resolvedColumns],
-  );
   const stored = useStoredGridState(gridId, schemaHash);
+
+  const resolvedColumns = useMemo<ColumnDef<Row>[]>(() => {
+    const mapped = columns.map((column) => {
+      if (column.filterFn || column.meta?.headerFilter) return column;
+      switch (column.meta?.filterVariant) {
+        case 'singleSelect':
+          return { ...column, filterFn: exactMatch as FilterFn<Row> };
+        case 'multiSelect':
+          return { ...column, filterFn: multiMatch as FilterFn<Row> };
+        case 'number':
+          return { ...column, filterFn: numberMatch as FilterFn<Row> };
+        case 'dateRange':
+          return { ...column, filterFn: dateRangeMatch as FilterFn<Row> };
+        default:
+          return column;
+      }
+    });
+    if (!selection || !getRowId) return mapped;
+
+    const selectCol: ColumnDef<Row> = {
+      id: '__select__',
+      enableSorting: false,
+      enableResizing: false,
+      meta: { hideable: false },
+      header: ({ table: headerTable }) => {
+        const selectableIds = headerTable
+          .getRowModel()
+          .rows.filter((r) => !selection.isRowSelectable || selection.isRowSelectable(r.original))
+          .map((r) => getRowId(r.original));
+        const allChecked =
+          selectableIds.length > 0 && selectableIds.every((id) => selection.selectedIds.has(id));
+        const someChecked =
+          !allChecked && selectableIds.some((id) => selection.selectedIds.has(id));
+        return (
+          <div className="flex items-center justify-center">
+            <input
+              type="checkbox"
+              aria-label={`Select all visible ${label}`}
+              disabled={selectableIds.length === 0}
+              checked={allChecked}
+              ref={(el) => {
+                if (el) el.indeterminate = someChecked;
+              }}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const nextIds = new Set(selection.selectedIds);
+                if (event.target.checked) {
+                  for (const id of selectableIds) nextIds.add(id);
+                } else {
+                  for (const id of selectableIds) nextIds.delete(id);
+                }
+                selection.onChange(nextIds);
+              }}
+              className="size-4 accent-primary"
+            />
+          </div>
+        );
+      },
+      cell: ({ row }) => {
+        const id = getRowId(row.original);
+        const selectable = !selection.isRowSelectable || selection.isRowSelectable(row.original);
+        const checked = selection.selectedIds.has(id);
+        return (
+          <div className="flex items-center justify-center">
+            <input
+              type="checkbox"
+              aria-label={`Select row ${id}`}
+              disabled={!selectable}
+              checked={checked}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const nextIds = new Set(selection.selectedIds);
+                if (event.target.checked) nextIds.add(id);
+                else nextIds.delete(id);
+                selection.onChange(nextIds);
+              }}
+              className="size-4 accent-primary disabled:opacity-35"
+            />
+          </div>
+        );
+      },
+    };
+    return [selectCol, ...mapped];
+  }, [columns, getRowId, label, selection]);
 
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
@@ -290,7 +373,9 @@ export function DataTable<Row>({
   const [localDensity, setLocalDensity] = useState<TableDensity>(initialDensity);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [extraOpen, setExtraOpen] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState(-1);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -378,13 +463,26 @@ export function DataTable<Row>({
 
   const settingItems: ColumnSettingItem[] = table
     .getAllLeafColumns()
-    .filter((col) => col.id !== 'actions' && col.columnDef.meta?.pinned !== 'right')
+    .filter(
+      (col) =>
+        col.id !== '__select__' && col.id !== 'actions' && col.columnDef.meta?.pinned !== 'right',
+    )
     .map((col) => ({
       colId: col.id,
       headerName: typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id,
       visible: col.getIsVisible(),
       lockVisible: col.columnDef.meta?.hideable === false,
     }));
+
+  const selectedRows =
+    selection && getRowId ? items.filter((item) => selection.selectedIds.has(getRowId(item))) : [];
+  const keyboardEnabled = enableKeyboardNav ?? Boolean(onRowClick);
+  const clampedFocus =
+    !keyboardEnabled || rows.length === 0
+      ? -1
+      : focusedIndex >= rows.length
+        ? rows.length - 1
+        : focusedIndex;
 
   const clientChips: FilterChipItem[] = [
     ...(globalFilter.trim()
@@ -543,6 +641,7 @@ export function DataTable<Row>({
               {search ? (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <SearchInput
+                    inputRef={searchInputRef}
                     label={search.label ?? `Search ${label}`}
                     placeholder={search.placeholder ?? 'Search…'}
                     value={search.value}
@@ -553,6 +652,7 @@ export function DataTable<Row>({
               ) : (
                 enableQuickFilter && (
                   <SearchInput
+                    inputRef={searchInputRef}
                     label={`${label} quick filter`}
                     placeholder={quickFilterPlaceholder}
                     value={globalFilter}
@@ -694,31 +794,58 @@ export function DataTable<Row>({
         </div>
       )}
 
-      <div className={cn('relative', fillHeight && 'flex min-h-0 flex-1 flex-col overflow-hidden')}>
-        {totalOnPage === 0 ? (
+      <div
+        tabIndex={keyboardEnabled ? 0 : undefined}
+        onKeyDown={
+          keyboardEnabled
+            ? (event) => {
+                const target = event.target as HTMLElement | null;
+                if (target?.closest('input, textarea, select, [contenteditable]')) return;
+                if (event.key === '/' && searchInputRef.current) {
+                  event.preventDefault();
+                  searchInputRef.current.focus();
+                  return;
+                }
+                if (rows.length === 0) return;
+                if (event.key === 'j' || event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  const nextIndex =
+                    clampedFocus < 0 ? 0 : Math.min(rows.length - 1, clampedFocus + 1);
+                  setFocusedIndex(nextIndex);
+                  event.currentTarget
+                    .querySelectorAll('tbody tr')
+                    .item(nextIndex)
+                    ?.scrollIntoView({ block: 'nearest' });
+                } else if (event.key === 'k' || event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  const nextIndex = clampedFocus <= 0 ? 0 : clampedFocus - 1;
+                  setFocusedIndex(nextIndex);
+                  event.currentTarget
+                    .querySelectorAll('tbody tr')
+                    .item(nextIndex)
+                    ?.scrollIntoView({ block: 'nearest' });
+                } else if (event.key === 'Enter' && clampedFocus >= 0 && onRowClick) {
+                  const chosen = rows[clampedFocus];
+                  if (chosen) {
+                    event.preventDefault();
+                    onRowClick(chosen.original);
+                  }
+                }
+              }
+            : undefined
+        }
+        className={cn(
+          'relative outline-none',
+          fillHeight && 'flex min-h-0 flex-1 flex-col overflow-hidden',
+        )}
+      >
+        {totalOnPage === 0 && combinedChips.length === 0 ? (
           <div
             className={cn(
               fillHeight && 'flex min-h-0 flex-1 items-center justify-center overflow-auto',
             )}
           >
             {empty}
-          </div>
-        ) : visibleCount === 0 ? (
-          <div
-            className={cn(
-              fillHeight && 'flex min-h-0 flex-1 items-center justify-center overflow-auto',
-            )}
-          >
-            <Empty
-              illustration="no-filter-results"
-              title="No rows match the table filters"
-              description="Try adjusting or clearing your search or column filters."
-              actions={
-                <Button variant="secondary" onClick={resetClientFilters}>
-                  Reset table filters
-                </Button>
-              }
-            />
           </div>
         ) : (
           <div
@@ -736,6 +863,7 @@ export function DataTable<Row>({
                   <tr key={group.id} className="h-10 border-b text-left text-[13px] text-ink">
                     {group.headers.map((header) => {
                       const { id, column } = header;
+                      const isSelectCol = id === '__select__';
                       const isPinnedRight =
                         id === 'actions' || column.columnDef.meta?.pinned === 'right';
                       const isNumeric = column.columnDef.meta?.numeric;
@@ -763,89 +891,126 @@ export function DataTable<Row>({
                           className={cn(
                             'relative font-semibold whitespace-nowrap first:pl-5 last:pr-5',
                             'after:absolute after:top-1/4 after:right-0 after:h-1/2 after:w-px after:bg-line last:after:hidden',
-                            density === 'compact' ? 'px-2.5' : 'px-3',
+                            isSelectCol ? 'w-11 px-2.5' : density === 'compact' ? 'px-2.5' : 'px-3',
                             isNumeric && 'text-right',
                             isPinnedRight &&
                               'sticky right-0 z-30 bg-glass-strong shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] backdrop-blur-2xl dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
                           )}
                         >
-                          <ColumnHeader
-                            header={header}
-                            enableSorting={enableSorting}
-                            enableColumnFilters={enableColumnFilters}
-                          />
-                          {enableColumnResize && header.column.getCanResize() && !isPinnedRight && (
-                            <div
-                              role="separator"
-                              aria-orientation="vertical"
-                              aria-label={`Resize ${typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id} column`}
-                              onMouseDown={header.getResizeHandler()}
-                              onTouchStart={header.getResizeHandler()}
-                              onDoubleClick={() => header.column.resetSize()}
-                              className={cn(
-                                'absolute top-1.5 right-0 bottom-1.5 w-1.5 cursor-col-resize touch-none rounded-full select-none hover:bg-primary/50',
-                                header.column.getIsResizing() && 'bg-primary',
-                              )}
+                          {isSelectCol ? (
+                            flexRender(column.columnDef.header, header.getContext())
+                          ) : (
+                            <ColumnHeader
+                              header={header}
+                              enableSorting={enableSorting}
+                              enableColumnFilters={enableColumnFilters}
                             />
                           )}
+                          {enableColumnResize &&
+                            header.column.getCanResize() &&
+                            !isPinnedRight &&
+                            !isSelectCol && (
+                              <div
+                                role="separator"
+                                aria-orientation="vertical"
+                                aria-label={`Resize ${typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id} column`}
+                                onMouseDown={header.getResizeHandler()}
+                                onTouchStart={header.getResizeHandler()}
+                                onDoubleClick={() => header.column.resetSize()}
+                                className={cn(
+                                  'absolute top-1.5 right-0 bottom-1.5 w-1.5 cursor-col-resize touch-none rounded-full select-none hover:bg-primary/50',
+                                  header.column.getIsResizing() && 'bg-primary',
+                                )}
+                              />
+                            )}
                         </th>
                       );
                     })}
                   </tr>
                 ))}
               </thead>
-              <tbody>
-                {table.getRowModel().rows.map((row) => {
-                  const isActive = Boolean(activeRowId && getRowId?.(row.original) === activeRowId);
-                  return (
-                    <tr
-                      key={row.id}
-                      onClick={
-                        onRowClick
-                          ? (event) => {
-                              const target = event.target as HTMLElement | null;
-                              if (!target || !event.currentTarget.contains(target)) return;
-                              if (
-                                target.closest(
-                                  'a, button, input, select, textarea, label, [role="button"], [role="option"]',
-                                )
-                              ) {
-                                return;
+              {visibleCount > 0 && (
+                <tbody>
+                  {rows.map((row, rowIndex) => {
+                    const isActive = Boolean(
+                      activeRowId && getRowId?.(row.original) === activeRowId,
+                    );
+                    const isKeyFocused = rowIndex === clampedFocus;
+                    const isSelected = Boolean(
+                      selection && getRowId && selection.selectedIds.has(getRowId(row.original)),
+                    );
+                    return (
+                      <tr
+                        key={row.id}
+                        onClick={
+                          onRowClick
+                            ? (event) => {
+                                const target = event.target as HTMLElement | null;
+                                if (!target || !event.currentTarget.contains(target)) return;
+                                if (
+                                  target.closest(
+                                    'a, button, input, select, textarea, label, [role="button"], [role="option"]',
+                                  )
+                                ) {
+                                  return;
+                                }
+                                setFocusedIndex(rowIndex);
+                                onRowClick(row.original);
                               }
-                              onRowClick(row.original);
-                            }
-                          : undefined
-                      }
-                      className={cn(
-                        'group border-b transition-colors last:border-0 odd:bg-surface/35 even:bg-surface-subtle/30 hover:bg-primary/[0.07]',
-                        onRowClick && 'cursor-pointer',
-                        isActive &&
-                          'bg-primary/[0.12] shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/[0.16]',
-                      )}
-                    >
-                      {row.getVisibleCells().map(({ id, column, getContext }) => {
-                        const isPinnedRight =
-                          column.id === 'actions' || column.columnDef.meta?.pinned === 'right';
-                        return (
-                          <td
-                            key={id}
-                            className={cn(
-                              'align-middle first:pl-5 last:pr-5',
-                              cellClass,
-                              column.columnDef.meta?.numeric && 'text-right',
-                              isPinnedRight &&
-                                'sticky right-0 z-10 bg-glass-strong shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] backdrop-blur-2xl group-hover:bg-selected/95 dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
-                            )}
-                          >
-                            {flexRender(column.columnDef.cell, getContext())}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
+                            : undefined
+                        }
+                        className={cn(
+                          'group border-b transition-colors last:border-0 odd:bg-surface/35 even:bg-surface-subtle/30 hover:bg-primary/[0.07]',
+                          onRowClick && 'cursor-pointer',
+                          isSelected && 'bg-primary/[0.08]',
+                          isActive &&
+                            'bg-primary/[0.12] shadow-[inset_3px_0_0_var(--primary)] hover:bg-primary/[0.16]',
+                          isKeyFocused && 'ring-2 ring-inset ring-primary/55',
+                        )}
+                      >
+                        {row.getVisibleCells().map(({ id, column, getContext }) => {
+                          const isSelectCol = column.id === '__select__';
+                          const isPinnedRight =
+                            column.id === 'actions' || column.columnDef.meta?.pinned === 'right';
+                          return (
+                            <td
+                              key={id}
+                              className={cn(
+                                'align-middle first:pl-5 last:pr-5',
+                                isSelectCol ? 'w-11 px-2.5' : cellClass,
+                                column.columnDef.meta?.numeric && 'text-right',
+                                isPinnedRight &&
+                                  'sticky right-0 z-10 bg-glass-strong shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] backdrop-blur-2xl group-hover:bg-selected/95 dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
+                              )}
+                            >
+                              {flexRender(column.columnDef.cell, getContext())}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              )}
             </table>
+            {totalOnPage === 0 ? (
+              <div className="py-4">{empty}</div>
+            ) : (
+              visibleCount === 0 && (
+                <div className="py-4">
+                  <Empty
+                    illustration="no-filter-results"
+                    title="No rows match the table filters"
+                    description="Try adjusting or clearing your search or column filters."
+                    actions={
+                      <Button variant="secondary" onClick={resetClientFilters}>
+                        Reset table filters
+                      </Button>
+                    }
+                  />
+                </div>
+              )
+            )}
             {infinite?.isFetchingNextPage && (
               <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center py-1">
                 <div className="glass-elevated inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium text-ink">
@@ -881,6 +1046,28 @@ export function DataTable<Row>({
           </div>
         )}
       </div>
+
+      {selection && selectedRows.length > 0 && (
+        <div
+          role="region"
+          aria-label="Bulk actions"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-primary/10 px-5 py-2.5 backdrop-blur-md dark:bg-primary/15"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-on-primary">
+              {formatNumber(selectedRows.length)} selected
+            </span>
+            {selection.renderBulkBar(selectedRows, () => selection.onChange(new Set()))}
+          </div>
+          <Button
+            variant="quiet"
+            className="h-8 px-2.5 text-xs"
+            onClick={() => selection.onChange(new Set())}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
 
       {renderFooter && visibleCount > 0 && (
         <div className="shrink-0 border-t bg-glass-subtle px-5 py-2 text-xs backdrop-blur-md">
@@ -1014,11 +1201,13 @@ export function DataTable<Row>({
 }
 
 function SearchInput({
+  inputRef,
   label,
   placeholder,
   value,
   onChange,
 }: {
+  inputRef?: RefObject<HTMLInputElement | null>;
   label: string;
   placeholder: string;
   value: string;
@@ -1031,6 +1220,7 @@ function SearchInput({
         aria-hidden
       />
       <input
+        ref={inputRef}
         type="search"
         aria-label={label}
         placeholder={placeholder}

@@ -44,11 +44,6 @@ export function SignIn({ initialStep }: { initialStep: Step }) {
   return (
     <main className="grid min-h-dvh place-items-center p-4">
       <div className="glass-elevated grid w-full max-w-md gap-6 rounded-[28px] border p-7 sm:p-8">
-        <div className="flex items-center gap-1.5" aria-hidden="true">
-          <span className="size-2.5 rounded-full bg-mac-close/90 shadow-2xs" />
-          <span className="size-2.5 rounded-full bg-mac-min/90 shadow-2xs" />
-          <span className="size-2.5 rounded-full bg-mac-max/90 shadow-2xs" />
-        </div>
         <Wires />
         <div className="grid gap-1">
           <h1>{title}</h1>

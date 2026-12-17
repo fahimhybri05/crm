@@ -1,5 +1,6 @@
 'use client';
 
+import { api } from '@crm/contracts';
 import type { Permission } from '@crm/domain';
 import {
   BadgeDollarSign,
@@ -10,6 +11,7 @@ import {
   FileUp,
   HandCoins,
   ListOrdered,
+  LoaderCircle,
   Moon,
   Package,
   Plus,
@@ -27,8 +29,22 @@ import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { Dialog as Radix } from 'radix-ui';
 import { useEffect, useMemo, useState } from 'react';
+import { COMMISSION_LABELS, serviceLabel } from '@/components/line-status';
+import { useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { plural } from '@/lib/format';
 import { useSession } from '@/lib/session';
+import { useDebouncedValue } from '@/lib/use-debounce';
+
+interface PaletteResult {
+  id: string;
+  label: string;
+  detail?: string;
+  group: string;
+  href?: string;
+  icon: LucideIcon;
+  action?: 'toggle-theme';
+}
 
 interface NavCommand {
   id: string;
@@ -186,7 +202,7 @@ const COMMANDS: readonly NavCommand[] = [
   },
 ];
 
-/** Global Cmd/Ctrl+K quick navigation and action launcher. */
+/** Global Cmd/Ctrl+K Spotlight quick navigation, entity search, and action launcher. */
 export function CommandPalette({
   open,
   onOpenChange,
@@ -199,6 +215,8 @@ export function CommandPalette({
   const { resolvedTheme, setTheme } = useTheme();
   const [query, setQuery] = useState('');
   const [rawIndex, setRawIndex] = useState(0);
+  const debounced = useDebouncedValue(query.trim(), 220);
+  const searchActive = open && debounced.length >= 2;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -213,23 +231,73 @@ export function CommandPalette({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onOpenChange, open]);
 
-  const available = useMemo(
+  const ordersQuery = useApi(
+    api.orders.list,
+    { query: { search: debounced, limit: 5 } },
+    { enabled: searchActive && can('orders.view') },
+  );
+  const customersQuery = useApi(
+    api.customers.list,
+    { query: { search: debounced, limit: 5 } },
+    { enabled: searchActive && can('customers.view') },
+  );
+  const isSearchingEntities = searchActive && (ordersQuery.isFetching || customersQuery.isFetching);
+
+  const availableCommands = useMemo(
     () => COMMANDS.filter((item) => !item.permission || can(item.permission)),
     [can],
   );
 
-  const filtered = useMemo(() => {
+  const results = useMemo<PaletteResult[]>(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return available;
-    return available.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.group.toLowerCase().includes(q) ||
-        item.keywords.toLowerCase().includes(q),
-    );
-  }, [available, query]);
+    const matchedNav = !q
+      ? availableCommands
+      : availableCommands.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) ||
+            item.group.toLowerCase().includes(q) ||
+            item.keywords.toLowerCase().includes(q),
+        );
 
-  const activeIndex = filtered.length === 0 ? -1 : Math.min(rawIndex, filtered.length - 1);
+    const list: PaletteResult[] = matchedNav.map((item) => ({
+      id: item.id,
+      label: item.label,
+      group: item.group,
+      href: item.href,
+      icon: item.icon,
+      action: item.action,
+    }));
+
+    if (searchActive) {
+      for (const order of ordersQuery.data?.items ?? []) {
+        list.push({
+          id: `order-${order.id}`,
+          label: order.customer.name || 'Order',
+          detail: [
+            order.accountNumber ?? order.orderNumber ?? 'No ref',
+            `${serviceLabel(order.serviceStatus)} / ${COMMISSION_LABELS[order.commissionStatus]}`,
+          ].join(' · '),
+          group: 'Orders',
+          href: `/orders/${order.id}`,
+          icon: ListOrdered,
+        });
+      }
+      for (const customer of customersQuery.data?.items ?? []) {
+        list.push({
+          id: `customer-${customer.id}`,
+          label: customer.name,
+          detail: plural(customer.orderCount, 'order'),
+          group: 'Customers',
+          href: `/customers/${customer.id}`,
+          icon: BookUser,
+        });
+      }
+    }
+
+    return list;
+  }, [availableCommands, customersQuery.data?.items, ordersQuery.data?.items, query, searchActive]);
+
+  const activeIndex = results.length === 0 ? -1 : Math.min(rawIndex, results.length - 1);
 
   const close = () => {
     onOpenChange(false);
@@ -237,7 +305,7 @@ export function CommandPalette({
     setRawIndex(0);
   };
 
-  const runItem = (item: NavCommand) => {
+  const runItem = (item: PaletteResult) => {
     close();
     if (item.action === 'toggle-theme') {
       setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
@@ -259,14 +327,14 @@ export function CommandPalette({
         <Radix.Content
           aria-describedby={undefined}
           onKeyDown={(event) => {
-            if (event.key === 'ArrowDown' && filtered.length > 0) {
+            if (event.key === 'ArrowDown' && results.length > 0) {
               event.preventDefault();
-              setRawIndex((prev) => (prev + 1) % filtered.length);
-            } else if (event.key === 'ArrowUp' && filtered.length > 0) {
+              setRawIndex((prev) => (prev + 1) % results.length);
+            } else if (event.key === 'ArrowUp' && results.length > 0) {
               event.preventDefault();
-              setRawIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+              setRawIndex((prev) => (prev - 1 + results.length) % results.length);
             } else if (event.key === 'Enter' && activeIndex >= 0) {
-              const chosen = filtered[activeIndex];
+              const chosen = results[activeIndex];
               if (chosen) {
                 event.preventDefault();
                 runItem(chosen);
@@ -281,8 +349,8 @@ export function CommandPalette({
             <input
               type="search"
               autoFocus
-              aria-label="Jump to page or action"
-              placeholder="Spotlight search — jump to a page or action…"
+              aria-label="Jump to page or search CRM"
+              placeholder="Spotlight — search pages, orders, customers…"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -290,17 +358,24 @@ export function CommandPalette({
               }}
               className="w-full bg-transparent text-base text-ink outline-none placeholder:text-muted"
             />
+            {isSearchingEntities && (
+              <LoaderCircle className="size-4 shrink-0 animate-spin text-primary" aria-hidden />
+            )}
             <kbd className="hidden rounded-full border bg-surface/75 px-2 py-0.5 text-[11px] font-medium text-muted sm:inline">
               ESC
             </kbd>
           </div>
 
           <div className="max-h-[min(56dvh,26rem)] overflow-y-auto p-2">
-            {filtered.length === 0 ? (
-              <p className="py-10 text-center text-sm text-muted">No matching pages or actions.</p>
+            {results.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted">
+                {isSearchingEntities
+                  ? 'Searching CRM records…'
+                  : 'No matching pages, orders, or customers.'}
+              </p>
             ) : (
               <ul role="listbox" aria-label="Matching commands" className="grid gap-0.5">
-                {filtered.map((item, index) => {
+                {results.map((item, index) => {
                   const Icon =
                     item.action === 'toggle-theme'
                       ? resolvedTheme === 'dark'
@@ -325,7 +400,19 @@ export function CommandPalette({
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
                           <Icon className="size-4 shrink-0" aria-hidden />
-                          <span className="truncate">{item.label}</span>
+                          <span className="min-w-0">
+                            <span className="block truncate">{item.label}</span>
+                            {item.detail && (
+                              <span
+                                className={cn(
+                                  'block truncate text-xs font-normal',
+                                  active ? 'text-on-primary/85' : 'text-muted',
+                                )}
+                              >
+                                {item.detail}
+                              </span>
+                            )}
+                          </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-2">
                           <span
@@ -352,6 +439,7 @@ export function CommandPalette({
             <div className="flex items-center gap-3">
               <span>↑↓ Navigate</span>
               <span>↵ Open</span>
+              <span>⌘\ Toggle sidebar</span>
               <span>Esc Close</span>
             </div>
             <span>Sales CRM</span>
