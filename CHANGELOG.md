@@ -2,6 +2,12 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.7.3] - 2026-12-17
+
+### Changed
+
+- `admin`: redesigned the full Dashboard page (`dashboard.tsx`) and `AgingChart` (`aging-chart.tsx`) with a permission-gated command header (`Export CSV`, `Import CSV`, `New order`), unified quick-preset filter ribbon (`7D`, `30D`, `90D`, `This month`, `Last month`, `YTD`) with date/agent/source controls, 6-KPI strip with period-over-period delta badges, a two-column hero row pairing a stacked Missing vs. Disputed overdue aging card (`60+ days` breakdown) with an order-to-payout conversion funnel and open-exceptions pulse, smoothed area daily trend chart with expandable totals table, and segmented `Breakdown` + clickable `Status mix` drill-down grids.
+
 ## [0.7.2] - 2026-12-17
 
 ### Added

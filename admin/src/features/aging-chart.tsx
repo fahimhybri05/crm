@@ -18,20 +18,44 @@ const LABELS = {
 
 export function useMissing() {
   const query = useApi(api.reports.missingAging);
-  const total = query.data?.items.reduce((sum, item) => sum + item.missing + item.disputed, 0);
-  return { ...query, total };
+  const items = query.data?.items;
+  const total = items?.reduce((sum, item) => sum + item.missing + item.disputed, 0);
+  const missingTotal = items?.reduce((sum, item) => sum + item.missing, 0);
+  const disputedTotal = items?.reduce((sum, item) => sum + item.disputed, 0);
+  const aged60Plus = items?.reduce(
+    (sum, item) =>
+      item.bucket === '61-90' || item.bucket === '90+' ? sum + item.missing + item.disputed : sum,
+    0,
+  );
+  return { ...query, total, missingTotal, disputedTotal, aged60Plus };
 }
 
-/** Unpaid orders by days since install. Every bar has its number, so no table is needed. */
-export function AgingChart() {
-  const { data, error, total, refetch } = useMissing();
+/** Stacked missing and disputed orders by days since install. */
+export function AgingChart({ height = 180 }: { height?: number } = {}) {
+  const { data, error, total, disputedTotal, refetch } = useMissing();
+  const hasDisputed = (disputedTotal ?? 0) > 0;
   const option = useCallback(
     (colors: ChartColors): ChartOption => {
       const items = (data?.items ?? []).filter(
         (item) => item.bucket !== 'no_install_date' || item.missing + item.disputed > 0,
       );
       return {
-        grid: { left: 0, right: 36, top: 4, bottom: 0, containLabel: true },
+        grid: {
+          left: 0,
+          right: 36,
+          top: hasDisputed ? 32 : 4,
+          bottom: 0,
+          containLabel: true,
+        },
+        ...(hasDisputed && {
+          legend: {
+            top: 0,
+            left: 0,
+            icon: 'roundRect',
+            data: ['Missing', 'Disputed'],
+            textStyle: { color: colors.ink },
+          },
+        }),
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: 'shadow' },
@@ -53,23 +77,63 @@ export function AgingChart() {
           data: items.map((item) => LABELS[item.bucket]),
           axisLine: { show: false },
           axisTick: { show: false },
-          axisLabel: { color: colors.ink, fontSize: 14 },
+          axisLabel: { color: colors.ink, fontSize: 13 },
         },
         series: [
           {
+            name: 'Missing',
             type: 'bar',
-            barWidth: 14,
-            data: items.map((item) => item.missing + item.disputed),
-            itemStyle: { color: colors.commission, borderRadius: [0, 4, 4, 0] },
-            label: { show: true, position: 'right', color: colors.ink, fontSize: 14 },
+            stack: 'aging',
+            barWidth: 16,
+            data: items.map((item) => ({
+              value: item.missing,
+              itemStyle: {
+                color: colors.commission,
+                borderRadius: item.disputed > 0 ? [4, 0, 0, 4] : [4, 4, 4, 4],
+              },
+            })),
+          },
+          {
+            name: 'Disputed',
+            type: 'bar',
+            stack: 'aging',
+            barWidth: 16,
+            data: items.map((item) => ({
+              value: item.disputed,
+              itemStyle: {
+                color: colors.critical,
+                borderRadius: item.missing > 0 ? [0, 4, 4, 0] : [4, 4, 4, 4],
+              },
+            })),
+          },
+          {
+            name: 'Total',
+            type: 'bar',
+            stack: 'aging',
+            barWidth: 16,
+            silent: true,
+            tooltip: { show: false },
+            data: items.map(() => 0),
+            itemStyle: { color: 'transparent' },
+            label: {
+              show: true,
+              position: 'right',
+              color: colors.ink,
+              fontSize: 13,
+              fontWeight: 600,
+              formatter: (params) => {
+                const item = items[params.dataIndex];
+                return item ? String(item.missing + item.disputed) : '';
+              },
+            },
           },
         ],
       };
     },
-    [data],
+    [data, hasDisputed],
   );
   if (error) return <ErrorNotice error={error} onRetry={() => void refetch()} />;
-  if (total === undefined) return <Loading />;
+  if (total === undefined) return <Loading label="Loading overdue commission aging" />;
   if (total === 0) {
     return (
       <Empty
@@ -82,7 +146,7 @@ export function AgingChart() {
   }
   return (
     <LazyChart
-      height={170}
+      height={height}
       label={`${plural(total, 'order')} with missing commission, by days since install`}
       option={option}
     />

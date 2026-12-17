@@ -36,8 +36,12 @@ export interface ChartColors {
   muted: string;
   line: string;
   surface: string;
+  primary: string;
   service: string;
   commission: string;
+  good: string;
+  warning: string;
+  critical: string;
 }
 
 const readColors = (element: Element): ChartColors => {
@@ -48,8 +52,12 @@ const readColors = (element: Element): ChartColors => {
     muted: read('muted'),
     line: read('line'),
     surface: read('surface'),
+    primary: read('primary'),
     service: read('service'),
     commission: read('commission'),
+    good: read('good'),
+    warning: read('warning'),
+    critical: read('critical'),
   };
 };
 

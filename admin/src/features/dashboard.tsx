@@ -1,18 +1,29 @@
 'use client';
 
-import { api, type ResponseOf } from '@crm/contracts';
+import { api, toHttpRequest, type ResponseOf } from '@crm/contracts';
 import type { ColumnDef } from '@tanstack/react-table';
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileUp,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useMemo, useState } from 'react';
 import { z } from 'zod';
 import type { ChartColors, ChartOption } from '@/components/chart';
-import { DataTable } from '@/components/data-table';
-import { FilterBar, type FilterChipItem } from '@/components/filter-bar';
+import { DataTable, type GridSegmentGroup } from '@/components/data-table';
+import type { FilterChipItem } from '@/components/filter-bar';
 import { LazyChart } from '@/components/lazy-chart';
 import { COMMISSION_LABELS, LineStatus, serviceLabel } from '@/components/line-status';
-import { Page, Panel } from '@/components/page';
+import { Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
-import { Empty, ErrorNotice, Loading } from '@/components/ui/feedback';
+import { Empty, ErrorNotice, Loading, Tag } from '@/components/ui/feedback';
 import { SelectField, TextField, type Option } from '@/components/ui/field';
 import { useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -29,28 +40,66 @@ interface ReportFilter {
   sourceId?: string;
 }
 
+type SummaryResponse = ResponseOf<typeof api.reports.summary>;
+type DailyRow = ResponseOf<typeof api.reports.daily>['items'][number];
+type BreakdownRow = ResponseOf<typeof api.reports.breakdown>['items'][number];
+type StatusCountRow = ResponseOf<typeof api.reports.statusCounts>['items'][number] & {
+  share: number;
+};
+
 const FILTERS = ['from', 'to', 'agentId', 'sourceId'] as const;
 const uuidSchema = z.uuid();
 
-function periodsFor(today: string): Record<string, { from: string; to: string; label: string }> {
+interface PeriodPreset {
+  key: string;
+  shortLabel: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
+function periodsFor(today: string): readonly PeriodPreset[] {
   const firstOfMonth = `${today.slice(0, 7)}-01`;
   const lastOfPrevious = shiftDate(firstOfMonth, -1);
-  return {
-    week: { label: 'Last 7 days', from: shiftDate(today, -6), to: today },
-    month30: { label: 'Last 30 days', from: shiftDate(today, -29), to: today },
-    quarter: { label: 'Last 90 days', from: shiftDate(today, -89), to: today },
-    month: { label: 'This month', from: firstOfMonth, to: today },
-    previous: {
+  return [
+    { key: 'week', shortLabel: '7D', label: 'Last 7 days', from: shiftDate(today, -6), to: today },
+    {
+      key: 'month30',
+      shortLabel: '30D',
+      label: 'Last 30 days',
+      from: shiftDate(today, -29),
+      to: today,
+    },
+    {
+      key: 'quarter',
+      shortLabel: '90D',
+      label: 'Last 90 days',
+      from: shiftDate(today, -89),
+      to: today,
+    },
+    { key: 'month', shortLabel: 'This month', label: 'This month', from: firstOfMonth, to: today },
+    {
+      key: 'previous',
+      shortLabel: 'Last month',
       label: 'Last month',
       from: `${lastOfPrevious.slice(0, 7)}-01`,
       to: lastOfPrevious,
     },
-    year: { label: 'This year', from: `${today.slice(0, 4)}-01-01`, to: today },
-  };
+    {
+      key: 'year',
+      shortLabel: 'YTD',
+      label: 'This year',
+      from: `${today.slice(0, 4)}-01-01`,
+      to: today,
+    },
+  ];
 }
 
+const lookupLabel = (options: readonly Option[], id: string) =>
+  options.find(([value]) => value === id)?.[1] ?? id;
+
 export function Dashboard() {
-  const { today } = useSession();
+  const { can, today } = useSession();
   const { values, set } = useFilters(FILTERS);
   const { agents, sources } = useReferenceOptions();
   const periods = periodsFor(today);
@@ -69,12 +118,8 @@ export function Dashboard() {
     ...(sourceId && { sourceId }),
   };
 
-  const preset = Object.entries(periods).find(
-    ([, period]) => period.from === from && period.to === to,
-  )?.[0];
-
-  const lookupLabel = (options: readonly Option[], id: string) =>
-    options.find(([value]) => value === id)?.[1] ?? id;
+  const activePreset = periods.find((period) => period.from === from && period.to === to);
+  const isCustomFilter = Boolean(agentId || sourceId || activePreset?.key !== 'quarter');
 
   const chips: FilterChipItem[] = [
     ...(agentId
@@ -99,169 +144,590 @@ export function Dashboard() {
       : []),
   ];
 
+  const summaryQuery = useApi(api.reports.summary, { query: queryFilter });
+  const exportUrl = `/api/v1${
+    toHttpRequest(api.reports.exportOrders, {
+      query: {
+        saleFrom: from,
+        saleTo: to,
+        ...(agentId && { agentId }),
+        ...(sourceId && { sourceId }),
+      },
+    }).url
+  }`;
+
   return (
-    <Page title="Dashboard">
-      <MoneyOut />
-      <Panel flush>
-        <FilterBar
-          className="border-b-0"
-          chips={chips}
-          onClearAll={
-            chips.length > 0 || preset !== 'quarter'
-              ? () => set({ from: '', to: '', agentId: '', sourceId: '' })
-              : undefined
-          }
-          primary={
-            <>
-              <SelectField
-                label="Orders sold in"
-                className="col-span-2 sm:w-44"
-                options={[
-                  ...Object.entries(periods).map(([key, period]) => [key, period.label] as const),
-                  ...(preset ? [] : [['custom', 'Chosen dates'] as const]),
-                ]}
-                value={preset ?? 'custom'}
-                onChange={(event) => {
-                  const period = periods[event.target.value];
-                  if (period) set({ from: period.from, to: period.to });
-                }}
-              />
-              <TextField
-                label="From"
-                type="date"
-                className="sm:w-40"
-                max={to}
-                value={from}
-                onChange={(event) => event.target.value && set({ from: event.target.value, to })}
-              />
-              <TextField
-                label="To"
-                type="date"
-                className="sm:w-40"
-                min={from}
-                value={to}
-                onChange={(event) => event.target.value && set({ from, to: event.target.value })}
-              />
-              <SelectField
-                label="Agent"
-                empty="All agents"
-                className="sm:w-44"
-                options={agents}
-                value={agentId ?? ''}
-                onChange={(event) => set({ agentId: event.target.value })}
-              />
-              <SelectField
-                label="Source"
-                empty="All sources"
-                className="sm:w-44"
-                options={sources}
-                value={sourceId ?? ''}
-                onChange={(event) => set({ sourceId: event.target.value })}
-              />
-            </>
-          }
-        />
-      </Panel>
-      <Figures filter={queryFilter} />
+    <div className="mx-auto grid max-w-[90rem] gap-5 p-4 md:p-7">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-0.5">
+          <h1>Dashboard</h1>
+          <p className="text-sm text-muted">
+            {formatDate(from)} – {formatDate(to)} · {activePreset?.label ?? 'Custom range'}
+            {agentId && ` · ${lookupLabel(agents, agentId)}`}
+            {sourceId && ` · ${lookupLabel(sources, sourceId)}`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {can('reports.export') && (
+            <Button asChild variant="secondary">
+              <a href={exportUrl} download>
+                <Download aria-hidden />
+                Export CSV
+              </a>
+            </Button>
+          )}
+          {can('imports.upload') && (
+            <Button asChild variant="secondary">
+              <Link href="/imports">
+                <FileUp aria-hidden />
+                Import CSV
+              </Link>
+            </Button>
+          )}
+          {can('orders.create') && (
+            <Button asChild variant="primary">
+              <Link href="/orders/new">
+                <Plus aria-hidden />
+                New order
+              </Link>
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <section
+        aria-label="Dashboard filters"
+        className="grid gap-3 rounded-xl border bg-surface px-4 py-3 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label="Date range presets"
+            className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-surface-subtle p-1"
+          >
+            {periods.map((period) => {
+              const selected = activePreset?.key === period.key;
+              return (
+                <button
+                  key={period.key}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => set({ from: period.from, to: period.to })}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors',
+                    selected
+                      ? 'bg-selected font-semibold text-primary shadow-xs'
+                      : 'text-muted hover:bg-ground hover:text-ink',
+                  )}
+                >
+                  {period.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <TextField
+              compact
+              label="From"
+              type="date"
+              className="w-36 sm:w-40"
+              max={to}
+              value={from}
+              onChange={(event) => event.target.value && set({ from: event.target.value, to })}
+            />
+            <TextField
+              compact
+              label="To"
+              type="date"
+              className="w-36 sm:w-40"
+              min={from}
+              value={to}
+              onChange={(event) => event.target.value && set({ from, to: event.target.value })}
+            />
+            <SelectField
+              compact
+              label="Agent"
+              empty="All agents"
+              className="w-40 sm:w-44"
+              options={agents}
+              value={agentId ?? ''}
+              onChange={(event) => set({ agentId: event.target.value })}
+            />
+            <SelectField
+              compact
+              label="Source"
+              empty="All sources"
+              className="w-40 sm:w-44"
+              options={sources}
+              value={sourceId ?? ''}
+              onChange={(event) => set({ sourceId: event.target.value })}
+            />
+            {isCustomFilter && (
+              <Button
+                variant="quiet"
+                className="h-9 px-2.5 text-xs"
+                onClick={() => set({ from: '', to: '', agentId: '', sourceId: '' })}
+              >
+                <RotateCcw className="size-3.5" aria-hidden />
+                Reset
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {chips.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 border-t pt-2.5"
+            aria-label="Active filters"
+          >
+            <span className="mr-1 text-xs font-medium text-muted">Filtered by:</span>
+            {chips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onClear}
+                aria-label={`Remove ${chip.label}: ${chip.value}`}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border bg-selected/60 px-2.5 py-0.5 text-xs font-medium text-ink transition-colors hover:bg-selected"
+              >
+                <span className="text-muted">{chip.label}:</span>
+                <span className="truncate font-semibold text-primary">{chip.value}</span>
+                <X className="size-3 shrink-0 text-muted" aria-hidden />
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <Figures query={summaryQuery} />
+
+      <div className="grid items-stretch gap-5 xl:grid-cols-[1.35fr_1fr]">
+        <MoneyOut />
+        <OperationsPulse summaryQuery={summaryQuery} filter={queryFilter} />
+      </div>
+
       <Daily filter={queryFilter} />
-      <div className="grid items-start gap-5 xl:grid-cols-[1.5fr_1fr]">
+
+      <div className="grid items-start gap-5 xl:grid-cols-[1.45fr_1fr]">
         <Breakdown filter={queryFilter} />
         <StatusBreakdown filter={queryFilter} />
       </div>
-    </Page>
+    </div>
   );
 }
 
-/** The question this business opens the CRM with: which money has not arrived? */
-function MoneyOut() {
-  const { total } = useMissing();
+function DeltaBadge({
+  current,
+  previous,
+  invert = false,
+}: {
+  current: number;
+  previous: number;
+  invert?: boolean;
+}) {
+  if (previous <= 0 && current <= 0) return null;
+  if (previous <= 0) return <Tag tone="neutral">New</Tag>;
+  const pct = Math.round(((current - previous) / previous) * 100);
+  if (pct === 0) return <Tag tone="neutral">0%</Tag>;
+  const positive = pct > 0;
+  const good = invert ? !positive : positive;
   return (
-    <section
-      aria-label="Missing commission"
-      className="grid items-center gap-6 rounded-xl border bg-surface p-6 shadow-xs md:grid-cols-[1fr_1.4fr]"
+    <span
+      className={cn(
+        'inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap tabular-nums',
+        good ? 'bg-good-wash text-good' : 'bg-critical-wash text-critical',
+      )}
     >
-      <div className="grid justify-items-start gap-3">
-        <p className="text-2xl leading-snug font-semibold text-balance">
-          {total === undefined
-            ? 'Checking for missing commission…'
-            : total === 0
-              ? 'Every commission that is due has arrived or is still on time.'
-              : `${plural(total, 'order is', 'orders are')} still waiting for overdue commission.`}
-        </p>
-        <Button asChild variant="primary">
-          <Link href="/commission">Open the commission list</Link>
-        </Button>
-      </div>
-      <AgingChart />
-    </section>
+      {positive ? `+${pct}%` : `${pct}%`}
+    </span>
   );
 }
 
-/** The same share in the period before, when there was one. */
-const before = (rate: number | null) => (rate === null ? '' : `, ${formatRate(rate)} before`);
+interface SummaryQueryState {
+  data: SummaryResponse | undefined;
+  error: Error | null;
+  isPlaceholderData: boolean;
+  refetch: () => unknown;
+}
 
-function Figures({ filter }: { filter: ReportFilter }) {
-  const { data, error, isPlaceholderData, refetch } = useApi(api.reports.summary, {
-    query: filter,
-  });
+function Figures({ query }: { query: SummaryQueryState }) {
+  const { data, error, isPlaceholderData, refetch } = query;
   if (error && !data) return <ErrorNotice error={error} onRetry={() => void refetch()} />;
   if (!data) {
     return (
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs md:grid-cols-3 xl:grid-cols-6">
         {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className="grid gap-2 bg-surface px-5 py-4">
-            <div className="h-4 w-20 animate-pulse rounded bg-ground" />
+          <div key={index} className="grid gap-2 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+            <div className="h-3.5 w-20 animate-pulse rounded bg-ground" />
             <div className="h-7 w-16 animate-pulse rounded bg-ground" />
-            <div className="h-3.5 w-28 animate-pulse rounded bg-ground" />
+            <div className="h-3 w-28 animate-pulse rounded bg-ground" />
           </div>
         ))}
       </div>
     );
   }
   const { current, previous } = data;
-  const figures: readonly [name: string, value: string, note: string][] = [
-    ['Sold', formatNumber(current.orders), `${formatNumber(previous.orders)} in the period before`],
-    [
-      'Installed',
-      formatNumber(current.installed),
-      `${formatRate(current.installRate)} of sold${before(previous.installRate)}`,
-    ],
-    ['Cancelled', formatNumber(current.cancelled), `${formatNumber(previous.cancelled)} before`],
-    [
-      'Commission paid',
-      formatNumber(current.paid),
-      `${formatRate(current.paidRate)} of installed${before(previous.paidRate)}`,
-    ],
-    [
-      'Known amount paid',
-      formatMoney(current.paidAmountCents),
-      current.paidWithoutAmount > 0
-        ? `${plural(current.paidWithoutAmount, 'paid order has', 'paid orders have')} no amount`
-        : 'All paid orders have an amount',
-    ],
-    [
-      'Days to install',
-      current.medianDaysToInstall === null ? '—' : String(current.medianDaysToInstall),
-      'Half of the orders take this long or less',
-    ],
-  ];
+  const attentionCount = current.missing + current.clawedBack;
+
   return (
     <div className={cn('grid gap-2', isPlaceholderData && 'opacity-70 transition-opacity')}>
       {error && <ErrorNotice error={error} onRetry={() => void refetch()} />}
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs md:grid-cols-3 xl:grid-cols-6">
-        {figures.map(([name, value, note]) => (
-          <div key={name} className="grid content-start gap-0.5 bg-surface px-5 py-4">
-            <dt className="text-sm text-muted">{name}</dt>
-            <dd className="text-xl font-semibold tracking-tight">{value}</dd>
-            <dd className="text-xs text-muted">{note}</dd>
-          </div>
-        ))}
+        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span className="size-2 rounded-full bg-service" aria-hidden />
+            Orders sold
+          </dt>
+          <dd className="flex flex-wrap items-baseline gap-2 text-xl font-semibold tracking-tight tabular-nums">
+            <span>{formatNumber(current.orders)}</span>
+            <DeltaBadge current={current.orders} previous={previous.orders} />
+          </dd>
+          <dd className="text-xs text-muted">{formatNumber(previous.orders)} prior period</dd>
+        </div>
+
+        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span className="size-2 rounded-full bg-primary" aria-hidden />
+            Installed
+          </dt>
+          <dd className="flex flex-wrap items-baseline gap-2 text-xl font-semibold tracking-tight tabular-nums">
+            <span>{formatNumber(current.installed)}</span>
+            <Tag tone="neutral">{formatRate(current.installRate)}</Tag>
+          </dd>
+          <dd className="text-xs text-muted">vs {formatRate(previous.installRate)} prior</dd>
+        </div>
+
+        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span className="size-2 rounded-full bg-commission" aria-hidden />
+            Commission paid
+          </dt>
+          <dd className="flex flex-wrap items-baseline gap-2 text-xl font-semibold tracking-tight tabular-nums">
+            <span>{formatNumber(current.paid)}</span>
+            <Tag tone="good">{formatRate(current.paidRate)}</Tag>
+          </dd>
+          <dd className="text-xs text-muted">
+            of installed ({formatRate(previous.paidRate)} prior)
+          </dd>
+        </div>
+
+        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span className="size-2 rounded-full bg-good" aria-hidden />
+            Known amount paid
+          </dt>
+          <dd className="flex flex-wrap items-baseline gap-2 text-xl font-semibold tracking-tight tabular-nums">
+            <span>{formatMoney(current.paidAmountCents)}</span>
+            <DeltaBadge current={current.paidAmountCents} previous={previous.paidAmountCents} />
+          </dd>
+          <dd
+            className={cn('text-xs', current.paidWithoutAmount > 0 ? 'text-warning' : 'text-muted')}
+          >
+            {current.paidWithoutAmount > 0
+              ? `${plural(current.paidWithoutAmount, 'paid order has', 'paid orders have')} no amount`
+              : 'All paid orders have an amount'}
+          </dd>
+        </div>
+
+        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <dt className="text-xs font-medium text-muted">Missing &amp; clawed back</dt>
+          <dd
+            className={cn(
+              'text-xl font-semibold tracking-tight tabular-nums',
+              current.clawedBack > 0
+                ? 'text-critical'
+                : attentionCount > 0
+                  ? 'text-warning'
+                  : 'text-good',
+            )}
+          >
+            {formatNumber(attentionCount)}
+          </dd>
+          <dd className="text-xs text-muted">
+            {formatNumber(current.missing)} missing · {formatNumber(current.clawedBack)} clawed back
+          </dd>
+        </div>
+
+        <div className="grid content-start gap-1 bg-surface px-4 py-3.5 md:px-5 md:py-4">
+          <dt className="text-xs font-medium text-muted">Days to install</dt>
+          <dd className="text-xl font-semibold tracking-tight tabular-nums">
+            {current.medianDaysToInstall === null ? '—' : `${current.medianDaysToInstall}d`}
+          </dd>
+          <dd className="text-xs text-muted">
+            {formatNumber(current.cancelled)} cancelled ({formatNumber(previous.cancelled)} prior)
+          </dd>
+        </div>
       </dl>
     </div>
   );
 }
 
-type DailyRow = ResponseOf<typeof api.reports.daily>['items'][number];
+/** Primary question for operations: which overdue commissions still need follow-up? */
+function MoneyOut() {
+  const { total, missingTotal, disputedTotal, aged60Plus } = useMissing();
+  const accentClass =
+    total === undefined ? 'border-l-line' : total > 0 ? 'border-l-commission' : 'border-l-good';
+
+  return (
+    <section
+      aria-label="Missing commission"
+      className={cn(
+        'grid content-start gap-4 rounded-xl border border-l-4 bg-surface p-5 shadow-xs md:p-6',
+        accentClass,
+      )}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1.5">
+          {total !== undefined && (
+            <div className="flex items-center gap-2">
+              <Tag tone={total > 0 ? 'warning' : 'good'}>
+                {total > 0 ? 'Commission watch' : 'All caught up'}
+              </Tag>
+              <span className="text-xs text-muted">All open installed orders</span>
+            </div>
+          )}
+          <p className="text-xl leading-snug font-semibold text-balance md:text-2xl">
+            {total === undefined
+              ? 'Checking for missing commission…'
+              : total === 0
+                ? 'Every commission that is due has arrived or is still on time.'
+                : `${plural(total, 'order is', 'orders are')} still waiting for overdue commission.`}
+          </p>
+        </div>
+        <Button asChild variant="primary">
+          <Link href="/commission">
+            <span>Open the commission list</span>
+            <ArrowRight aria-hidden />
+          </Link>
+        </Button>
+      </div>
+
+      {total !== undefined && total > 0 && (
+        <div className="grid grid-cols-3 gap-2 rounded-lg border bg-surface-subtle px-4 py-2.5">
+          <div>
+            <p className="text-xs text-muted">Missing</p>
+            <p className="text-base font-semibold tabular-nums text-warning">
+              {formatNumber(missingTotal ?? 0)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted">Disputed</p>
+            <p
+              className={cn(
+                'text-base font-semibold tabular-nums',
+                (disputedTotal ?? 0) > 0 ? 'text-critical' : 'text-muted',
+              )}
+            >
+              {formatNumber(disputedTotal ?? 0)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted">60+ days aged</p>
+            <p
+              className={cn(
+                'text-base font-semibold tabular-nums',
+                (aged60Plus ?? 0) > 0 ? 'text-critical' : 'text-muted',
+              )}
+            >
+              {formatNumber(aged60Plus ?? 0)}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <AgingChart />
+    </section>
+  );
+}
+
+function OperationsPulse({
+  summaryQuery,
+  filter,
+}: {
+  summaryQuery: SummaryQueryState;
+  filter: ReportFilter;
+}) {
+  const { can } = useSession();
+  const canExceptions = can('exceptions.view');
+  const exceptionsQuery = useApi(
+    api.exceptions.summary,
+    {},
+    { enabled: canExceptions, refetchInterval: 60_000 },
+  );
+  const current = summaryQuery.data?.current;
+  const openExceptions =
+    exceptionsQuery.data?.items.reduce((sum, item) => sum + item.count, 0) ?? 0;
+
+  const filterParams = new URLSearchParams({
+    saleFrom: filter.from,
+    saleTo: filter.to,
+    ...(filter.agentId && { agentId: filter.agentId }),
+    ...(filter.sourceId && { sourceId: filter.sourceId }),
+  });
+
+  const ordersCount = current?.orders ?? 0;
+  const stages = current
+    ? [
+        {
+          label: 'Sold',
+          count: current.orders,
+          share: current.orders > 0 ? '100%' : '—',
+          widthPct: current.orders > 0 ? 100 : 0,
+          barClass: 'bg-service',
+        },
+        {
+          label: 'Installed',
+          count: current.installed,
+          share: formatRate(current.installRate),
+          widthPct: ordersCount > 0 ? Math.min(100, (current.installed / ordersCount) * 100) : 0,
+          barClass: 'bg-primary',
+        },
+        {
+          label: 'Commission paid',
+          count: current.paid,
+          share: `${formatRate(current.paidRate)} of installed`,
+          widthPct: ordersCount > 0 ? Math.min(100, (current.paid / ordersCount) * 100) : 0,
+          barClass: 'bg-commission',
+        },
+      ]
+    : [];
+
+  return (
+    <section
+      aria-label="Conversion funnel and exceptions"
+      className="flex flex-col justify-between gap-4 rounded-xl border bg-surface p-5 shadow-xs md:p-6"
+    >
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2>Order-to-payout funnel</h2>
+            <p className="text-xs text-muted">Conversion for orders sold in this window</p>
+          </div>
+          {current && (
+            <span className="text-xs font-medium text-muted">
+              {plural(current.orders, 'order')}
+            </span>
+          )}
+        </div>
+
+        {!current ? (
+          <div className="grid gap-3 py-2">
+            {Array.from({ length: 3 }, (_, index) => (
+              <div key={index} className="grid gap-1.5">
+                <div className="h-3.5 w-32 animate-pulse rounded bg-ground" />
+                <div className="h-2.5 w-full animate-pulse rounded-full bg-ground" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid gap-2.5">
+            {stages.map((stage) => (
+              <div key={stage.label} className="grid gap-1">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="font-medium text-ink">{stage.label}</span>
+                  <span className="tabular-nums text-muted">
+                    <strong className="font-semibold text-ink">{formatNumber(stage.count)}</strong>{' '}
+                    · {stage.share}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-ground">
+                  <div
+                    className={cn('h-full rounded-full transition-[width]', stage.barClass)}
+                    style={{ width: `${stage.widthPct}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Link
+                href="/commission?view=missing"
+                className="inline-flex items-center gap-1.5 rounded-md border bg-surface-subtle px-2.5 py-1 text-xs font-medium transition-colors hover:bg-ground"
+              >
+                <span className="text-muted">Missing:</span>
+                <span className="font-semibold tabular-nums text-warning">
+                  {formatNumber(current.missing)}
+                </span>
+              </Link>
+              <Link
+                href="/commission?view=clawed_back"
+                className="inline-flex items-center gap-1.5 rounded-md border bg-surface-subtle px-2.5 py-1 text-xs font-medium transition-colors hover:bg-ground"
+              >
+                <span className="text-muted">Clawed back:</span>
+                <span
+                  className={cn(
+                    'font-semibold tabular-nums',
+                    current.clawedBack > 0 ? 'text-critical' : 'text-ink',
+                  )}
+                >
+                  {formatNumber(current.clawedBack)}
+                </span>
+              </Link>
+              <Link
+                href={`/orders?serviceStatus=cancelled&${filterParams.toString()}`}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-surface-subtle px-2.5 py-1 text-xs font-medium transition-colors hover:bg-ground"
+              >
+                <span className="text-muted">Cancelled:</span>
+                <span className="font-semibold tabular-nums text-ink">
+                  {formatNumber(current.cancelled)}
+                </span>
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {canExceptions && (
+        <div className="grid gap-2.5 border-t pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2>Open exceptions</h2>
+              {exceptionsQuery.data && (
+                <Tag tone={openExceptions > 0 ? 'warning' : 'good'}>
+                  {formatNumber(openExceptions)}
+                </Tag>
+              )}
+            </div>
+            <Link
+              href="/exceptions"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            >
+              <span>Review</span>
+              <ArrowRight className="size-3.5" aria-hidden />
+            </Link>
+          </div>
+
+          {exceptionsQuery.error ? (
+            <ErrorNotice
+              error={exceptionsQuery.error}
+              onRetry={() => void exceptionsQuery.refetch()}
+            />
+          ) : !exceptionsQuery.data ? (
+            <div className="h-10 animate-pulse rounded-md bg-ground" />
+          ) : openExceptions === 0 ? (
+            <p className="rounded-md bg-good-wash px-3 py-2 text-xs font-medium text-good">
+              All clear — no open exceptions need review.
+            </p>
+          ) : (
+            <ul className="grid gap-1.5">
+              {exceptionsQuery.data.items.slice(0, 3).map((item) => (
+                <li
+                  key={item.ruleCode}
+                  className="flex items-center justify-between gap-3 rounded-md border bg-surface-subtle px-3 py-1.5 text-xs"
+                >
+                  <span className="truncate text-ink">{item.message}</span>
+                  <Tag tone="warning">{formatNumber(item.count)}</Tag>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const dailyColumns: ColumnDef<DailyRow>[] = [
   {
     id: 'date',
@@ -287,6 +753,7 @@ const dailyColumns: ColumnDef<DailyRow>[] = [
 ];
 
 function Daily({ filter }: { filter: ReportFilter }) {
+  const [showTable, setShowTable] = useState(false);
   const { data, error, isPending, isPlaceholderData, isFetching, refetch } = useApi(
     api.reports.daily,
     { query: filter },
@@ -299,9 +766,11 @@ function Daily({ filter }: { filter: ReportFilter }) {
         type: 'line' as const,
         data: values,
         color,
-        lineStyle: { width: 2 },
+        smooth: 0.25,
+        lineStyle: { width: 2.5 },
+        areaStyle: { opacity: 0.1 },
         symbol: 'circle',
-        symbolSize: 8,
+        symbolSize: 7,
         showSymbol: items.length === 1,
       });
       return {
@@ -309,6 +778,7 @@ function Daily({ filter }: { filter: ReportFilter }) {
         legend: { left: 0, top: 0, icon: 'roundRect', textStyle: { color: colors.ink } },
         tooltip: {
           trigger: 'axis',
+          axisPointer: { type: 'line' },
           backgroundColor: colors.surface,
           borderColor: colors.line,
           textStyle: { color: colors.ink },
@@ -324,7 +794,7 @@ function Daily({ filter }: { filter: ReportFilter }) {
         yAxis: {
           type: 'value',
           minInterval: 1,
-          splitLine: { lineStyle: { color: colors.line } },
+          splitLine: { lineStyle: { color: colors.line, type: 'dashed' } },
           axisLabel: { color: colors.muted },
         },
         series: [
@@ -343,12 +813,65 @@ function Daily({ filter }: { filter: ReportFilter }) {
     },
     [data],
   );
+
   const days = useMemo(
     () => data?.items.filter((item) => item.sold + item.installed > 0) ?? [],
     [data],
   );
+  const dailySummary = useMemo(() => {
+    let totalSold = 0;
+    let totalInstalled = 0;
+    let peak: DailyRow | undefined;
+    for (const day of days) {
+      totalSold += day.sold;
+      totalInstalled += day.installed;
+      if (!peak || day.sold + day.installed > peak.sold + peak.installed) peak = day;
+    }
+    return { totalSold, totalInstalled, peak };
+  }, [days]);
+
   return (
-    <Panel title="Orders each day">
+    <Panel
+      title="Orders each day"
+      description="Sold and installed orders across the selected period"
+      actions={
+        days.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md border bg-surface-subtle px-2.5 py-1 text-xs">
+              <span className="text-muted">Sold: </span>
+              <strong className="font-semibold tabular-nums">
+                {formatNumber(dailySummary.totalSold)}
+              </strong>
+            </span>
+            <span className="rounded-md border bg-surface-subtle px-2.5 py-1 text-xs">
+              <span className="text-muted">Installed: </span>
+              <strong className="font-semibold tabular-nums">
+                {formatNumber(dailySummary.totalInstalled)}
+              </strong>
+            </span>
+            {dailySummary.peak && (
+              <span className="hidden rounded-md border bg-surface-subtle px-2.5 py-1 text-xs sm:inline">
+                <span className="text-muted">Peak: </span>
+                <strong className="font-semibold">{formatDate(dailySummary.peak.date)}</strong>
+              </span>
+            )}
+            <Button
+              variant="secondary"
+              className="h-8 px-2.5 text-xs"
+              aria-expanded={showTable}
+              onClick={() => setShowTable((open) => !open)}
+            >
+              {showTable ? (
+                <ChevronUp className="size-3.5" aria-hidden />
+              ) : (
+                <ChevronDown className="size-3.5" aria-hidden />
+              )}
+              <span>{showTable ? 'Hide table' : 'Show table'}</span>
+            </Button>
+          </div>
+        )
+      }
+    >
       {isPending && !data && <Loading label="Loading daily chart" />}
       <ErrorNotice error={error} onRetry={() => void refetch()} />
       {data && days.length === 0 && (
@@ -360,13 +883,10 @@ function Daily({ filter }: { filter: ReportFilter }) {
         />
       )}
       {days.length > 0 && (
-        <>
+        <div className={cn('grid gap-4', isPlaceholderData && 'opacity-70 transition-opacity')}>
           <LazyChart label="Orders sold and installed each day" option={option} />
-          <details className="mt-3 text-muted">
-            <summary className="cursor-pointer text-sm font-medium hover:text-ink">
-              Show as a table
-            </summary>
-            <div className="mt-2 overflow-hidden rounded-lg border bg-surface">
+          {showTable && (
+            <div className="overflow-hidden rounded-lg border bg-surface">
               <DataTable
                 label="Orders each day"
                 gridId="dashboard-daily"
@@ -382,6 +902,27 @@ function Daily({ filter }: { filter: ReportFilter }) {
                 initialDensity="compact"
                 enableColumnSettings={false}
                 maxHeight="max-h-72"
+                renderFooter={(rows) => (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-semibold text-muted">
+                      Visible total ({plural(rows.length, 'day')})
+                    </span>
+                    <div className="flex flex-wrap items-center gap-5 tabular-nums">
+                      <span>
+                        <span className="text-muted">Sold: </span>
+                        <strong className="font-semibold">
+                          {formatNumber(rows.reduce((sum, row) => sum + row.sold, 0))}
+                        </strong>
+                      </span>
+                      <span>
+                        <span className="text-muted">Installed: </span>
+                        <strong className="font-semibold">
+                          {formatNumber(rows.reduce((sum, row) => sum + row.installed, 0))}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                )}
                 empty={
                   <Empty
                     illustration="no-filter-results"
@@ -391,37 +932,71 @@ function Daily({ filter }: { filter: ReportFilter }) {
                 }
               />
             </div>
-          </details>
-        </>
+          )}
+        </div>
       )}
     </Panel>
   );
 }
 
-type BreakdownRow = ResponseOf<typeof api.reports.breakdown>['items'][number];
-const count = (
-  id: 'orders' | 'installed' | 'paid' | 'missing' | 'clawedBack',
-  header: string,
-): ColumnDef<BreakdownRow> => ({
-  id,
-  header,
-  accessorKey: id,
-  meta: { numeric: true },
-  cell: ({ row }) => formatNumber(row.original[id]),
-});
 const breakdownColumns: ColumnDef<BreakdownRow>[] = [
   {
     id: 'name',
     header: 'Name',
     accessorKey: 'name',
-    meta: { hideable: false, filterVariant: 'text' },
+    meta: { hideable: false, filterVariant: 'text', minWidth: '9rem' },
     cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
   },
-  count('orders', 'Sold'),
-  count('installed', 'Installed'),
-  count('paid', 'Paid'),
-  count('missing', 'Missing'),
-  count('clawedBack', 'Clawed back'),
+  {
+    id: 'orders',
+    header: 'Sold',
+    accessorKey: 'orders',
+    meta: { numeric: true, filterVariant: 'number' },
+    cell: ({ row }) => formatNumber(row.original.orders),
+  },
+  {
+    id: 'installed',
+    header: 'Installed',
+    accessorKey: 'installed',
+    meta: { numeric: true, filterVariant: 'number' },
+    cell: ({ row }) => formatNumber(row.original.installed),
+  },
+  {
+    id: 'paid',
+    header: 'Paid',
+    accessorKey: 'paid',
+    meta: { numeric: true, filterVariant: 'number' },
+    cell: ({ row }) => formatNumber(row.original.paid),
+  },
+  {
+    id: 'missing',
+    header: 'Missing',
+    accessorKey: 'missing',
+    meta: { numeric: true, filterVariant: 'number' },
+    cell: ({ row }) => (
+      <span
+        className={cn('tabular-nums', row.original.missing > 0 && 'font-semibold text-warning')}
+      >
+        {formatNumber(row.original.missing)}
+      </span>
+    ),
+  },
+  {
+    id: 'clawedBack',
+    header: 'Clawed back',
+    accessorKey: 'clawedBack',
+    meta: { numeric: true, filterVariant: 'number' },
+    cell: ({ row }) => (
+      <span
+        className={cn(
+          'tabular-nums',
+          row.original.clawedBack > 0 ? 'font-semibold text-critical' : 'text-muted',
+        )}
+      >
+        {formatNumber(row.original.clawedBack)}
+      </span>
+    ),
+  },
   {
     id: 'rate',
     header: 'Paid of installed',
@@ -430,46 +1005,95 @@ const breakdownColumns: ColumnDef<BreakdownRow>[] = [
       const { paidRate } = row.original;
       return (
         <div className="flex items-center gap-2.5">
-          <span className="h-1.5 w-24 overflow-hidden rounded-full bg-line" aria-hidden>
+          <span className="h-1.5 w-20 overflow-hidden rounded-full bg-line" aria-hidden>
             <span
               className="block h-full rounded-full bg-commission"
               style={{ width: `${(paidRate ?? 0) * 100}%` }}
             />
           </span>
-          {formatRate(paidRate)}
+          <span className="tabular-nums">{formatRate(paidRate)}</span>
         </div>
       );
     },
   },
 ];
+
 const GROUPINGS = [
-  ['agent', 'By agent'],
-  ['source', 'By source'],
-  ['product', 'By product'],
+  ['agent', 'Agents'],
+  ['source', 'Sources'],
+  ['product', 'Products'],
 ] as const;
 
 function Breakdown({ filter }: { filter: ReportFilter }) {
   const [by, setBy] = useState<(typeof GROUPINGS)[number][0]>('agent');
   const query = useApi(api.reports.breakdown, { query: { ...filter, by } });
+
+  const segments: GridSegmentGroup = {
+    label: 'Group breakdown',
+    value: by,
+    onChange: (value) => setBy(value as typeof by),
+    items: GROUPINGS.map(([value, label]) => ({ value, label })),
+  };
+
   return (
     <Panel flush>
       <DataTable
         title="Who and what brings paid orders"
+        subtitle="Compare conversion and commission collection across dimensions."
         label="Orders by group"
         gridId="dashboard-breakdown"
         maxHeight="max-h-[28rem]"
         query={query}
+        segments={segments}
         columns={breakdownColumns}
-        toolbarExtra={
-          <SelectField
-            compact
-            label="Group"
-            className="w-36"
-            options={GROUPINGS}
-            value={by}
-            onChange={(event) => setBy(event.target.value as typeof by)}
-          />
-        }
+        renderFooter={(rows) => {
+          const orders = rows.reduce((sum, row) => sum + row.orders, 0);
+          const installed = rows.reduce((sum, row) => sum + row.installed, 0);
+          const paid = rows.reduce((sum, row) => sum + row.paid, 0);
+          const missing = rows.reduce((sum, row) => sum + row.missing, 0);
+          const clawedBack = rows.reduce((sum, row) => sum + row.clawedBack, 0);
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="font-semibold text-muted">
+                Visible total ({formatNumber(rows.length)})
+              </span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+                <span>
+                  <span className="text-muted">Sold: </span>
+                  <strong className="font-semibold">{formatNumber(orders)}</strong>
+                </span>
+                <span>
+                  <span className="text-muted">Installed: </span>
+                  <strong className="font-semibold">{formatNumber(installed)}</strong>
+                </span>
+                <span>
+                  <span className="text-muted">Paid: </span>
+                  <strong className="font-semibold">{formatNumber(paid)}</strong>
+                </span>
+                {missing > 0 && (
+                  <span>
+                    <span className="text-muted">Missing: </span>
+                    <strong className="font-semibold text-warning">{formatNumber(missing)}</strong>
+                  </span>
+                )}
+                {clawedBack > 0 && (
+                  <span>
+                    <span className="text-muted">Clawed: </span>
+                    <strong className="font-semibold text-critical">
+                      {formatNumber(clawedBack)}
+                    </strong>
+                  </span>
+                )}
+                <span>
+                  <span className="text-muted">Rate: </span>
+                  <strong className="font-semibold">
+                    {formatRate(installed > 0 ? paid / installed : null)}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          );
+        }}
         empty={
           <Empty illustration="no-filter-results" size="compact" title="No orders in this period" />
         }
@@ -477,10 +1101,6 @@ function Breakdown({ filter }: { filter: ReportFilter }) {
     </Panel>
   );
 }
-
-type StatusCountRow = ResponseOf<typeof api.reports.statusCounts>['items'][number] & {
-  share: number;
-};
 
 const statusCountColumns: ColumnDef<StatusCountRow>[] = [
   {
@@ -505,11 +1125,22 @@ const statusCountColumns: ColumnDef<StatusCountRow>[] = [
     header: 'Share',
     accessorKey: 'share',
     meta: { numeric: true },
-    cell: ({ row }) => formatRate(row.original.share),
+    cell: ({ row }) => (
+      <div className="flex items-center justify-end gap-2">
+        <span className="h-1.5 w-14 overflow-hidden rounded-full bg-line" aria-hidden>
+          <span
+            className="block h-full rounded-full bg-primary"
+            style={{ width: `${row.original.share * 100}%` }}
+          />
+        </span>
+        <span className="w-11 text-right tabular-nums">{formatRate(row.original.share)}</span>
+      </div>
+    ),
   },
 ];
 
 function StatusBreakdown({ filter }: { filter: ReportFilter }) {
+  const router = useRouter();
   const query = useApi(api.reports.statusCounts, { query: filter });
   const rows = useMemo<StatusCountRow[]>(() => {
     const items = query.data?.items ?? [];
@@ -524,7 +1155,7 @@ function StatusBreakdown({ filter }: { filter: ReportFilter }) {
     <Panel flush>
       <DataTable
         title="Status mix"
-        subtitle="Service and commission states in this period."
+        subtitle="Click any status pair to open matching orders."
         label="Orders by status"
         gridId="dashboard-status"
         maxHeight="max-h-[28rem]"
@@ -539,6 +1170,28 @@ function StatusBreakdown({ filter }: { filter: ReportFilter }) {
         columns={statusCountColumns}
         initialDensity="compact"
         enableColumnSettings={false}
+        onRowClick={(row) => {
+          const params = new URLSearchParams({
+            serviceStatus: row.serviceStatus,
+            commissionStatus: row.commissionStatus,
+            saleFrom: filter.from,
+            saleTo: filter.to,
+            ...(filter.agentId && { agentId: filter.agentId }),
+            ...(filter.sourceId && { sourceId: filter.sourceId }),
+          });
+          router.push(`/orders?${params.toString()}`);
+        }}
+        renderFooter={(visible) => (
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-semibold text-muted">Visible total</span>
+            <span className="tabular-nums">
+              <strong className="font-semibold">
+                {formatNumber(visible.reduce((sum, row) => sum + row.count, 0))}
+              </strong>{' '}
+              <span className="text-muted">orders</span>
+            </span>
+          </div>
+        )}
         empty={
           <Empty illustration="no-filter-results" size="compact" title="No orders in this period" />
         }
