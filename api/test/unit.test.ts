@@ -44,16 +44,25 @@ describe('configuration', () => {
     expect(parseConfig({ ...environment, NODE_ENV: 'production' })).toMatchObject({
       host: '127.0.0.1',
       secureCookies: true,
-      adminOrigin: 'https://crm.example.com',
+      adminOrigins: ['https://crm.example.com'],
       metricsToken: null,
       rateLimits: true,
     });
+  });
+  it('accepts several admin addresses', () => {
+    const config = parseConfig({
+      ...environment,
+      ADMIN_ORIGIN: 'http://192.168.1.10:3000/, http://localhost:3000,http://localhost:3000',
+    });
+    expect(config.adminOrigins).toEqual(['http://192.168.1.10:3000', 'http://localhost:3000']);
   });
   it.each([
     { APP_SECRET: 'short' },
     { DATABASE_URL: 'sqlite://file' },
     { BUSINESS_TIMEZONE: 'Mars/Base' },
     { ADMIN_ORIGIN: '' },
+    { ADMIN_ORIGIN: 'https://crm.example.com,' },
+    { ADMIN_ORIGIN: 'https://crm.example.com, not-a-url' },
   ])('refuses %o', (change) => {
     expect(() => parseConfig({ ...environment, ...change })).toThrow();
   });

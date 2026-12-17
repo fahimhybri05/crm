@@ -3,6 +3,7 @@
 import { api, type ResponseOf } from '@crm/contracts';
 import { Eye, Pencil, Plus } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/data-table';
@@ -18,6 +19,7 @@ import { orderColumns } from './orders-table';
 type Customer = ResponseOf<typeof api.customers.get>;
 
 export function CustomerPage({ id }: { id: string }) {
+  const router = useRouter();
   const { can } = useSession();
   const [isEditing, setEditing] = useState(false);
   const { data: customer, error, refetch } = useApi(api.customers.get, { params: { id } });
@@ -36,6 +38,7 @@ export function CustomerPage({ id }: { id: string }) {
     <Page
       title={customer.name || 'No name'}
       about={customer.type === 'business' && 'Business customer'}
+      back={{ href: '/customers', label: 'Customers' }}
       actions={
         <>
           {can('customers.edit') && (
@@ -87,9 +90,12 @@ export function CustomerPage({ id }: { id: string }) {
         )}
         <ErrorNotice error={reveal.error} />
       </Panel>
-      <Panel title="Orders" flush>
+      <Panel flush>
         <DataTable
+          title="Orders"
           label="Orders of this customer"
+          gridId="customer-orders"
+          maxHeight="max-h-[28rem]"
           query={{
             data: { items: customer.orders },
             error: null,
@@ -98,6 +104,7 @@ export function CustomerPage({ id }: { id: string }) {
             refetch,
           }}
           columns={orderColumns}
+          onRowClick={(order) => router.push(`/orders/${order.id}`)}
           empty={<Empty title="No orders" />}
         />
       </Panel>

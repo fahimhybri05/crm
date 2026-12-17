@@ -105,7 +105,7 @@ launch api api "$node" dist/main.js
 launch worker api "$node" dist/worker.js
 launch admin admin "$node" node_modules/next/dist/bin/next start --hostname "$host" --port "$admin_port"
 
-echo "CRM is starting. Admin: $admin_origin  API: http://$host:$api_port/api/v1  (Ctrl+C stops)"
+echo "CRM is starting. Admin: ${admin_origin%%,*}  API: http://$host:$api_port/api/v1  (Ctrl+C stops)"
 
 status=0
 wait -n "${pids[@]}" || status=$?

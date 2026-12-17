@@ -2,12 +2,14 @@
 
 import { api, type ResponseOf } from '@crm/contracts';
 import { COMMISSION_STATUSES, type BusinessPolicy } from '@crm/domain';
-import { useState, type FormEvent } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
+import { DataTable } from '@/components/data-table';
 import { COMMISSION_LABELS } from '@/components/line-status';
 import { Page, Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
-import { ErrorNotice, Loading, Tag } from '@/components/ui/feedback';
+import { Empty, ErrorNotice, Loading, Tag } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { useAction, useApi } from '@/lib/api';
 import { formatDate, formatTime } from '@/lib/format';
@@ -66,9 +68,10 @@ const CHOICES: {
   },
 };
 const COMMISSION_OPTIONS: Option[] = COMMISSION_STATUSES.map((s) => [s, COMMISSION_LABELS[s]]);
-const PAY_VALUE_COLUMNS = ['Value in the file', 'Meaning', 'Renewal', 'Confirmed'];
 
 export function RulesPage() {
+  const { can } = useSession();
+  const canEdit = can('policies.manage');
   const { data, error, refetch } = useApi(api.policies.list);
   if (error) {
     return (
@@ -84,7 +87,7 @@ export function RulesPage() {
       title="Business rules"
       about="Each change is saved as a new version with a start date. Orders that exist keep their history."
     >
-      <RulesForm key={latest.version} latest={latest} />
+      <RulesForm key={latest.version} latest={latest} canEdit={canEdit} />
       <Panel title="Versions">
         <ol className="grid gap-4">
           {data.items.map((version) => (
@@ -105,7 +108,7 @@ export function RulesPage() {
   );
 }
 
-function RulesForm({ latest }: { latest: Version }) {
+function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
   const { today } = useSession();
   const [config, setConfig] = useState(latest.config);
   const save = useAction(
@@ -118,6 +121,7 @@ function RulesForm({ latest }: { latest: Version }) {
   const change = (update: Partial<BusinessPolicy>) => setConfig({ ...config, ...update });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!canEdit) return;
     const form = new FormData(event.currentTarget);
     save.mutate({
       request: {
@@ -140,26 +144,30 @@ function RulesForm({ latest }: { latest: Version }) {
               label={CHOICES[name].label}
               options={CHOICES[name].options}
               value={config[name]}
+              disabled={!canEdit}
               onChange={(event) => change({ [name]: event.target.value })}
             />
           ))}
           <DaysField
             label="Commission is missing after (days from install)"
             value={config.missingAfterDays}
+            disabled={!canEdit}
             onChange={(missingAfterDays) => change({ missingAfterDays })}
           />
           <DaysField
             label="Warn when not installed after (days from sale)"
             value={config.stalledInstallAfterDays}
+            disabled={!canEdit}
             onChange={(stalledInstallAfterDays) => change({ stalledInstallAfterDays })}
           />
         </div>
       </Panel>
       <PayValues
         map={config.legacyPayoutMap}
+        canEdit={canEdit}
         onChange={(legacyPayoutMap) => change({ legacyPayoutMap })}
       />
-      {isChanged && (
+      {canEdit && isChanged && (
         <Panel title="Save as a new version">
           <div className="grid max-w-xl gap-4">
             <TextField
@@ -193,10 +201,12 @@ function RulesForm({ latest }: { latest: Version }) {
 function DaysField({
   label,
   value,
+  disabled,
   onChange,
 }: {
   label: string;
   value: number;
+  disabled: boolean;
   onChange: (value: number) => void;
 }) {
   return (
@@ -205,6 +215,7 @@ function DaysField({
       type="number"
       min={1}
       required
+      disabled={disabled}
       value={Number.isNaN(value) ? '' : value}
       onChange={(event) => onChange(event.target.valueAsNumber)}
     />
@@ -212,64 +223,140 @@ function DaysField({
 }
 
 type PayMap = BusinessPolicy['legacyPayoutMap'];
+interface PayRow {
+  value: string;
+  meaning: PayMap[string];
+}
 
-function PayValues({ map, onChange }: { map: PayMap; onChange: (map: PayMap) => void }) {
-  const change = (value: string, update: Partial<PayMap[string]>) => {
-    const meaning = map[value];
-    if (meaning) onChange({ ...map, [value]: { ...meaning, ...update } });
-  };
+function PayValues({
+  map,
+  canEdit,
+  onChange,
+}: {
+  map: PayMap;
+  canEdit: boolean;
+  onChange: (map: PayMap) => void;
+}) {
+  const rows = useMemo<PayRow[]>(
+    () => Object.entries(map).map(([value, meaning]) => ({ value, meaning })),
+    [map],
+  );
+
+  const columns = useMemo<ColumnDef<PayRow>[]>(
+    () => [
+      {
+        id: 'value',
+        header: 'Value in the file',
+        accessorKey: 'value',
+        meta: { hideable: false, filterVariant: 'text' },
+        cell: ({ row }) => <span className="font-medium">{row.original.value}</span>,
+      },
+      {
+        id: 'meaning',
+        header: 'Meaning',
+        accessorFn: (row) => COMMISSION_LABELS[row.meaning.commission],
+        meta: {
+          filterVariant: 'multiSelect',
+          filterOptions: COMMISSION_OPTIONS.map(([, label]) => [label, label] as const),
+        },
+        cell: ({ row: { original } }) => (
+          <SelectField
+            compact
+            className="min-w-36"
+            label={`Meaning of ${original.value}`}
+            options={COMMISSION_OPTIONS}
+            value={original.meaning.commission}
+            disabled={!canEdit}
+            onChange={(event) =>
+              onChange({
+                ...map,
+                [original.value]: {
+                  ...original.meaning,
+                  commission: event.target.value as PayMap[string]['commission'],
+                },
+              })
+            }
+          />
+        ),
+      },
+      {
+        id: 'isRenewal',
+        header: 'Renewal',
+        accessorFn: (row) => (row.meaning.isRenewal ? 'Yes' : 'No'),
+        meta: {
+          filterVariant: 'singleSelect',
+          filterOptions: [
+            ['Yes', 'Renewal'],
+            ['No', 'Not renewal'],
+          ],
+        },
+        cell: ({ row: { original } }) => (
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            aria-label={`${original.value} is a renewal`}
+            checked={original.meaning.isRenewal}
+            disabled={!canEdit}
+            onChange={(event) =>
+              onChange({
+                ...map,
+                [original.value]: { ...original.meaning, isRenewal: event.target.checked },
+              })
+            }
+          />
+        ),
+      },
+      {
+        id: 'confirmed',
+        header: 'Confirmed',
+        accessorFn: (row) => (row.meaning.confirmed ? 'Confirmed' : 'Unconfirmed'),
+        meta: {
+          filterVariant: 'singleSelect',
+          filterOptions: [
+            ['Confirmed', 'Confirmed'],
+            ['Unconfirmed', 'Unconfirmed'],
+          ],
+        },
+        cell: ({ row: { original } }) => (
+          <input
+            type="checkbox"
+            className="size-4 accent-primary"
+            aria-label={`${original.value} is confirmed`}
+            checked={original.meaning.confirmed}
+            disabled={!canEdit}
+            onChange={(event) =>
+              onChange({
+                ...map,
+                [original.value]: { ...original.meaning, confirmed: event.target.checked },
+              })
+            }
+          />
+        ),
+      },
+    ],
+    [canEdit, map, onChange],
+  );
+
   return (
-    <Panel title="Pay values in the spreadsheets">
-      <p className="mb-3 max-w-prose text-muted">
-        A value that is not confirmed needs a Super Admin’s approval each time it is imported.
-      </p>
-      <div className="overflow-x-auto">
-        <table className="w-full max-w-3xl text-left">
-          <thead className="text-muted">
-            <tr>
-              {PAY_VALUE_COLUMNS.map((name) => (
-                <th key={name} scope="col" className="py-2 pr-4 font-medium">
-                  {name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {Object.entries(map).map(([value, meaning]) => (
-              <tr key={value} className="border-t">
-                <th scope="row" className="py-2 pr-4 font-medium">
-                  {value}
-                </th>
-                <td className="py-2 pr-4">
-                  <SelectField
-                    compact
-                    className="min-w-36"
-                    label={`Meaning of ${value}`}
-                    options={COMMISSION_OPTIONS}
-                    value={meaning.commission}
-                    onChange={(event) =>
-                      change(value, {
-                        commission: event.target.value as PayMap[string]['commission'],
-                      })
-                    }
-                  />
-                </td>
-                {(['isRenewal', 'confirmed'] as const).map((flag) => (
-                  <td key={flag} className="py-2 pr-4">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      aria-label={`${value} ${flag === 'confirmed' ? 'is confirmed' : 'is a renewal'}`}
-                      checked={meaning[flag]}
-                      onChange={(event) => change(value, { [flag]: event.target.checked })}
-                    />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+    <Panel flush>
+      <DataTable
+        title="Pay values in the spreadsheets"
+        subtitle="A value that is not confirmed needs a Super Admin’s approval each time it is imported."
+        label="Pay values in the spreadsheets"
+        gridId="rules-pay-values"
+        maxHeight="max-h-[28rem]"
+        query={{
+          data: { items: rows },
+          error: null,
+          isPending: false,
+          isPlaceholderData: false,
+          refetch: () => undefined,
+        }}
+        columns={columns}
+        initialDensity="compact"
+        enableColumnSettings={false}
+        empty={<Empty title="No spreadsheet pay mappings configured" />}
+      />
     </Panel>
   );
 }

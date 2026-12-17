@@ -124,7 +124,7 @@ nano .env
 | --- | --- |
 | `DATABASE_URL` | The database with the `crm_app` user. Write `@` in a password as `%40`, `#` as `%23`, `/` as `%2F` |
 | `APP_SECRET` | The random text from above. Store a copy in a password manager. Changing it makes every user set up two-factor again |
-| `ADMIN_ORIGIN` | `https://crm.example.com`. If it is wrong, every change is refused with `origin_not_allowed` |
+| `ADMIN_ORIGIN` | `https://crm.example.com`. Several addresses are separated by commas. If the address in the browser is not one of them, every change is refused with `origin_not_allowed` |
 | `BUSINESS_TIMEZONE` | The time zone of the business, such as `America/Vancouver` |
 | `TRUST_PROXY` | `true`, because Nginx is in front, on the same machine. Without it, all users share one rate limit |
 | `METRICS_TOKEN` | Optional. At least 16 random characters |
@@ -276,7 +276,7 @@ Logs contain no customer names, phone numbers or search text.
 | What you see | Cause and fix |
 | --- | --- |
 | `The environment is not valid` | The message names the setting in `.env` |
-| `origin_not_allowed` on every change | `ADMIN_ORIGIN` is not exactly the address in the browser, including `https://` |
+| `origin_not_allowed` on every change | No address in `ADMIN_ORIGIN` is exactly the address in the browser, including `https://` |
 | Sign-in returns to the sign-in page | The site is open over HTTP. Use HTTPS |
 | 502 from Nginx | A service is down: `systemctl status crm-api crm-admin` |
 | An import stays on "Checking" | The worker is down: `systemctl status crm-worker` |
@@ -295,7 +295,7 @@ Set these in `.env`, with the computer's own address:
 
 ```bash
 APP_SECRET=...                           # openssl rand -base64 48
-ADMIN_ORIGIN=http://192.168.1.10:3000
+ADMIN_ORIGIN=http://192.168.1.10:3000,http://localhost:3000
 HOST=0.0.0.0
 TRUST_PROXY=true
 SECURE_COOKIES=false
@@ -322,7 +322,7 @@ run crm-worker api dist/worker.js
 run crm-admin admin node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3000
 ```
 
-Open `http://192.168.1.10:3000`. The API is at `http://192.168.1.10:4000/api/v1`. People must use exactly the address in `ADMIN_ORIGIN`.
+Open `http://192.168.1.10:3000`. The API is at `http://192.168.1.10:4000/api/v1`. People must use exactly one of the addresses in `ADMIN_ORIGIN`.
 
 - Logs: `journalctl --user -u crm-api -f`
 - Stop: `systemctl --user stop crm-api crm-worker crm-admin`

@@ -24,6 +24,7 @@ import { JobsService } from '../src/modules/jobs.service.js';
 
 export const PASSWORD = 'a long test password';
 const ORIGIN = 'https://crm.example.com';
+export const SECOND_ORIGIN = 'http://192.168.1.10:3000';
 
 interface Reply<T> {
   status: number;
@@ -126,7 +127,7 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
       LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
       DATABASE_URL: server.url,
       APP_SECRET: 'test-secret-test-secret-test-secret',
-      ADMIN_ORIGIN: ORIGIN,
+      ADMIN_ORIGIN: `${ORIGIN},${SECOND_ORIGIN}`,
       METRICS_TOKEN: 'metrics-token-for-tests',
     }),
   );

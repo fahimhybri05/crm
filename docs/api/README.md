@@ -8,7 +8,7 @@ JSON over HTTPS, below `/api/v1`. These pages are generated from the definitions
 
 1. `POST /auth/sign-in` sets the cookie `crm_session`. Send this cookie with every later request.
 2. Read `next` in the response. If it is not null, do that step first: `two_factor`, `change_password` or `set_up_two_factor`.
-3. A browser must call the API from the address in `ADMIN_ORIGIN`. Changes sent from any other website are refused.
+3. A browser must call the API from one of the addresses in `ADMIN_ORIGIN`. Changes sent from any other website are refused.
 
 ```bash
 export API=http://127.0.0.1:4000/api/v1

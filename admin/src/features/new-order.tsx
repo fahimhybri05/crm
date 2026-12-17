@@ -90,7 +90,7 @@ export function NewOrderPage() {
   });
 
   return (
-    <Page title="New order">
+    <Page title="New order" back={{ href: '/orders', label: 'Orders' }}>
       <form onSubmit={(event) => void submit(event)} className="grid max-w-4xl gap-5" noValidate>
         <Panel title="Customer">
           {customerId ? (

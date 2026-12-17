@@ -13,6 +13,7 @@ export function RecordDialog<E extends Endpoint>({
   endpoint,
   button,
   variant = 'quiet',
+  className,
   title,
   done,
   save,
@@ -23,6 +24,7 @@ export function RecordDialog<E extends Endpoint>({
   endpoint: E;
   button: ReactNode;
   variant?: 'primary' | 'quiet';
+  className?: string;
   title: string;
   /** Message after success, for example "Agent added". */
   done: string;
@@ -43,7 +45,7 @@ export function RecordDialog<E extends Endpoint>({
   };
   return (
     <>
-      <Button variant={variant} onClick={() => setOpen(true)}>
+      <Button variant={variant} className={className} onClick={() => setOpen(true)}>
         {button}
       </Button>
       <Dialog title={title} open={open} onClose={close}>

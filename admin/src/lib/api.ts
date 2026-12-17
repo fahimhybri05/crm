@@ -9,12 +9,16 @@ import {
 } from '@crm/contracts';
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
+  type InfiniteData,
   type UseQueryOptions,
 } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { PaginationMode } from '@/components/grid/grid-state';
+import { usePages } from './use-filters';
 
 const BASE = '/api/v1';
 
@@ -30,8 +34,11 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(BASE + url, init);
-  } catch {
-    throw new Error('The server cannot be reached. Check your connection and try again.');
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new Error('The server cannot be reached. Check your connection and try again.', {
+      cause: error,
+    });
   }
   if (response.ok) return response;
   const problem = problemSchema.safeParse(await response.json().catch(() => null));
@@ -46,9 +53,10 @@ export async function callApi<E extends Endpoint>(
   endpoint: E,
   request: ClientRequestOf<E> = {},
   options: ClientOptions = {},
+  signal?: AbortSignal,
 ): Promise<ResponseOf<E>> {
   const { url, ...init } = toHttpRequest(endpoint, request, options);
-  const response = await send(url, init);
+  const response = await send(url, signal ? { ...init, signal } : init);
   return (response.status === 204 ? undefined : await response.json()) as ResponseOf<E>;
 }
 
@@ -64,7 +72,154 @@ export async function uploadFile<E extends Endpoint>(
 
 type QueryOptions<T> = Pick<UseQueryOptions<T>, 'enabled' | 'refetchInterval' | 'staleTime'>;
 
-/** Reads an endpoint. Keys start with the endpoint's tag, so a change can refresh one area. */
+export interface PagedResponse<Row> {
+  items: Row[];
+  nextCursor: string | null;
+}
+
+export type PageItemOf<E extends Endpoint> =
+  ResponseOf<E> extends PagedResponse<infer Row> ? Row : never;
+
+export interface InfiniteScrollControl {
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => unknown;
+}
+
+/** Reads a cursor-paginated endpoint incrementally as the user scrolls. */
+export function useInfiniteApi<E extends Endpoint>(
+  endpoint: E,
+  request: ClientRequestOf<E> = {},
+  options: { enabled?: boolean; staleTime?: number } = {},
+) {
+  const result = useInfiniteQuery<
+    PagedResponse<PageItemOf<E>>,
+    Error,
+    InfiniteData<PagedResponse<PageItemOf<E>>, string | undefined>,
+    readonly unknown[],
+    string | undefined
+  >({
+    queryKey: [endpoint.tag, endpoint.path, 'infinite', request],
+    initialPageParam: undefined,
+    queryFn: ({ pageParam, signal }) => {
+      const baseQuery = (request.query ?? {}) as Record<string, unknown>;
+      const nextRequest: ClientRequestOf<E> = {
+        ...request,
+        query: {
+          ...baseQuery,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        } as ClientRequestOf<E>['query'],
+      };
+      return callApi(endpoint, nextRequest, {}, signal) as Promise<PagedResponse<PageItemOf<E>>>;
+    },
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+    enabled: options.enabled,
+    staleTime: options.staleTime,
+  });
+
+  const flatData = useMemo<PagedResponse<PageItemOf<E>> | undefined>(() => {
+    if (!result.data) return undefined;
+    const seen = new Set<string>();
+    const items: PageItemOf<E>[] = [];
+    for (const page of result.data.pages) {
+      for (const item of page.items) {
+        if (typeof item === 'object' && item !== null && 'id' in item) {
+          const id = (item as { id: unknown }).id;
+          if (typeof id === 'string') {
+            if (seen.has(id)) continue;
+            seen.add(id);
+          }
+        }
+        items.push(item);
+      }
+    }
+    const lastPage = result.data.pages.at(-1);
+    return {
+      items,
+      nextCursor: lastPage?.nextCursor ?? null,
+    };
+  }, [result.data]);
+
+  return {
+    data: flatData,
+    error: result.error,
+    isPending: result.isPending,
+    isPlaceholderData: result.isPlaceholderData,
+    isFetching: result.isFetching,
+    refetch: result.refetch,
+    hasNextPage: result.hasNextPage,
+    isFetchingNextPage: result.isFetchingNextPage,
+    fetchNextPage: result.fetchNextPage,
+  };
+}
+
+/** Unified pagination hook supporting both on-scroll infinite loading and classic page-by-page navigation. */
+export function usePaginatedApi<E extends Endpoint>(
+  endpoint: E,
+  request: ClientRequestOf<E>,
+  {
+    filterKey,
+    defaultMode = 'scroll',
+    enabled = true,
+  }: {
+    filterKey: string;
+    defaultMode?: PaginationMode;
+    enabled?: boolean;
+  },
+) {
+  const [paginationMode, setPaginationMode] = useState<PaginationMode>(defaultMode);
+  const pages = usePages(filterKey);
+
+  const pagedRequest = useMemo<ClientRequestOf<E>>(() => {
+    if (!pages.cursor) return request;
+    const baseQuery = (request.query ?? {}) as Record<string, unknown>;
+    return {
+      ...request,
+      query: { ...baseQuery, cursor: pages.cursor } as ClientRequestOf<E>['query'],
+    };
+  }, [pages.cursor, request]);
+
+  const infiniteQuery = useInfiniteApi(endpoint, request, {
+    enabled: enabled && paginationMode === 'scroll',
+  });
+  const pagedQuery = useApi(endpoint, pagedRequest, {
+    enabled: enabled && paginationMode === 'pages',
+  });
+
+  const isScroll = paginationMode === 'scroll';
+
+  return {
+    query: isScroll
+      ? {
+          data: infiniteQuery.data,
+          error: infiniteQuery.error,
+          isPending: infiniteQuery.isPending,
+          isPlaceholderData: infiniteQuery.isPlaceholderData,
+          isFetching: infiniteQuery.isFetching,
+          refetch: infiniteQuery.refetch,
+        }
+      : {
+          data: pagedQuery.data as PagedResponse<PageItemOf<E>> | undefined,
+          error: pagedQuery.error,
+          isPending: pagedQuery.isPending,
+          isPlaceholderData: pagedQuery.isPlaceholderData,
+          isFetching: pagedQuery.isFetching,
+          refetch: pagedQuery.refetch,
+        },
+    pages: isScroll ? undefined : pages,
+    infinite: isScroll
+      ? {
+          hasNextPage: infiniteQuery.hasNextPage,
+          isFetchingNextPage: infiniteQuery.isFetchingNextPage,
+          fetchNextPage: infiniteQuery.fetchNextPage,
+        }
+      : undefined,
+    paginationMode,
+    setPaginationMode,
+    scrollResetKey: filterKey,
+  };
+}
 export function useApi<E extends Endpoint>(
   endpoint: E,
   request: ClientRequestOf<E> = {},
@@ -72,7 +227,7 @@ export function useApi<E extends Endpoint>(
 ) {
   return useQuery<ResponseOf<E>>({
     queryKey: [endpoint.tag, endpoint.path, request],
-    queryFn: () => callApi(endpoint, request),
+    queryFn: ({ signal }) => callApi(endpoint, request, {}, signal),
     placeholderData: keepPreviousData,
     ...options,
   });

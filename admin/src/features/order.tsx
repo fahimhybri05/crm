@@ -39,6 +39,7 @@ function OrderView({ order }: { order: Order }) {
     <Page
       title={order.customer.name || 'No name'}
       about={order.accountNumber ?? 'No account number'}
+      back={{ href: '/orders', label: 'Orders' }}
       actions={
         can('orders.edit') && (
           <Button onClick={() => setDialog('edit')}>
@@ -76,8 +77,10 @@ function OrderView({ order }: { order: Order }) {
                 ['Sold', formatDate(order.saleDate)],
                 ['Install', formatDate(order.installDate)],
                 ['Products', order.products.map((product) => product.name).join(', ') || null],
+                ['Provider', humanize(order.provider)],
                 ['Order number', order.orderNumber],
                 ['Agent', order.agent.name],
+                ['Credit rule', humanize(order.attributionRule)],
                 ['Portal login', order.portalLogin],
                 ['Source', order.source.name],
                 ['Last changed', formatTime(order.updatedAt)],
@@ -130,12 +133,13 @@ function OrderView({ order }: { order: Order }) {
 
 function OrderExceptions({ order }: { order: Order }) {
   const { can } = useSession();
-  const { data } = useApi(api.exceptions.list, { query: { orderId: order.id } });
+  const { data, error, refetch } = useApi(api.exceptions.list, { query: { orderId: order.id } });
   const update = useAction(api.orders.update, ['orders', 'exceptions'], () => {
     toast.success('Agent confirmed');
   });
   return (
     <div className="grid gap-2">
+      <ErrorNotice error={error} onRetry={() => void refetch()} />
       {data?.items.map((exception) => (
         <Notice key={exception.id}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

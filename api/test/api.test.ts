@@ -3,7 +3,7 @@ import { Prisma } from '@crm/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
-import { PASSWORD, startWorld, type Client, type World } from './harness.js';
+import { PASSWORD, SECOND_ORIGIN, startWorld, type Client, type World } from './harness.js';
 
 const today = businessToday('America/Vancouver');
 const missingId = '01900000-0000-7000-8000-00000000ffff';
@@ -165,6 +165,13 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       client.origin = 'https://evil.example.com';
       const problem = await client.fails(api.orders.create, { body: orderBody() });
       expect(problem.code).toBe('origin_not_allowed');
+    });
+
+    it('accepts changes from every address in ADMIN_ORIGIN', async () => {
+      const client = world.client();
+      client.cookie = owner.cookie;
+      client.origin = SECOND_ORIGIN;
+      await client.ok(api.orders.create, { body: orderBody() });
     });
   });
 

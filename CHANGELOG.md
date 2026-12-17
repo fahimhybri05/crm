@@ -2,6 +2,39 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.6.0] - 2026-12-17
+
+### Added
+
+- `admin`: on-scroll infinite pagination (`useInfiniteApi` and `usePaginatedApi` with cursor deduplication and automatic scroll reset on filter/sort changes) across Orders, Commission, Exceptions, Customers, Imports, Import rows, Users, and Audit log, paired with a `Scroll | Pages` toggle and `Load more` fallback in `DataTable`'s pinned footer.
+
+## [0.5.1] - 2026-12-17
+
+### Changed
+
+- `admin`: moved page and section titles, subtitles, and primary actions directly inside `DataTable` toolbar headers (`titleAs="h1"` on primary list views), locked full-page table views to device viewport height (`ViewportPage` + `Panel` `fillHeight`) with pinned toolbars, sticky solid `<thead>` headers, pinned pagination footers, and internal row scrolling, and fixed numeric column header sort/funnel alignment.
+
+## [0.5.0] - 2026-12-17
+
+### Added
+
+- `admin`: AG Grid-style `DataTable` architecture (`components/grid/*`) featuring per-column inline header funnel popovers (`text`, `number`, `singleSelect`, `multiSelect`, `dateRange`, and custom dual-field popovers), Quartz-style 40px headers with vertical separators and `▲`/`▼`/`⇅` sort indicators, right-pinned sticky `Actions` column, active-row & click-to-open navigation, staggered skeleton loading overlay, unified toolbar with segmented views and `Filters` popover, and a full `Column Settings` modal (search, drag-and-drop & keyboard reorder, lock indicators, `Select All`, and confirmed `Reset to Default`) with PII-free `localStorage` persistence keyed by `gridId` and `columnSchemaHash`.
+- `admin`: wired inline column header funnels across Orders, Commission, Exceptions, Customers, Imports, Users, Team, Products, Audit log, Dashboard tables, and Business rules.
+
+## [0.4.1] - 2026-12-17
+
+### Changed
+
+- `ADMIN_ORIGIN` accepts several addresses separated by commas, such as the LAN address and `http://localhost:3000`.
+
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- `admin`: shared AgGrid-style `DataTable` capabilities across every table view (column sorting, quick filter, per-column faceted/text filters, column visibility selector, row density toggle, column resizing, sticky headers, server sort/page-size controls, skeleton loading, and stale-data error banners).
+- `admin`: shared `FilterBar` and `DateRangePresets` exposing all contract-supported filters across Orders, Commission, Dashboard (`agentId`, `sourceId`, `statusCounts` mix), Exceptions (`severity`, `assigneeId`, `orderId`), Imports, Users (`active`), and Audit log (`entityId`, `actorId`), with removable active filter chips.
+- `admin`: page breadcrumbs (`Page` `back` link), navigation group headers and brand mark in `Shell`, `useDebouncedValue` + `AbortSignal` request cancellation, per-request `readSession` deduplication, and in-place ECharts option updates.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

@@ -10,7 +10,7 @@ import {
   type LegendComponentOption,
   type TooltipComponentOption,
 } from 'echarts/components';
-import { init, use as register, type ComposeOption } from 'echarts/core';
+import { init, use as register, type ComposeOption, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useRef } from 'react';
 
@@ -64,19 +64,26 @@ export interface ChartProps {
 /** The only place that talks to ECharts. Use it through `components/lazy-chart`. */
 export default function Chart({ label, height = 260, option }: ChartProps) {
   const element = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<EChartsType | null>(null);
+  const optionRef = useRef(option);
+
   useEffect(() => {
     const container = element.current;
     if (!container) return;
     const chart = init(container);
+    chartRef.current = chart;
     const draw = () => {
       const colors = readColors(container);
-      chart.setOption({
-        aria: { enabled: true },
-        animation: !matchMedia('(prefers-reduced-motion: reduce)').matches,
-        animationDuration: 300,
-        textStyle: { fontFamily: getComputedStyle(container).fontFamily, color: colors.muted },
-        ...option(colors),
-      });
+      chart.setOption(
+        {
+          aria: { enabled: true },
+          animation: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+          animationDuration: 300,
+          textStyle: { fontFamily: getComputedStyle(container).fontFamily, color: colors.muted },
+          ...optionRef.current(colors),
+        },
+        { notMerge: true },
+      );
     };
     draw();
     const resize = new ResizeObserver(() => chart.resize());
@@ -88,7 +95,27 @@ export default function Chart({ label, height = 260, option }: ChartProps) {
       resize.disconnect();
       theme.disconnect();
       chart.dispose();
+      chartRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    optionRef.current = option;
+    const container = element.current;
+    const chart = chartRef.current;
+    if (!container || !chart) return;
+    const colors = readColors(container);
+    chart.setOption(
+      {
+        aria: { enabled: true },
+        animation: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+        animationDuration: 300,
+        textStyle: { fontFamily: getComputedStyle(container).fontFamily, color: colors.muted },
+        ...option(colors),
+      },
+      { notMerge: true },
+    );
   }, [option]);
+
   return <div ref={element} role="img" aria-label={label} style={{ height }} />;
 }

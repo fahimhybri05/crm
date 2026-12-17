@@ -3,18 +3,20 @@
 import { api, type ResponseOf } from '@crm/contracts';
 import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { DataTable } from '@/components/data-table';
-import { Page, Panel } from '@/components/page';
+import type { FilterChipItem } from '@/components/filter-bar';
+import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Tag, type Tone } from '@/components/ui/feedback';
-import { SelectField, TextArea } from '@/components/ui/field';
-import { useAction, useApi } from '@/lib/api';
+import { CheckField, SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
+import { useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatTime, humanize } from '@/lib/format';
 import { useSession } from '@/lib/session';
-import { useFilters, usePages } from '@/lib/use-filters';
+import { useFilters } from '@/lib/use-filters';
 
 type Exception = ResponseOf<typeof api.exceptions.list>['items'][number];
 
@@ -23,56 +25,16 @@ const SEVERITIES: Readonly<Record<Exception['severity'], [label: string, tone: T
   warning: ['Check', 'warning'],
   error: ['Fix now', 'critical'],
 };
-const STATUSES = ['open', 'in_progress', 'resolved', 'ignored'] as const;
-const FILTERS = ['ruleCode', 'status'] as const;
-
-const columns: ColumnDef<Exception>[] = [
-  {
-    id: 'problem',
-    header: 'Problem',
-    cell: ({ row: { original: exception } }) => {
-      const [label, tone] = SEVERITIES[exception.severity];
-      return (
-        <div className="max-w-xl min-w-64">
-          <Tag tone={tone}>{label}</Tag> {exception.message}
-          {exception.resolution && <p className="text-muted">{exception.resolution}</p>}
-        </div>
-      );
-    },
-  },
-  {
-    id: 'record',
-    header: 'Where',
-    cell: ({ row: { original: exception } }) => {
-      const { orderId, importId, customerName } = exception;
-      const href = orderId ? `/orders/${orderId}` : importId && `/imports/${importId}`;
-      return (
-        href && (
-          <Link href={href} className="font-semibold text-primary hover:underline">
-            {orderId ? customerName || 'Order' : 'Import'}
-          </Link>
-        )
-      );
-    },
-  },
-  {
-    id: 'found',
-    header: 'Found',
-    cell: ({ row }) => (
-      <span className="whitespace-nowrap">{formatTime(row.original.createdAt)}</span>
-    ),
-  },
-  {
-    id: 'assignee',
-    header: 'Assigned to',
-    cell: ({ row }) => row.original.assignee?.name ?? '—',
-  },
-  {
-    id: 'actions',
-    header: () => <span className="sr-only">Actions</span>,
-    cell: ({ row }) => <RowActions exception={row.original} />,
-  },
+const SEVERITY_OPTIONS: Option[] = [
+  ['error', 'Fix now'],
+  ['warning', 'Check'],
+  ['info', 'For information'],
 ];
+const STATUSES = ['open', 'in_progress', 'resolved', 'ignored'] as const;
+const STATUS_OPTIONS: Option[] = STATUSES.map((name) => [name, humanize(name)]);
+const FILTERS = ['ruleCode', 'status', 'severity', 'assigneeId', 'orderId', 'limit'] as const;
+const VALID_LIMITS = new Set([25, 50, 100, 200]);
+const uuidSchema = z.uuid();
 
 function RowActions({ exception }: { exception: Exception }) {
   const { can, user } = useSession();
@@ -158,48 +120,323 @@ export function SettleButton({ exception }: { exception: Exception }) {
 }
 
 export function ExceptionsPage() {
+  const { can, user } = useSession();
   const { values, set } = useFilters(FILTERS);
   const status = STATUSES.find((name) => name === values.status);
-  const pages = usePages(JSON.stringify(values));
-  const summary = useApi(api.exceptions.summary);
-  const query = useApi(api.exceptions.list, {
-    query: {
-      ...(values.ruleCode && { ruleCode: values.ruleCode }),
-      ...(status && { status }),
-      ...(pages.cursor && { cursor: pages.cursor }),
-    },
+  const severity = (['error', 'warning', 'info'] as const).find((name) => name === values.severity);
+  const assigneeId = uuidSchema.safeParse(values.assigneeId).success
+    ? values.assigneeId
+    : undefined;
+  const orderId = uuidSchema.safeParse(values.orderId).success ? values.orderId : undefined;
+  const parsedLimit = Number(values.limit);
+  const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
+
+  const filterKey = JSON.stringify({
+    ruleCode: values.ruleCode,
+    status,
+    severity,
+    assigneeId,
+    orderId,
+    limit,
   });
+  const summary = useApi(api.exceptions.summary);
+  const usersQuery = useApi(
+    api.users.list,
+    { query: { limit: 200 } },
+    { enabled: can('users.manage'), staleTime: 5 * 60_000 },
+  );
+  const paged = usePaginatedApi(
+    api.exceptions.list,
+    {
+      query: {
+        limit,
+        ...(values.ruleCode && { ruleCode: values.ruleCode }),
+        ...(status && { status }),
+        ...(severity && { severity }),
+        ...(assigneeId && { assigneeId }),
+        ...(orderId && { orderId }),
+      },
+    },
+    { filterKey },
+  );
+
+  const ruleOptions = useMemo<Option[]>(
+    () =>
+      (summary.data?.items ?? []).map(
+        (item) => [item.ruleCode, `${item.message} (${item.count})`] as const,
+      ),
+    [summary.data],
+  );
+  const userOptions = useMemo<Option[]>(
+    () =>
+      can('users.manage')
+        ? (usersQuery.data?.items ?? []).map((member) => [member.id, member.displayName] as const)
+        : [[user.id, 'Assigned to me'] as const],
+    [can, user.id, usersQuery.data],
+  );
+
+  const columns = useMemo<ColumnDef<Exception>[]>(
+    () => [
+      {
+        id: 'problem',
+        header: 'Problem',
+        accessorFn: (exception) =>
+          `${exception.severity} ${exception.ruleCode} ${exception.message}`,
+        meta: {
+          hideable: false,
+          headerFilter: {
+            type: 'custom',
+            active: Boolean(values.ruleCode || status || severity),
+            onClear: () => set({ ruleCode: '', status: '', severity: '' }),
+            render: () => (
+              <div className="grid gap-2">
+                <SelectField
+                  label="Problem"
+                  empty="All problems"
+                  options={ruleOptions}
+                  value={values.ruleCode ?? ''}
+                  onChange={(event) => set({ ruleCode: event.target.value })}
+                />
+                <SelectField
+                  label="State"
+                  empty="Not settled"
+                  options={STATUS_OPTIONS}
+                  value={status ?? ''}
+                  onChange={(event) => set({ status: event.target.value })}
+                />
+                <SelectField
+                  label="Urgency"
+                  empty="All urgency"
+                  options={SEVERITY_OPTIONS}
+                  value={severity ?? ''}
+                  onChange={(event) => set({ severity: event.target.value })}
+                />
+              </div>
+            ),
+          },
+        },
+        cell: ({ row: { original: exception } }) => {
+          const [label, tone] = SEVERITIES[exception.severity];
+          return (
+            <div className="max-w-xl min-w-64">
+              <Tag tone={tone}>{label}</Tag> {exception.message}
+              {exception.resolution && <p className="text-muted">{exception.resolution}</p>}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'record',
+        header: 'Where',
+        accessorFn: (exception) =>
+          exception.customerName ?? (exception.importId ? 'Import' : 'Order'),
+        meta: {
+          headerFilter: {
+            type: 'text',
+            value: values.orderId ?? '',
+            onChange: (next) => set({ orderId: next.trim() }),
+            placeholder: 'Order UUID…',
+          },
+        },
+        cell: ({ row: { original: exception } }) => {
+          const { orderId: oid, importId, customerName } = exception;
+          const href = oid ? `/orders/${oid}` : importId && `/imports/${importId}`;
+          return (
+            href && (
+              <Link href={href} className="font-semibold text-primary hover:underline">
+                {oid ? customerName || 'Order' : 'Import'}
+              </Link>
+            )
+          );
+        },
+      },
+      {
+        id: 'found',
+        header: 'Found',
+        accessorKey: 'createdAt',
+        meta: { filterVariant: 'dateRange' },
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap">{formatTime(row.original.createdAt)}</span>
+        ),
+      },
+      {
+        id: 'assignee',
+        header: 'Assigned to',
+        accessorFn: (exception) => exception.assignee?.name ?? 'Unassigned',
+        meta: {
+          headerFilter: {
+            type: 'singleSelect',
+            value: assigneeId ?? '',
+            options: userOptions,
+            onChange: (next) => set({ assigneeId: next }),
+          },
+        },
+        cell: ({ row }) => row.original.assignee?.name ?? '—',
+      },
+      {
+        id: 'actions',
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        meta: { hideable: false, pinned: 'right' },
+        cell: ({ row }) => <RowActions exception={row.original} />,
+      },
+    ],
+    [assigneeId, ruleOptions, set, severity, status, userOptions, values.orderId, values.ruleCode],
+  );
+
+  const chips: FilterChipItem[] = [
+    ...(values.ruleCode
+      ? [
+          {
+            key: 'ruleCode',
+            label: 'Rule',
+            value: ruleOptions.find(([code]) => code === values.ruleCode)?.[1] ?? values.ruleCode,
+            onClear: () => set({ ruleCode: '' }),
+          },
+        ]
+      : []),
+    ...(status
+      ? [
+          {
+            key: 'status',
+            label: 'State',
+            value: humanize(status),
+            onClear: () => set({ status: '' }),
+          },
+        ]
+      : []),
+    ...(severity
+      ? [
+          {
+            key: 'severity',
+            label: 'Urgency',
+            value: SEVERITIES[severity][0],
+            onClear: () => set({ severity: '' }),
+          },
+        ]
+      : []),
+    ...(assigneeId
+      ? [
+          {
+            key: 'assigneeId',
+            label: 'Assigned to',
+            value:
+              assigneeId === user.id
+                ? 'Me'
+                : (userOptions.find(([id]) => id === assigneeId)?.[1] ?? assigneeId),
+            onClear: () => set({ assigneeId: '' }),
+          },
+        ]
+      : []),
+    ...(orderId
+      ? [
+          {
+            key: 'orderId',
+            label: 'Order',
+            value: orderId,
+            onClear: () => set({ orderId: '' }),
+          },
+        ]
+      : []),
+  ];
+
+  const clearAll = () =>
+    set({ ruleCode: '', status: '', severity: '', assigneeId: '', orderId: '' });
+
   return (
-    <Page title="Exceptions" about="Problems that need a decision from a person.">
-      <Panel flush>
-        <div className="grid gap-2 border-b p-4 sm:grid-cols-[2fr_1fr]">
-          <SelectField
-            compact
-            label="Problem"
-            empty="All problems"
-            options={(summary.data?.items ?? []).map(
-              (item) => [item.ruleCode, `${item.message} (${item.count})`] as const,
-            )}
-            value={values.ruleCode ?? ''}
-            onChange={(event) => set({ ruleCode: event.target.value })}
-          />
-          <SelectField
-            compact
-            label="State"
-            empty="Not settled"
-            options={STATUSES.map((name) => [name, humanize(name)] as const)}
-            value={status ?? ''}
-            onChange={(event) => set({ status: event.target.value })}
-          />
-        </div>
+    <ViewportPage>
+      <Panel flush fillHeight>
         <DataTable
+          title="Exceptions"
+          titleAs="h1"
+          subtitle="Problems that need a decision from a person."
           label="Exceptions"
-          query={query}
+          gridId="exceptions"
+          fillHeight
+          query={paged.query}
           columns={columns}
-          pages={pages}
+          pages={paged.pages}
+          infinite={paged.infinite}
+          paginationMode={paged.paginationMode}
+          onPaginationModeChange={paged.setPaginationMode}
+          scrollResetKey={paged.scrollResetKey}
+          toolbarExtra={
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectField
+                compact
+                className="w-44"
+                label="Problem"
+                empty="All problems"
+                options={ruleOptions}
+                value={values.ruleCode ?? ''}
+                onChange={(event) => set({ ruleCode: event.target.value })}
+              />
+              <SelectField
+                compact
+                className="w-36"
+                label="State"
+                empty="Not settled"
+                options={STATUS_OPTIONS}
+                value={status ?? ''}
+                onChange={(event) => set({ status: event.target.value })}
+              />
+            </div>
+          }
+          extraFilters={{
+            activeCount: chips.length,
+            onClear: clearAll,
+            render: (close) => (
+              <div className="grid gap-3">
+                <SelectField
+                  label="Urgency"
+                  empty="All urgency"
+                  options={SEVERITY_OPTIONS}
+                  value={severity ?? ''}
+                  onChange={(event) => set({ severity: event.target.value })}
+                />
+                {can('users.manage') ? (
+                  <SelectField
+                    label="Assigned to"
+                    empty="Anyone"
+                    options={userOptions}
+                    value={assigneeId ?? ''}
+                    onChange={(event) => set({ assigneeId: event.target.value })}
+                  />
+                ) : (
+                  <CheckField
+                    label="Assigned to me only"
+                    checked={assigneeId === user.id}
+                    onChange={(event) => set({ assigneeId: event.target.checked ? user.id : '' })}
+                  />
+                )}
+                <TextField
+                  label="Order ID"
+                  placeholder="UUID of a specific order"
+                  value={values.orderId ?? ''}
+                  error={
+                    values.orderId && !orderId
+                      ? 'Enter a complete order UUID to filter.'
+                      : undefined
+                  }
+                  onChange={(event) => set({ orderId: event.target.value.trim() })}
+                />
+                <div className="flex justify-end border-t pt-2">
+                  <Button variant="primary" className="h-8 px-3 text-xs" onClick={close}>
+                    Done
+                  </Button>
+                </div>
+              </div>
+            ),
+          }}
+          activeChips={chips}
+          onClearAllFilters={clearAll}
+          pageSize={{
+            value: limit,
+            onChange: (nextLimit) => set({ limit: String(nextLimit) }),
+          }}
           empty={<Empty title="Nothing to settle">New problems appear here on their own.</Empty>}
         />
       </Panel>
-    </Page>
+    </ViewportPage>
   );
 }

@@ -8,6 +8,7 @@
   color-scheme: light;
   --ground: #f2f5f9;
   --surface: #ffffff;
+  --surface-subtle: #f8fafc;
   --raised: #ffffff;
   --ink: #14233a;
   --muted: #55657c;
@@ -28,6 +29,7 @@
   color-scheme: dark;
   --ground: #0f1620;
   --surface: #17202c;
+  --surface-subtle: #131b26;
   --raised: #1e2937;
   --ink: #e7edf5;
   --muted: #9aa8bb;
@@ -49,6 +51,7 @@
   --font-sans: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
   --color-ground: var(--ground);
   --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
   --color-raised: var(--raised);
   --color-ink: var(--ink);
   --color-muted: var(--muted);

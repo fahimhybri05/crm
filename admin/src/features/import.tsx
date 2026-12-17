@@ -5,18 +5,17 @@ import { IMPORT_FIELDS, REQUIRED_IMPORT_FIELDS, type ImportField } from '@crm/do
 import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/data-table';
 import { Page, Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Loading, Notice, Tag } from '@/components/ui/feedback';
-import { CheckField, SelectField, TextField } from '@/components/ui/field';
-import { useAction, useApi } from '@/lib/api';
+import { CheckField, TextField } from '@/components/ui/field';
+import { useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatNumber, plural } from '@/lib/format';
 import { useSession } from '@/lib/session';
-import { usePages } from '@/lib/use-filters';
 import { IMPORT_STATUS, type ImportItem } from './imports';
 
 type Row = ResponseOf<typeof api.imports.rows>['items'][number];
@@ -44,10 +43,18 @@ const FIELD_LABELS: Readonly<Record<ImportField, string>> = {
 const ACTION_LABELS = { create: 'New order', update: 'Update', unchanged: 'No change' } as const;
 
 const columns: ColumnDef<Row>[] = [
-  { id: 'row', header: 'Row', meta: { numeric: true }, cell: ({ row }) => row.original.rowNumber },
+  {
+    id: 'row',
+    header: 'Row',
+    accessorKey: 'rowNumber',
+    meta: { numeric: true, filterVariant: 'number' },
+    cell: ({ row }) => row.original.rowNumber,
+  },
   {
     id: 'name',
     header: 'Customer',
+    accessorKey: 'name',
+    meta: { hideable: false, filterVariant: 'text' },
     cell: ({ row: { original: row } }) =>
       row.orderId ? (
         <Link href={`/orders/${row.orderId}`} className="text-primary hover:underline">
@@ -60,6 +67,17 @@ const columns: ColumnDef<Row>[] = [
   {
     id: 'action',
     header: 'Result',
+    accessorFn: (row) =>
+      row.status === 'error' ? 'Skipped' : row.action ? ACTION_LABELS[row.action] : '',
+    meta: {
+      filterVariant: 'multiSelect',
+      filterOptions: [
+        ['New order', 'New order'],
+        ['Update', 'Update'],
+        ['No change', 'No change'],
+        ['Skipped', 'Skipped'],
+      ],
+    },
     cell: ({ row: { original: row } }) =>
       row.status === 'error' ? (
         <Tag tone="critical">Skipped</Tag>
@@ -70,6 +88,8 @@ const columns: ColumnDef<Row>[] = [
   {
     id: 'issues',
     header: 'To check',
+    accessorFn: (row) => row.issues.map((i) => i.message).join(' '),
+    meta: { filterVariant: 'text' },
     cell: ({ row }) => (
       <ul className="grid max-w-2xl gap-0.5">
         {row.original.issues.map((issue) => (
@@ -99,14 +119,18 @@ export function ImportPage({ id }: { id: string }) {
     },
   );
   const status = item?.status;
-  // The worker saves orders in the background, so other pages refresh when it has finished.
+  const prevStatus = useRef<ImportItem['status'] | undefined>(undefined);
+  // The worker saves orders in the background, so refresh other views when status enters committed.
   useEffect(() => {
-    if (status !== 'committed') return;
-    for (const tag of AFFECTED) void queries.invalidateQueries({ queryKey: [tag] });
+    const previous = prevStatus.current;
+    prevStatus.current = status;
+    if (previous !== undefined && previous !== 'committed' && status === 'committed') {
+      for (const tag of AFFECTED) void queries.invalidateQueries({ queryKey: [tag] });
+    }
   }, [queries, status]);
   if (error && !item) {
     return (
-      <Page title="Import">
+      <Page title="Import" back={{ href: '/imports', label: 'Imports' }}>
         <ErrorNotice error={error} onRetry={() => void refetch()} />
       </Page>
     );
@@ -116,6 +140,7 @@ export function ImportPage({ id }: { id: string }) {
   return (
     <Page
       title={item.fileName}
+      back={{ href: '/imports', label: 'Imports' }}
       about={
         <span className="flex items-center gap-2">
           <Tag tone={tone}>{label}</Tag>
@@ -200,36 +225,44 @@ function Result({ item }: { item: ImportItem }) {
 }
 
 function Rows({ importId }: { importId: string }) {
-  const [status, setStatus] = useState<'' | 'warning' | 'error'>('');
-  const pages = usePages(status);
-  const query = useApi(api.imports.rows, {
-    params: { id: importId },
-    query: { ...(status && { status }), ...(pages.cursor && { cursor: pages.cursor }) },
-  });
+  const [status, setStatus] = useState<'' | 'valid' | 'warning' | 'error' | 'committed'>('');
+  const [limit, setLimit] = useState(50);
+  const filterKey = `${status}:${limit}`;
+  const paged = usePaginatedApi(
+    api.imports.rows,
+    {
+      params: { id: importId },
+      query: { limit, ...(status && { status }) },
+    },
+    { filterKey },
+  );
   return (
-    <Panel
-      title="Rows"
-      flush
-      actions={
-        <SelectField
-          compact
-          label="Show"
-          className="w-44"
-          empty="All rows"
-          options={[
-            ['warning', 'Rows to check'],
-            ['error', 'Skipped rows'],
-          ]}
-          value={status}
-          onChange={(event) => setStatus(event.target.value as typeof status)}
-        />
-      }
-    >
+    <Panel flush>
       <DataTable
+        title="Rows"
         label="Rows of the file"
-        query={query}
+        gridId="import-rows"
+        maxHeight="max-h-[34rem]"
+        query={paged.query}
         columns={columns}
-        pages={pages}
+        pages={paged.pages}
+        infinite={paged.infinite}
+        paginationMode={paged.paginationMode}
+        onPaginationModeChange={paged.setPaginationMode}
+        scrollResetKey={paged.scrollResetKey}
+        segments={{
+          label: 'Row status',
+          value: status,
+          items: [
+            { value: '', label: 'All' },
+            { value: 'valid', label: 'Valid' },
+            { value: 'warning', label: 'To check' },
+            { value: 'error', label: 'Skipped' },
+            { value: 'committed', label: 'Saved' },
+          ],
+          onChange: (next) => setStatus(next as typeof status),
+        }}
+        pageSize={{ value: limit, onChange: setLimit }}
         empty={<Empty title="No rows here" />}
       />
     </Panel>

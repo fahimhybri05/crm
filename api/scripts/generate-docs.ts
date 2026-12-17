@@ -290,7 +290,7 @@ pages.set(
     [
       '1. `POST /auth/sign-in` sets the cookie `crm_session`. Send this cookie with every later request.',
       '2. Read `next` in the response. If it is not null, do that step first: `two_factor`, `change_password` or `set_up_two_factor`.',
-      '3. A browser must call the API from the address in `ADMIN_ORIGIN`. Changes sent from any other website are refused.',
+      '3. A browser must call the API from one of the addresses in `ADMIN_ORIGIN`. Changes sent from any other website are refused.',
     ].join('\n'),
     '```bash\nexport API=http://127.0.0.1:4000/api/v1\ncurl -c cookies.txt "$API/auth/sign-in" -H "Content-Type: application/json" \\\n  -d \'{"email":"owner@example.com","password":"your password"}\'\ncurl -b cookies.txt -c cookies.txt "$API/auth/two-factor/verify" \\\n  -H "Content-Type: application/json" -d \'{"code":"123456"}\'\ncurl -b cookies.txt "$API/orders?limit=10"\n```',
     '## Rules for all endpoints',

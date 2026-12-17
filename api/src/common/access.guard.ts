@@ -25,7 +25,7 @@ export class AccessGuard implements CanActivate {
     if (!endpoint) throw new Error('Every handler must use @Route');
     const request = context.switchToHttp().getRequest<ApiRequest>();
     const { origin } = request.headers;
-    if (request.method !== 'GET' && origin && origin !== this.config.adminOrigin) {
+    if (request.method !== 'GET' && origin && !this.config.adminOrigins.includes(origin)) {
       throw new ApiError('origin_not_allowed');
     }
     if (endpoint.access === 'public') return true;

@@ -8,12 +8,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef } from 'react';
 import { DataTable } from '@/components/data-table';
-import { Page, Panel } from '@/components/page';
+import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Empty, ErrorNotice, Tag, type Tone } from '@/components/ui/feedback';
-import { uploadFile, useApi } from '@/lib/api';
+import { uploadFile, usePaginatedApi } from '@/lib/api';
 import { formatNumber, formatTime } from '@/lib/format';
-import { usePages } from '@/lib/use-filters';
+import { useFilters } from '@/lib/use-filters';
 
 export type ImportItem = ResponseOf<typeof api.imports.get>;
 
@@ -31,6 +31,8 @@ const columns: ColumnDef<ImportItem>[] = [
   {
     id: 'file',
     header: 'File',
+    accessorKey: 'fileName',
+    meta: { hideable: false, filterVariant: 'text' },
     cell: ({ row }) => (
       <Link
         href={`/imports/${row.original.id}`}
@@ -43,6 +45,11 @@ const columns: ColumnDef<ImportItem>[] = [
   {
     id: 'status',
     header: 'State',
+    accessorFn: (item) => IMPORT_STATUS[item.status][0],
+    meta: {
+      filterVariant: 'multiSelect',
+      filterOptions: Object.values(IMPORT_STATUS).map(([label]) => [label, label] as const),
+    },
     cell: ({ row }) => {
       const [label, tone] = IMPORT_STATUS[row.original.status];
       return <Tag tone={tone}>{label}</Tag>;
@@ -51,20 +58,31 @@ const columns: ColumnDef<ImportItem>[] = [
   {
     id: 'rows',
     header: 'Rows',
-    meta: { numeric: true },
+    accessorKey: 'rowCount',
+    meta: { numeric: true, filterVariant: 'number' },
     cell: ({ row }) => formatNumber(row.original.rowCount),
   },
-  { id: 'at', header: 'Uploaded', cell: ({ row }) => formatTime(row.original.createdAt) },
+  {
+    id: 'at',
+    header: 'Uploaded',
+    accessorKey: 'createdAt',
+    meta: { filterVariant: 'dateRange' },
+    cell: ({ row }) => formatTime(row.original.createdAt),
+  },
 ];
+
+const URL_KEYS = ['limit'] as const;
+const VALID_LIMITS = new Set([25, 50, 100, 200]);
 
 export function ImportsPage() {
   const router = useRouter();
   const queries = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
-  const pages = usePages('');
-  const query = useApi(api.imports.list, {
-    query: { ...(pages.cursor && { cursor: pages.cursor }) },
-  });
+  const { values, set } = useFilters(URL_KEYS);
+  const parsedLimit = Number(values.limit);
+  const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
+  const filterKey = String(limit);
+  const paged = usePaginatedApi(api.imports.list, { query: { limit } }, { filterKey });
   const upload = useMutation({
     mutationFn: (file: File) => uploadFile(api.imports.upload, file),
     onSuccess: (item) => {
@@ -73,45 +91,57 @@ export function ImportsPage() {
     },
   });
   return (
-    <Page
-      title="Imports"
-      about="Upload the monthly orders CSV. Nothing is saved until you have seen the result of the check. Skip the copy whose name ends in _all."
-      actions={
-        <>
-          <input
-            ref={input}
-            type="file"
-            accept=".csv,text/csv"
-            className="sr-only"
-            aria-label="CSV file"
-            tabIndex={-1}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) upload.mutate(file);
-              event.target.value = '';
-            }}
-          />
-          <Button
-            variant="primary"
-            pending={upload.isPending}
-            onClick={() => input.current?.click()}
-          >
-            <FileUp aria-hidden />
-            Upload CSV
-          </Button>
-        </>
-      }
-    >
+    <ViewportPage>
       <ErrorNotice error={upload.error} />
-      <Panel flush>
+      <Panel flush fillHeight>
         <DataTable
+          title="Imports"
+          titleAs="h1"
+          subtitle="Upload the monthly orders CSV. Skip the copy whose name ends in _all."
           label="Imports"
-          query={query}
+          gridId="imports"
+          fillHeight
+          query={paged.query}
           columns={columns}
-          pages={pages}
+          pages={paged.pages}
+          infinite={paged.infinite}
+          paginationMode={paged.paginationMode}
+          onPaginationModeChange={paged.setPaginationMode}
+          scrollResetKey={paged.scrollResetKey}
+          onRowClick={(item) => router.push(`/imports/${item.id}`)}
+          toolbarExtra={
+            <>
+              <input
+                ref={input}
+                type="file"
+                accept=".csv,text/csv"
+                className="sr-only"
+                aria-label="CSV file"
+                tabIndex={-1}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) upload.mutate(file);
+                  event.target.value = '';
+                }}
+              />
+              <Button
+                variant="primary"
+                className="h-8 px-2.5 text-xs"
+                pending={upload.isPending}
+                onClick={() => input.current?.click()}
+              >
+                <FileUp aria-hidden />
+                Upload CSV
+              </Button>
+            </>
+          }
+          pageSize={{
+            value: limit,
+            onChange: (nextLimit) => set({ limit: String(nextLimit) }),
+          }}
           empty={<Empty title="No imports yet">Upload a monthly CSV file to start.</Empty>}
         />
       </Panel>
-    </Page>
+    </ViewportPage>
   );
 }

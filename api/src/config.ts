@@ -26,7 +26,12 @@ const environmentSchema = z.object({
   }),
   DATABASE_POOL_SIZE: z.coerce.number().int().min(1).max(200).default(10),
   APP_SECRET: z.string().min(32, 'Use at least 32 random characters'),
-  ADMIN_ORIGIN: z.url().transform((url) => new URL(url).origin),
+  // One address, or several separated by commas, such as the LAN address and http://localhost:3000.
+  ADMIN_ORIGIN: z
+    .string()
+    .transform((value) => value.split(',').map((item) => item.trim()))
+    .pipe(z.array(z.url()).min(1))
+    .transform((urls) => [...new Set(urls.map((url) => new URL(url).origin))]),
   BUSINESS_TIMEZONE: z
     .string()
     .refine(isTimeZone, 'Unknown time zone')
@@ -44,7 +49,7 @@ export interface Config {
   databaseUrl: string;
   databasePoolSize: number;
   appSecret: string;
-  adminOrigin: string;
+  adminOrigins: string[];
   businessTimeZone: string;
   trustProxy: boolean;
   secureCookies: boolean;
@@ -68,7 +73,7 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
     databaseUrl: env.DATABASE_URL,
     databasePoolSize: env.DATABASE_POOL_SIZE,
     appSecret: env.APP_SECRET,
-    adminOrigin: env.ADMIN_ORIGIN,
+    adminOrigins: env.ADMIN_ORIGIN,
     businessTimeZone: env.BUSINESS_TIMEZONE,
     trustProxy: env.TRUST_PROXY,
     secureCookies: env.SECURE_COOKIES ?? env.NODE_ENV === 'production',

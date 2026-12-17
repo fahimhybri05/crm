@@ -1,136 +1,410 @@
 'use client';
 
 import { api, orderFilters, toHttpRequest } from '@crm/contracts';
-import { COMMISSION_STATUSES, SERVICE_STATUSES } from '@crm/domain';
 import { Download, Plus } from 'lucide-react';
 import Link from 'next/link';
-import { useDeferredValue, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useMemo, useState } from 'react';
+import type { z } from 'zod';
 import { DataTable } from '@/components/data-table';
-import { COMMISSION_LABELS, serviceLabel } from '@/components/line-status';
-import { Page, Panel } from '@/components/page';
+import type { FilterChipItem } from '@/components/filter-bar';
+import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Empty } from '@/components/ui/feedback';
 import { SelectField, TextField, type Option } from '@/components/ui/field';
-import { useApi } from '@/lib/api';
+import { usePaginatedApi } from '@/lib/api';
 import { useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
-import { useFilters, usePages } from '@/lib/use-filters';
-import { orderColumns } from './orders-table';
+import { useDebouncedValue } from '@/lib/use-debounce';
+import { useFilters } from '@/lib/use-filters';
+import {
+  buildOrderColumns,
+  ORDER_COMMISSION_OPTIONS,
+  ORDER_PROVINCE_OPTIONS,
+  ORDER_SERVICE_OPTIONS,
+} from './orders-table';
 
-const FILTERS = [
+const FILTER_PARAMS = [
   'serviceStatus',
   'commissionStatus',
   'agentId',
   'sourceId',
   'productId',
+  'province',
+  'hasExceptions',
   'saleFrom',
   'saleTo',
-  'hasExceptions',
+  'installFrom',
+  'installTo',
 ] as const;
 
-const SERVICE_OPTIONS: Option[] = SERVICE_STATUSES.map((s) => [s, serviceLabel(s)]);
-const COMMISSION_OPTIONS: Option[] = COMMISSION_STATUSES.map((s) => [s, COMMISSION_LABELS[s]]);
+const ALL_URL_KEYS = [...FILTER_PARAMS, 'sort', 'limit'] as const;
+
+const SORT_OPTIONS: Option[] = [
+  ['-saleDate', 'Newest sold first'],
+  ['saleDate', 'Oldest sold first'],
+  ['-createdAt', 'Recently added'],
+  ['createdAt', 'Oldest added'],
+];
+const VALID_SORTS = new Set(['-saleDate', 'saleDate', '-createdAt', 'createdAt']);
+const VALID_LIMITS = new Set([25, 50, 100, 200]);
 
 export function OrdersPage() {
+  const router = useRouter();
   const { can } = useSession();
-  const { values, set } = useFilters(FILTERS);
+  const { values, set } = useFilters(ALL_URL_KEYS);
   // A search can hold a customer's name, so it stays out of the address.
   const [search, setSearch] = useState('');
-  const text = useDeferredValue(search.trim());
-  // An address edited by hand can hold anything; an invalid filter set is ignored.
-  const isValid = orderFilters.safeParse(values).success;
-  const filters = {
-    ...(isValid && (values as object)),
-    ...(text.length >= 2 && { search: text }),
-  };
-  const pages = usePages(JSON.stringify(filters));
-  const { agents, sources, products } = useReferenceOptions();
-  const query = useApi(api.orders.list, {
-    query: { ...filters, limit: 50, ...(pages.cursor && { cursor: pages.cursor }) },
-  });
-  const isFiltered = Object.keys(filters).length > 0;
-  const select = (name: (typeof FILTERS)[number], label: string, options: Option[]) => (
-    <SelectField
-      compact
-      className="lg:w-44"
-      label={label}
-      empty={label}
-      options={options}
-      value={values[name] ?? ''}
-      onChange={(event) => set({ [name]: event.target.value })}
-    />
+  const text = useDebouncedValue(search.trim(), 250);
+
+  const rawFilterValues = useMemo(
+    () =>
+      Object.fromEntries(
+        FILTER_PARAMS.flatMap((name) => (values[name] ? [[name, values[name]]] : [])),
+      ),
+    [values],
+  );
+  const parsedFilters = orderFilters.safeParse(rawFilterValues);
+  const filters = useMemo<z.input<typeof orderFilters>>(
+    () => ({
+      ...(parsedFilters.success ? (rawFilterValues as z.input<typeof orderFilters>) : {}),
+      ...(text.length >= 2 && { search: text }),
+    }),
+    [parsedFilters.success, rawFilterValues, text],
   );
 
+  const sort = (values.sort && VALID_SORTS.has(values.sort) ? values.sort : '-saleDate') as
+    '-saleDate' | 'saleDate' | '-createdAt' | 'createdAt';
+  const parsedLimit = Number(values.limit);
+  const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
+
+  const filterKey = JSON.stringify({ ...filters, sort, limit });
+  const { agents, sources, products } = useReferenceOptions();
+  const paged = usePaginatedApi(
+    api.orders.list,
+    { query: { ...filters, sort, limit } },
+    { filterKey },
+  );
+
+  const columns = useMemo(
+    () =>
+      buildOrderColumns({
+        search: { value: search, onChange: setSearch },
+        serviceStatus: {
+          value: values.serviceStatus ?? '',
+          onChange: (serviceStatus) => set({ serviceStatus }),
+        },
+        commissionStatus: {
+          value: values.commissionStatus ?? '',
+          onChange: (commissionStatus) => set({ commissionStatus }),
+        },
+        productId: {
+          value: values.productId ?? '',
+          options: products,
+          onChange: (productId) => set({ productId }),
+        },
+        saleRange: {
+          from: values.saleFrom ?? '',
+          to: values.saleTo ?? '',
+          onChange: ({ from, to }) => set({ saleFrom: from, saleTo: to }),
+        },
+        installRange: {
+          from: values.installFrom ?? '',
+          to: values.installTo ?? '',
+          onChange: ({ from, to }) => set({ installFrom: from, installTo: to }),
+        },
+        agentId: {
+          value: values.agentId ?? '',
+          options: agents,
+          onChange: (agentId) => set({ agentId }),
+        },
+        province: {
+          value: values.province ?? '',
+          onChange: (province) => set({ province }),
+        },
+        hasExceptions: {
+          value: values.hasExceptions ?? '',
+          onChange: (hasExceptions) => set({ hasExceptions }),
+        },
+      }),
+    [agents, products, search, set, values],
+  );
+
+  const lookupLabel = (options: readonly Option[], id: string | undefined) =>
+    (id ? options.find(([value]) => value === id)?.[1] : undefined) ?? id ?? '';
+
+  const chips: FilterChipItem[] = [
+    ...(text.length >= 2
+      ? [{ key: 'search', label: 'Search', value: text, onClear: () => setSearch('') }]
+      : []),
+    ...(values.serviceStatus
+      ? [
+          {
+            key: 'serviceStatus',
+            label: 'Service',
+            value: lookupLabel(ORDER_SERVICE_OPTIONS, values.serviceStatus),
+            onClear: () => set({ serviceStatus: '' }),
+          },
+        ]
+      : []),
+    ...(values.commissionStatus
+      ? [
+          {
+            key: 'commissionStatus',
+            label: 'Commission',
+            value: lookupLabel(ORDER_COMMISSION_OPTIONS, values.commissionStatus),
+            onClear: () => set({ commissionStatus: '' }),
+          },
+        ]
+      : []),
+    ...(values.agentId
+      ? [
+          {
+            key: 'agentId',
+            label: 'Agent',
+            value: lookupLabel(agents, values.agentId),
+            onClear: () => set({ agentId: '' }),
+          },
+        ]
+      : []),
+    ...(values.sourceId
+      ? [
+          {
+            key: 'sourceId',
+            label: 'Source',
+            value: lookupLabel(sources, values.sourceId),
+            onClear: () => set({ sourceId: '' }),
+          },
+        ]
+      : []),
+    ...(values.productId
+      ? [
+          {
+            key: 'productId',
+            label: 'Product',
+            value: lookupLabel(products, values.productId),
+            onClear: () => set({ productId: '' }),
+          },
+        ]
+      : []),
+    ...(values.province
+      ? [
+          {
+            key: 'province',
+            label: 'Province',
+            value: values.province,
+            onClear: () => set({ province: '' }),
+          },
+        ]
+      : []),
+    ...(values.hasExceptions
+      ? [
+          {
+            key: 'hasExceptions',
+            label: 'Problems',
+            value: values.hasExceptions === 'true' ? 'With problems' : 'Without problems',
+            onClear: () => set({ hasExceptions: '' }),
+          },
+        ]
+      : []),
+    ...(values.saleFrom
+      ? [
+          {
+            key: 'saleFrom',
+            label: 'Sold from',
+            value: values.saleFrom,
+            onClear: () => set({ saleFrom: '' }),
+          },
+        ]
+      : []),
+    ...(values.saleTo
+      ? [
+          {
+            key: 'saleTo',
+            label: 'Sold to',
+            value: values.saleTo,
+            onClear: () => set({ saleTo: '' }),
+          },
+        ]
+      : []),
+    ...(values.installFrom
+      ? [
+          {
+            key: 'installFrom',
+            label: 'Install from',
+            value: values.installFrom,
+            onClear: () => set({ installFrom: '' }),
+          },
+        ]
+      : []),
+    ...(values.installTo
+      ? [
+          {
+            key: 'installTo',
+            label: 'Install to',
+            value: values.installTo,
+            onClear: () => set({ installTo: '' }),
+          },
+        ]
+      : []),
+  ];
+
+  const isFiltered = Object.keys(filters).length > 0;
+  const clearAll = () => {
+    setSearch('');
+    set(Object.fromEntries(FILTER_PARAMS.map((name) => [name, ''])));
+  };
+
   return (
-    <Page
-      title="Orders"
-      actions={
-        <>
-          {can('reports.export') && (
-            <Button asChild>
-              <a href={`/api/v1${toHttpRequest(api.reports.exportOrders, { query: filters }).url}`}>
-                <Download aria-hidden />
-                Download CSV
-              </a>
-            </Button>
-          )}
-          {can('orders.create') && (
-            <Button asChild variant="primary">
-              <Link href="/orders/new">
-                <Plus aria-hidden />
-                New order
-              </Link>
-            </Button>
-          )}
-        </>
-      }
-    >
-      <Panel flush>
-        <div className="grid grid-cols-2 gap-2 border-b p-4 lg:flex lg:flex-wrap">
-          <TextField
-            compact
-            className="col-span-2 lg:w-64"
-            type="search"
-            label="Search by name, account or order number"
-            placeholder="Name, account, order number"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {select('serviceStatus', 'Any service', SERVICE_OPTIONS)}
-          {select('commissionStatus', 'Any commission', COMMISSION_OPTIONS)}
-          {select('agentId', 'Any agent', agents)}
-          {select('sourceId', 'Any source', sources)}
-          {select('productId', 'Any product', products)}
-          {select('hasExceptions', 'All orders', [
-            ['true', 'With problems'],
-            ['false', 'Without problems'],
-          ])}
-          <DateFilter
-            label="Sold from"
-            value={values.saleFrom}
-            onChange={(saleFrom) => set({ saleFrom })}
-          />
-          <DateFilter
-            label="Sold to"
-            value={values.saleTo}
-            onChange={(saleTo) => set({ saleTo })}
-          />
-          <Button
-            variant="quiet"
-            disabled={!isFiltered}
-            onClick={() => {
-              setSearch('');
-              set(Object.fromEntries(FILTERS.map((name) => [name, ''])));
-            }}
-          >
-            Clear filters
-          </Button>
-        </div>
+    <ViewportPage>
+      <Panel flush fillHeight>
         <DataTable
+          title="Orders"
+          titleAs="h1"
+          subtitle="Track every sale from booking to installation and commission payout."
           label="Orders"
-          query={query}
-          columns={orderColumns}
-          pages={pages}
+          gridId="orders"
+          fillHeight
+          query={paged.query}
+          columns={columns}
+          pages={paged.pages}
+          infinite={paged.infinite}
+          paginationMode={paged.paginationMode}
+          onPaginationModeChange={paged.setPaginationMode}
+          scrollResetKey={paged.scrollResetKey}
+          onRowClick={(order) => router.push(`/orders/${order.id}`)}
+          search={{
+            value: search,
+            onChange: setSearch,
+            label: 'Search by name, account or order number',
+            placeholder: 'Name, account, order number',
+          }}
+          toolbarExtra={
+            <>
+              {can('reports.export') && (
+                <Button asChild className="h-8 px-2.5 text-xs">
+                  <a
+                    href={`/api/v1${toHttpRequest(api.reports.exportOrders, { query: filters }).url}`}
+                  >
+                    <Download aria-hidden />
+                    Download CSV
+                  </a>
+                </Button>
+              )}
+              {can('orders.create') && (
+                <Button asChild variant="primary" className="h-8 px-2.5 text-xs">
+                  <Link href="/orders/new">
+                    <Plus aria-hidden />
+                    New order
+                  </Link>
+                </Button>
+              )}
+            </>
+          }
+          extraFilters={{
+            activeCount: chips.filter((c) => c.key !== 'search').length,
+            onClear: clearAll,
+            render: (close) => (
+              <div className="grid gap-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <SelectField
+                    label="Service"
+                    empty="Any service"
+                    options={ORDER_SERVICE_OPTIONS}
+                    value={values.serviceStatus ?? ''}
+                    onChange={(event) => set({ serviceStatus: event.target.value })}
+                  />
+                  <SelectField
+                    label="Commission"
+                    empty="Any commission"
+                    options={ORDER_COMMISSION_OPTIONS}
+                    value={values.commissionStatus ?? ''}
+                    onChange={(event) => set({ commissionStatus: event.target.value })}
+                  />
+                  <SelectField
+                    label="Agent"
+                    empty="Any agent"
+                    options={agents}
+                    value={values.agentId ?? ''}
+                    onChange={(event) => set({ agentId: event.target.value })}
+                  />
+                  <SelectField
+                    label="Lead source"
+                    empty="Any source"
+                    options={sources}
+                    value={values.sourceId ?? ''}
+                    onChange={(event) => set({ sourceId: event.target.value })}
+                  />
+                  <SelectField
+                    label="Product"
+                    empty="Any product"
+                    options={products}
+                    value={values.productId ?? ''}
+                    onChange={(event) => set({ productId: event.target.value })}
+                  />
+                  <SelectField
+                    label="Province"
+                    empty="Any province"
+                    options={ORDER_PROVINCE_OPTIONS}
+                    value={values.province ?? ''}
+                    onChange={(event) => set({ province: event.target.value })}
+                  />
+                </div>
+                <SelectField
+                  label="Problems"
+                  empty="All orders"
+                  options={[
+                    ['true', 'With problems'],
+                    ['false', 'Without problems'],
+                  ]}
+                  value={values.hasExceptions ?? ''}
+                  onChange={(event) => set({ hasExceptions: event.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <TextField
+                    label="Sold from"
+                    type="date"
+                    value={values.saleFrom ?? ''}
+                    onChange={(event) => set({ saleFrom: event.target.value })}
+                  />
+                  <TextField
+                    label="Sold to"
+                    type="date"
+                    value={values.saleTo ?? ''}
+                    onChange={(event) => set({ saleTo: event.target.value })}
+                  />
+                  <TextField
+                    label="Install from"
+                    type="date"
+                    value={values.installFrom ?? ''}
+                    onChange={(event) => set({ installFrom: event.target.value })}
+                  />
+                  <TextField
+                    label="Install to"
+                    type="date"
+                    value={values.installTo ?? ''}
+                    onChange={(event) => set({ installTo: event.target.value })}
+                  />
+                </div>
+                <div className="flex justify-end border-t pt-2">
+                  <Button variant="primary" className="h-8 px-3 text-xs" onClick={close}>
+                    Done
+                  </Button>
+                </div>
+              </div>
+            ),
+          }}
+          activeChips={chips}
+          onClearAllFilters={clearAll}
+          serverSort={{
+            value: sort,
+            options: SORT_OPTIONS,
+            onChange: (nextSort) => set({ sort: nextSort }),
+          }}
+          pageSize={{
+            value: limit,
+            onChange: (nextLimit) => set({ limit: String(nextLimit) }),
+          }}
           empty={
             isFiltered ? (
               <Empty title="No orders match these filters">Remove a filter to see more.</Empty>
@@ -142,32 +416,6 @@ export function OrdersPage() {
           }
         />
       </Panel>
-    </Page>
-  );
-}
-
-function DateFilter({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string | undefined;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className="col-span-2 flex items-center gap-2">
-      <span className="w-16 shrink-0 lg:w-auto text-sm text-muted" aria-hidden>
-        {label}
-      </span>
-      <TextField
-        compact
-        className="min-w-0 flex-1"
-        type="date"
-        label={label}
-        value={value ?? ''}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </div>
+    </ViewportPage>
   );
 }

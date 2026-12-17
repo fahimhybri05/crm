@@ -2,55 +2,28 @@
 
 import { api, type ResponseOf } from '@crm/contracts';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/data-table';
-import { Page, Panel } from '@/components/page';
+import type { FilterChipItem } from '@/components/filter-bar';
+import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Notice, Tag } from '@/components/ui/feedback';
 import { CheckField, TextField } from '@/components/ui/field';
-import { useAction, useApi } from '@/lib/api';
+import { useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { usePages } from '@/lib/use-filters';
+import { useFilters } from '@/lib/use-filters';
 import { RecordDialog } from './record-dialog';
 
 type User = ResponseOf<typeof api.users.list>['items'][number];
 
-const columns: ColumnDef<User>[] = [
-  {
-    id: 'name',
-    header: 'User',
-    cell: ({ row: { original: user } }) => (
-      <div>
-        <span className="font-semibold">{user.displayName}</span>{' '}
-        {!user.active && <Tag>Inactive</Tag>}
-        <div className="text-muted">{user.email}</div>
-      </div>
-    ),
-  },
-  { id: 'roles', header: 'Roles', cell: ({ row }) => <RoleNames codes={row.original.roles} /> },
-  {
-    id: 'twoFactor',
-    header: 'Two-factor',
-    cell: ({ row }) => (row.original.twoFactorEnabled ? <Tag tone="good">On</Tag> : <Tag>Off</Tag>),
-  },
-  {
-    id: 'actions',
-    header: () => <span className="sr-only">Actions</span>,
-    cell: ({ row }) => <Actions user={row.original} />,
-  },
-];
-
-function RoleNames({ codes }: { codes: string[] }) {
-  const { data } = useApi(api.users.roles);
-  return codes
-    .map((code) => data?.items.find((role) => role.code === code)?.name ?? code)
-    .join(', ');
-}
+const FILTERS = ['active', 'limit'] as const;
+const VALID_LIMITS = new Set([25, 50, 100, 200]);
+const RARELY_CHANGES = { staleTime: 5 * 60_000 };
 
 function RoleChoices({ selected = [] }: { selected?: string[] }) {
-  const { data } = useApi(api.users.roles);
+  const { data } = useApi(api.users.roles, {}, RARELY_CHANGES);
   return (
     <fieldset className="grid gap-2">
       <legend className="mb-1 font-medium">Roles</legend>
@@ -184,7 +157,7 @@ function AddUser() {
   };
   return (
     <>
-      <Button variant="primary" onClick={() => setOpen(true)}>
+      <Button variant="primary" className="h-8 px-2.5 text-xs" onClick={() => setOpen(true)}>
         Add user
       </Button>
       <Dialog title="Add a user" open={open} onClose={close}>
@@ -207,21 +180,141 @@ function AddUser() {
 }
 
 export function UsersPage() {
-  const pages = usePages('');
-  const query = useApi(api.users.list, {
-    query: { ...(pages.cursor && { cursor: pages.cursor }) },
-  });
+  const { values, set } = useFilters(FILTERS);
+  const activeFilter =
+    values.active === 'true' || values.active === 'false' ? values.active : undefined;
+  const parsedLimit = Number(values.limit);
+  const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
+
+  const filterKey = `${activeFilter ?? ''}:${limit}`;
+  const rolesQuery = useApi(api.users.roles, {}, RARELY_CHANGES);
+  const paged = usePaginatedApi(
+    api.users.list,
+    {
+      query: {
+        limit,
+        ...(activeFilter && { active: activeFilter }),
+      },
+    },
+    { filterKey },
+  );
+
+  const roleMap = useMemo(
+    () => new Map((rolesQuery.data?.items ?? []).map((role) => [role.code, role.name])),
+    [rolesQuery.data],
+  );
+
+  const columns = useMemo<ColumnDef<User>[]>(
+    () => [
+      {
+        id: 'name',
+        header: 'User',
+        accessorFn: (user) => `${user.displayName} ${user.email}`,
+        meta: { hideable: false, filterVariant: 'text' },
+        cell: ({ row: { original: user } }) => (
+          <div>
+            <span className="font-semibold">{user.displayName}</span>
+            <div className="text-muted">{user.email}</div>
+          </div>
+        ),
+      },
+      {
+        id: 'status',
+        header: 'Status',
+        accessorFn: (user) => (user.active ? 'Active' : 'Inactive'),
+        meta: {
+          headerFilter: {
+            type: 'singleSelect',
+            value: activeFilter ?? '',
+            options: [
+              ['true', 'Active users'],
+              ['false', 'Inactive users'],
+            ],
+            onChange: (active) => set({ active }),
+          },
+        },
+        cell: ({ row }) =>
+          row.original.active ? <Tag tone="good">Active</Tag> : <Tag>Inactive</Tag>,
+      },
+      {
+        id: 'roles',
+        header: 'Roles',
+        accessorFn: (user) => user.roles.map((code) => roleMap.get(code) ?? code).join(', '),
+        meta: { filterVariant: 'text' },
+        cell: ({ row }) => row.original.roles.map((code) => roleMap.get(code) ?? code).join(', '),
+      },
+      {
+        id: 'twoFactor',
+        header: 'Two-factor',
+        accessorFn: (user) => (user.twoFactorEnabled ? 'On' : 'Off'),
+        meta: {
+          filterVariant: 'multiSelect',
+          filterOptions: [
+            ['On', 'On'],
+            ['Off', 'Off'],
+          ],
+        },
+        cell: ({ row }) =>
+          row.original.twoFactorEnabled ? <Tag tone="good">On</Tag> : <Tag>Off</Tag>,
+      },
+      {
+        id: 'actions',
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        meta: { hideable: false, pinned: 'right' },
+        cell: ({ row }) => <Actions user={row.original} />,
+      },
+    ],
+    [activeFilter, roleMap, set],
+  );
+
+  const chips: FilterChipItem[] = activeFilter
+    ? [
+        {
+          key: 'active',
+          label: 'Status',
+          value: activeFilter === 'true' ? 'Active only' : 'Inactive only',
+          onClear: () => set({ active: '' }),
+        },
+      ]
+    : [];
+
   return (
-    <Page title="Users" actions={<AddUser />}>
-      <Panel flush>
+    <ViewportPage>
+      <Panel flush fillHeight>
         <DataTable
+          title="Users"
+          titleAs="h1"
           label="Users"
-          query={query}
+          gridId="users"
+          fillHeight
+          query={paged.query}
           columns={columns}
-          pages={pages}
+          pages={paged.pages}
+          infinite={paged.infinite}
+          paginationMode={paged.paginationMode}
+          onPaginationModeChange={paged.setPaginationMode}
+          scrollResetKey={paged.scrollResetKey}
+          toolbarExtra={<AddUser />}
+          segments={{
+            label: 'User status',
+            value: activeFilter ?? '',
+            items: [
+              { value: '', label: 'All' },
+              { value: 'true', label: 'Active' },
+              { value: 'false', label: 'Inactive' },
+            ],
+            onChange: (active) => set({ active }),
+          }}
+          activeChips={chips}
+          onClearAllFilters={() => set({ active: '' })}
+          pageSize={{
+            value: limit,
+            onChange: (nextLimit) => set({ limit: String(nextLimit) }),
+          }}
           empty={<Empty title="No users" />}
         />
       </Panel>
-    </Page>
+    </ViewportPage>
   );
 }
