@@ -316,7 +316,7 @@ export function AuditPage() {
             value: limit,
             onChange: (nextLimit) => set({ limit: String(nextLimit) }),
           }}
-          empty={<Empty title="No entries match" />}
+          empty={<Empty illustration="no-filter-results" title="No entries match" />}
         />
       </Panel>
     </ViewportPage>

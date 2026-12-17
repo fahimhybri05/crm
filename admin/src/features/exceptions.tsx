@@ -434,7 +434,13 @@ export function ExceptionsPage() {
             value: limit,
             onChange: (nextLimit) => set({ limit: String(nextLimit) }),
           }}
-          empty={<Empty title="Nothing to settle">New problems appear here on their own.</Empty>}
+          empty={
+            <Empty
+              illustration="all-clear"
+              title="Nothing to settle"
+              description="New problems appear here on their own."
+            />
+          }
         />
       </Panel>
     </ViewportPage>

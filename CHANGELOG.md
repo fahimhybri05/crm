@@ -2,6 +2,21 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.7.2] - 2026-12-17
+
+### Added
+
+- `admin`: SAP Fiori-inspired `IllustratedMessage` component (`components/ui/illustrated-message.tsx`) using CSS theme tokens, wired into `Empty`, `DataTable` error/filter-empty states, charts, and `not-found` / `error` pages with semantic vector illustrations (`no-data`, `no-filter-results`, `all-clear`, `error`, `not-found`, `no-chart-data`, `upload`) and action slots.
+- `admin`: in-table loader states across initial skeleton loads (`GridSkeletonOverlay`), filter/page transitions (non-blocking centered scrim + spinner pill), background refetches (`Updating…`), and infinite scroll, plus spinner-backed `Loading` feedback.
+
+## [0.7.1] - 2026-12-17
+
+### Changed
+
+- `admin`: redesigned the Agent pay workspace (`agent-pay.tsx`) into a full-viewport sticky-header grid layout (`ViewportPage` + `Panel` `fillHeight`) with a compact `MonthNavigator`, unified hairline payroll KPI strip (including net-due payout progress bar and loading skeletons), segmented table views (`All`, `Payable`, `Settled`, `Waiting` with infinite on-scroll pagination), status pills, filtered totals footer, and right-pinned quick `Pay` / `Adjust` modal actions.
+- `admin`: harmonized the Agent rates (`agent-rates.tsx`) and Agent statement (`agent-statement.tsx`) views with segmented rate filters, controlled modals, interactive month-selection KPI strip, and fixed `maxHeight="max-h-[32rem]"` scroll containment on the statement entries table.
+- `admin`: added portal-safe `onRowClick` guards and a pinned `renderFooter` summary slot to `DataTable`.
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

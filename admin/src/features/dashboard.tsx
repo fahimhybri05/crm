@@ -352,7 +352,12 @@ function Daily({ filter }: { filter: ReportFilter }) {
       {isPending && !data && <Loading label="Loading daily chart" />}
       <ErrorNotice error={error} onRetry={() => void refetch()} />
       {data && days.length === 0 && (
-        <Empty title="No orders in this period">Choose other dates or filters to see them.</Empty>
+        <Empty
+          illustration="no-chart-data"
+          size="compact"
+          title="No orders in this period"
+          description="Choose other dates or filters to see them."
+        />
       )}
       {days.length > 0 && (
         <>
@@ -377,7 +382,13 @@ function Daily({ filter }: { filter: ReportFilter }) {
                 initialDensity="compact"
                 enableColumnSettings={false}
                 maxHeight="max-h-72"
-                empty={<Empty title="No daily activity" />}
+                empty={
+                  <Empty
+                    illustration="no-filter-results"
+                    size="compact"
+                    title="No daily activity"
+                  />
+                }
               />
             </div>
           </details>
@@ -459,7 +470,9 @@ function Breakdown({ filter }: { filter: ReportFilter }) {
             onChange={(event) => setBy(event.target.value as typeof by)}
           />
         }
-        empty={<Empty title="No orders in this period" />}
+        empty={
+          <Empty illustration="no-filter-results" size="compact" title="No orders in this period" />
+        }
       />
     </Panel>
   );
@@ -526,7 +539,9 @@ function StatusBreakdown({ filter }: { filter: ReportFilter }) {
         columns={statusCountColumns}
         initialDensity="compact"
         enableColumnSettings={false}
-        empty={<Empty title="No orders in this period" />}
+        empty={
+          <Empty illustration="no-filter-results" size="compact" title="No orders in this period" />
+        }
       />
     </Panel>
   );

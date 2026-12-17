@@ -139,7 +139,13 @@ export function ImportsPage() {
             value: limit,
             onChange: (nextLimit) => set({ limit: String(nextLimit) }),
           }}
-          empty={<Empty title="No imports yet">Upload a monthly CSV file to start.</Empty>}
+          empty={
+            <Empty
+              illustration="upload"
+              title="No imports yet"
+              description="Upload a monthly CSV file to start."
+            />
+          }
         />
       </Panel>
     </ViewportPage>

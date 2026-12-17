@@ -1,7 +1,14 @@
-import { CircleAlert } from 'lucide-react';
+import { CircleAlert, LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { Button } from './button';
+import {
+  IllustratedMessage,
+  type IllustratedMessageSize,
+  type IllustrationName,
+} from './illustrated-message';
+
+export { IllustratedMessage, type IllustratedMessageSize, type IllustrationName };
 
 const TONES = {
   neutral: 'bg-ground text-muted',
@@ -60,17 +67,43 @@ export function ErrorNotice({ error, onRetry }: { error: Error | null; onRetry?:
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
-    <p role="status" className="animate-pulse py-10 text-center text-muted">
-      {label}…
-    </p>
+    <div
+      role="status"
+      className="flex items-center justify-center gap-2.5 py-10 text-sm text-muted"
+    >
+      <LoaderCircle className="size-4.5 animate-spin text-primary" aria-hidden />
+      <span>{label}…</span>
+    </div>
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  description,
+  actions,
+  illustration = 'no-data',
+  size = 'default',
+  className,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+  illustration?: IllustrationName;
+  size?: IllustratedMessageSize;
+  className?: string;
+  children?: ReactNode;
+}) {
   return (
-    <div className="grid justify-items-center gap-1 px-6 py-12 text-center">
-      <p className="font-semibold">{title}</p>
-      {children && <div className="max-w-prose text-muted">{children}</div>}
-    </div>
+    <IllustratedMessage
+      illustration={illustration}
+      title={title}
+      description={description}
+      actions={actions}
+      size={size}
+      className={className}
+    >
+      {children}
+    </IllustratedMessage>
   );
 }

@@ -10,7 +10,8 @@ import { DataTable } from '@/components/data-table';
 import { LazyChart } from '@/components/lazy-chart';
 import { Page, Panel } from '@/components/page';
 import { Empty, ErrorNotice, Loading, Tag, type Tone } from '@/components/ui/feedback';
-import { usePaginatedApi, useApi } from '@/lib/api';
+import { useApi, usePaginatedApi } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { formatDate, formatMoney, humanize } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import {
@@ -18,7 +19,7 @@ import {
   formatMonth,
   formatShortMonth,
   Money,
-  MonthField,
+  MonthNavigator,
   PaymentDialog,
   useMonth,
 } from './agent-pay-parts';
@@ -34,18 +35,29 @@ const KIND_TONE: Readonly<Record<Entry['kind'], Tone>> = {
   payment: 'neutral',
 };
 
-const money = (id: keyof MonthRow & `${string}Cents`, header: string, strong = false) =>
+const money = (
+  id: keyof MonthRow & `${string}Cents`,
+  header: string,
+  options: { strong?: boolean; warnPositive?: boolean; showSign?: boolean } = {},
+) =>
   ({
     id,
     header,
     accessorFn: (row) => row[id],
     meta: { numeric: true, filterVariant: 'number' },
-    cell: ({ row }) => <Money cents={row.original[id]} strong={strong} />,
+    cell: ({ row }) => (
+      <Money
+        cents={row.original[id]}
+        strong={options.strong}
+        warnPositive={options.warnPositive}
+        showSign={options.showSign}
+      />
+    ),
   }) satisfies ColumnDef<MonthRow>;
 
 export function AgentStatementPage({ id }: { id: string }) {
   const { can } = useSession();
-  const { month, current, setMonth } = useMonth();
+  const { month, current, setMonth, previous, next } = useMonth();
   const from = addMonths(month, -(MONTHS_SHOWN - 1));
   const query = useApi(api.agentPay.statement, {
     params: { id },
@@ -61,16 +73,20 @@ export function AgentStatementPage({ id }: { id: string }) {
         header: 'Month',
         accessorFn: (row) => row.month,
         meta: { hideable: false },
-        cell: ({ row }) => formatMonth(row.original.month),
+        cell: ({ row }) => (
+          <span className={cn(row.original.month === month && 'font-semibold text-primary')}>
+            {formatMonth(row.original.month)}
+          </span>
+        ),
       },
       money('openingCents', 'Brought forward'),
       money('earnedCents', 'Earned'),
-      money('clawbackCents', 'Clawed back'),
-      money('adjustmentCents', 'Adjustments'),
+      money('clawbackCents', 'Clawed back', { warnPositive: true }),
+      money('adjustmentCents', 'Adjustments', { showSign: true }),
       money('paidCents', 'Paid'),
-      money('closingCents', 'Payable', true),
+      money('closingCents', 'Payable', { strong: true }),
     ],
-    [],
+    [month],
   );
 
   if (query.error) {
@@ -84,29 +100,115 @@ export function AgentStatementPage({ id }: { id: string }) {
 
   return (
     <Page
-      title={agent.displayName}
+      title={
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span>{agent.displayName}</span>
+          {!agent.active && <Tag tone="neutral">Inactive</Tag>}
+        </span>
+      }
       about={`Pay for the ${MONTHS_SHOWN} months up to ${formatMonth(month)}. Each month starts with what was still owed at the end of the month before.`}
       back={{ href: `/agent-pay?month=${month}`, label: 'Agent pay' }}
       actions={
         can('commission.pay') && (
           <>
             <AdjustmentDialog agentId={agent.id} agentName={agent.displayName} month={month} />
-            <PaymentDialog agentId={agent.id} agentName={agent.displayName} />
+            <PaymentDialog
+              agentId={agent.id}
+              agentName={agent.displayName}
+              defaultAmountCents={selected.closingCents > 0 ? selected.closingCents : undefined}
+            />
           </>
         )
       }
     >
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <MonthField month={month} max={current} onChange={setMonth} />
-        <p className="text-right">
-          <span className="block text-sm text-muted">
-            Payable at the end of {formatMonth(month)}
-          </span>
-          <span className="text-3xl font-semibold tabular-nums">
-            {formatMoney(selected.closingCents)}
-          </span>
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <MonthNavigator
+          month={month}
+          current={current}
+          previous={previous}
+          next={next}
+          onChange={setMonth}
+        />
+        <span className="text-sm text-muted">
+          Showing 12 months ending <strong className="text-ink">{formatMonth(month)}</strong>
+        </span>
       </div>
+
+      <dl
+        className={cn(
+          'grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-line shadow-xs md:grid-cols-5',
+          query.isPlaceholderData && 'opacity-70 transition-opacity',
+        )}
+      >
+        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+          <dt className="text-xs font-medium text-muted">Brought forward</dt>
+          <dd
+            className={cn(
+              'text-xl font-semibold tracking-tight tabular-nums',
+              selected.openingCents < 0
+                ? 'text-critical'
+                : selected.openingCents === 0 && 'text-muted',
+            )}
+          >
+            {formatMoney(selected.openingCents)}
+          </dd>
+        </div>
+
+        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span className="size-2 rounded-full bg-service" aria-hidden />
+            Earned
+          </dt>
+          <dd className="text-xl font-semibold tracking-tight tabular-nums">
+            {formatMoney(selected.earnedCents)}
+          </dd>
+        </div>
+
+        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+          <dt className="text-xs font-medium text-muted">Clawed back</dt>
+          <dd
+            className={cn(
+              'text-xl font-semibold tracking-tight tabular-nums',
+              selected.clawbackCents > 0 ? 'text-critical' : 'text-muted',
+            )}
+          >
+            {formatMoney(selected.clawbackCents)}
+          </dd>
+          {selected.adjustmentCents !== 0 && (
+            <dd className="text-xs text-muted">
+              Adj. {selected.adjustmentCents > 0 ? '+' : ''}
+              {formatMoney(selected.adjustmentCents)}
+            </dd>
+          )}
+        </div>
+
+        <div className="grid content-start gap-0.5 bg-surface px-4 py-3 md:px-5 md:py-3.5">
+          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span className="size-2 rounded-full bg-commission" aria-hidden />
+            Paid
+          </dt>
+          <dd className="text-xl font-semibold tracking-tight tabular-nums">
+            {formatMoney(selected.paidCents)}
+          </dd>
+        </div>
+
+        <div className="col-span-2 grid content-start gap-0.5 bg-selected/25 px-4 py-3 md:col-span-1 md:px-5 md:py-3.5">
+          <dt className="text-xs font-medium text-muted">Payable at month end</dt>
+          <dd
+            className={cn(
+              'text-xl font-semibold tracking-tight tabular-nums',
+              selected.closingCents > 0
+                ? 'text-primary'
+                : selected.closingCents < 0
+                  ? 'text-critical'
+                  : 'text-good',
+            )}
+          >
+            {formatMoney(selected.closingCents)}
+          </dd>
+          <dd className="text-xs text-muted">{formatMonth(month)}</dd>
+        </div>
+      </dl>
 
       <Panel title="Earned and paid by month">
         <EarnedPaidChart months={query.data.months} />
@@ -115,6 +217,7 @@ export function AgentStatementPage({ id }: { id: string }) {
       <Panel flush>
         <DataTable
           title="Months"
+          subtitle="Click a month to inspect its entries below."
           label={`${agent.displayName}'s pay by month`}
           gridId="agent-statement"
           query={{
@@ -127,6 +230,8 @@ export function AgentStatementPage({ id }: { id: string }) {
           }}
           columns={columns}
           getRowId={(row) => row.month}
+          activeRowId={month}
+          onRowClick={(row) => setMonth(row.month)}
           enableColumnFilters={false}
           empty={<Empty title="No months" />}
         />
@@ -183,7 +288,13 @@ function EarnedPaidChart({ months }: { months: readonly MonthRow[] }) {
     [months],
   );
   if (months.every((m) => m.earnedCents === 0 && m.paidCents === 0 && m.clawbackCents === 0)) {
-    return <Empty title="Nothing earned or paid in these months" />;
+    return (
+      <Empty
+        illustration="no-chart-data"
+        size="compact"
+        title="Nothing earned or paid in these months"
+      />
+    );
   }
   return (
     <LazyChart
@@ -207,7 +318,16 @@ function Entries({ agentId, month }: { agentId: string; month: string }) {
         id: 'kind',
         header: 'Entry',
         accessorFn: (row) => humanize(row.kind),
-        meta: { hideable: false },
+        meta: {
+          hideable: false,
+          filterVariant: 'multiSelect',
+          filterOptions: [
+            ['Earned', 'Earned'],
+            ['Clawback', 'Clawback'],
+            ['Adjustment', 'Adjustment'],
+            ['Payment', 'Payment'],
+          ] as const,
+        },
         cell: ({ row }) => (
           <Tag tone={KIND_TONE[row.original.kind]}>{humanize(row.original.kind)}</Tag>
         ),
@@ -216,7 +336,7 @@ function Entries({ agentId, month }: { agentId: string; month: string }) {
         id: 'amount',
         header: 'Amount',
         accessorFn: (row) => row.amountCents,
-        meta: { numeric: true },
+        meta: { numeric: true, filterVariant: 'number' },
         cell: ({ row }) => <Money cents={row.original.amountCents} strong />,
       },
       {
@@ -281,8 +401,8 @@ function Entries({ agentId, month }: { agentId: string; month: string }) {
         onPaginationModeChange={paged.setPaginationMode}
         scrollResetKey={paged.scrollResetKey}
         columns={columns}
-        maxHeight="32rem"
-        empty={<Empty title="No entries in this month" />}
+        maxHeight="max-h-[32rem]"
+        empty={<Empty illustration="no-data" title="No entries in this month" />}
       />
     </Panel>
   );

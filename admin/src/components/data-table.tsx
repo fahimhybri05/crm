@@ -53,7 +53,7 @@ import { cn } from '@/lib/cn';
 import { formatNumber } from '@/lib/format';
 import type { Pages } from '@/lib/use-filters';
 import { Button } from './ui/button';
-import { Empty, ErrorNotice } from './ui/feedback';
+import { Empty, ErrorNotice, IllustratedMessage } from './ui/feedback';
 import { SelectField, type Option } from './ui/field';
 
 export type { TableDensity, ServerHeaderFilter };
@@ -150,6 +150,7 @@ interface Props<Row> {
   serverSort?: ServerSort;
   pageSize?: PageSizeControl;
   toolbarExtra?: ReactNode;
+  renderFooter?: (visibleRows: Row[]) => ReactNode;
   maxHeight?: string;
   onRowClick?: (row: Row) => void;
   activeRowId?: string;
@@ -246,6 +247,7 @@ export function DataTable<Row>({
   serverSort,
   pageSize,
   toolbarExtra,
+  renderFooter,
   maxHeight,
   onRowClick,
   activeRowId,
@@ -456,9 +458,19 @@ export function DataTable<Row>({
   if (error && !data) {
     return (
       <div
-        className={cn('p-6 text-center', fillHeight && 'flex flex-1 items-center justify-center')}
+        className={cn('flex items-center justify-center p-6', fillHeight && 'flex-1 overflow-auto')}
       >
-        <ErrorNotice error={error} onRetry={() => void refetch()} />
+        <IllustratedMessage
+          illustration="error"
+          title={`Could not load ${label.toLowerCase()}`}
+          description={error.message}
+          descriptionRole="alert"
+          actions={
+            <Button variant="primary" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -479,7 +491,6 @@ export function DataTable<Row>({
       className={cn(
         'relative',
         fillHeight && 'flex h-full min-h-0 flex-1 flex-col overflow-hidden',
-        isPlaceholderData && 'opacity-75 transition-opacity',
       )}
       aria-busy={isPlaceholderData || Boolean(isFetching)}
     >
@@ -683,159 +694,197 @@ export function DataTable<Row>({
         </div>
       )}
 
-      {totalOnPage === 0 ? (
-        <div
-          className={cn(
-            fillHeight && 'flex min-h-0 flex-1 items-center justify-center overflow-auto',
-          )}
-        >
-          {empty}
-        </div>
-      ) : visibleCount === 0 ? (
-        <div
-          className={cn(
-            fillHeight && 'flex min-h-0 flex-1 items-center justify-center overflow-auto',
-          )}
-        >
-          <Empty title="No rows match the table filters">
-            <Button variant="quiet" className="mt-2" onClick={resetClientFilters}>
-              Reset table filters
-            </Button>
-          </Empty>
-        </div>
-      ) : (
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          className={cn(
-            fillHeight
-              ? 'min-h-0 flex-1 overflow-auto'
-              : cn('overflow-x-auto', maxHeight && `${maxHeight} overflow-y-auto`),
-          )}
-        >
-          <table className="w-full border-collapse" aria-label={label}>
-            <thead className="sticky top-0 z-20 bg-surface-subtle shadow-[0_1px_0_var(--line)]">
-              {table.getHeaderGroups().map((group) => (
-                <tr key={group.id} className="h-10 border-b text-left text-[13px] text-ink">
-                  {group.headers.map((header) => {
-                    const { id, column } = header;
-                    const isPinnedRight =
-                      id === 'actions' || column.columnDef.meta?.pinned === 'right';
-                    const isNumeric = column.columnDef.meta?.numeric;
-                    const sorted = column.getIsSorted();
-                    const customWidth = columnSizing[id] !== undefined;
-                    return (
-                      <th
-                        key={id}
-                        scope="col"
-                        aria-sort={
-                          enableSorting && column.getCanSort()
-                            ? sorted === 'asc'
-                              ? 'ascending'
-                              : sorted === 'desc'
-                                ? 'descending'
-                                : 'none'
-                            : undefined
-                        }
-                        style={{
-                          ...(customWidth && { width: header.getSize() }),
-                          ...(column.columnDef.meta?.minWidth && {
-                            minWidth: column.columnDef.meta.minWidth,
-                          }),
-                        }}
-                        className={cn(
-                          'relative font-semibold whitespace-nowrap first:pl-5 last:pr-5',
-                          'after:absolute after:top-1/4 after:right-0 after:h-1/2 after:w-px after:bg-line last:after:hidden',
-                          density === 'compact' ? 'px-2.5' : 'px-3',
-                          isNumeric && 'text-right',
-                          isPinnedRight &&
-                            'sticky right-0 z-30 bg-surface-subtle shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
-                        )}
-                      >
-                        <ColumnHeader
-                          header={header}
-                          enableSorting={enableSorting}
-                          enableColumnFilters={enableColumnFilters}
-                        />
-                        {enableColumnResize && header.column.getCanResize() && !isPinnedRight && (
-                          <div
-                            role="separator"
-                            aria-orientation="vertical"
-                            aria-label={`Resize ${typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id} column`}
-                            onMouseDown={header.getResizeHandler()}
-                            onTouchStart={header.getResizeHandler()}
-                            onDoubleClick={() => header.column.resetSize()}
-                            className={cn(
-                              'absolute top-1.5 right-0 bottom-1.5 w-1.5 cursor-col-resize touch-none rounded-full select-none hover:bg-primary/50',
-                              header.column.getIsResizing() && 'bg-primary',
-                            )}
-                          />
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((row) => {
-                const isActive = Boolean(activeRowId && getRowId?.(row.original) === activeRowId);
-                return (
-                  <tr
-                    key={row.id}
-                    onClick={
-                      onRowClick
-                        ? (event) => {
-                            const target = event.target as HTMLElement | null;
-                            if (
-                              target?.closest(
-                                'a, button, input, select, textarea, label, [role="button"], [role="option"]',
-                              )
-                            ) {
-                              return;
-                            }
-                            onRowClick(row.original);
-                          }
-                        : undefined
-                    }
-                    className={cn(
-                      'group border-b transition-colors last:border-0 odd:bg-surface even:bg-surface-subtle/70 hover:bg-selected/35',
-                      onRowClick && 'cursor-pointer',
-                      isActive &&
-                        'bg-selected/50 shadow-[inset_3px_0_0_var(--primary)] hover:bg-selected/60',
-                    )}
-                  >
-                    {row.getVisibleCells().map(({ id, column, getContext }) => {
+      <div className={cn('relative', fillHeight && 'flex min-h-0 flex-1 flex-col overflow-hidden')}>
+        {totalOnPage === 0 ? (
+          <div
+            className={cn(
+              fillHeight && 'flex min-h-0 flex-1 items-center justify-center overflow-auto',
+            )}
+          >
+            {empty}
+          </div>
+        ) : visibleCount === 0 ? (
+          <div
+            className={cn(
+              fillHeight && 'flex min-h-0 flex-1 items-center justify-center overflow-auto',
+            )}
+          >
+            <Empty
+              illustration="no-filter-results"
+              title="No rows match the table filters"
+              description="Try adjusting or clearing your search or column filters."
+              actions={
+                <Button variant="secondary" onClick={resetClientFilters}>
+                  Reset table filters
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className={cn(
+              fillHeight
+                ? 'min-h-0 flex-1 overflow-auto'
+                : cn('overflow-x-auto', maxHeight && `${maxHeight} overflow-y-auto`),
+            )}
+          >
+            <table className="w-full border-collapse" aria-label={label}>
+              <thead className="sticky top-0 z-20 bg-surface-subtle shadow-[0_1px_0_var(--line)]">
+                {table.getHeaderGroups().map((group) => (
+                  <tr key={group.id} className="h-10 border-b text-left text-[13px] text-ink">
+                    {group.headers.map((header) => {
+                      const { id, column } = header;
                       const isPinnedRight =
-                        column.id === 'actions' || column.columnDef.meta?.pinned === 'right';
+                        id === 'actions' || column.columnDef.meta?.pinned === 'right';
+                      const isNumeric = column.columnDef.meta?.numeric;
+                      const sorted = column.getIsSorted();
+                      const customWidth = columnSizing[id] !== undefined;
                       return (
-                        <td
+                        <th
                           key={id}
+                          scope="col"
+                          aria-sort={
+                            enableSorting && column.getCanSort()
+                              ? sorted === 'asc'
+                                ? 'ascending'
+                                : sorted === 'desc'
+                                  ? 'descending'
+                                  : 'none'
+                              : undefined
+                          }
+                          style={{
+                            ...(customWidth && { width: header.getSize() }),
+                            ...(column.columnDef.meta?.minWidth && {
+                              minWidth: column.columnDef.meta.minWidth,
+                            }),
+                          }}
                           className={cn(
-                            'align-middle first:pl-5 last:pr-5',
-                            cellClass,
-                            column.columnDef.meta?.numeric && 'text-right',
+                            'relative font-semibold whitespace-nowrap first:pl-5 last:pr-5',
+                            'after:absolute after:top-1/4 after:right-0 after:h-1/2 after:w-px after:bg-line last:after:hidden',
+                            density === 'compact' ? 'px-2.5' : 'px-3',
+                            isNumeric && 'text-right',
                             isPinnedRight &&
-                              'sticky right-0 z-10 bg-surface shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] group-even:bg-surface-subtle group-hover:bg-selected dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
+                              'sticky right-0 z-30 bg-surface-subtle shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
                           )}
                         >
-                          {flexRender(column.columnDef.cell, getContext())}
-                        </td>
+                          <ColumnHeader
+                            header={header}
+                            enableSorting={enableSorting}
+                            enableColumnFilters={enableColumnFilters}
+                          />
+                          {enableColumnResize && header.column.getCanResize() && !isPinnedRight && (
+                            <div
+                              role="separator"
+                              aria-orientation="vertical"
+                              aria-label={`Resize ${typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id} column`}
+                              onMouseDown={header.getResizeHandler()}
+                              onTouchStart={header.getResizeHandler()}
+                              onDoubleClick={() => header.column.resetSize()}
+                              className={cn(
+                                'absolute top-1.5 right-0 bottom-1.5 w-1.5 cursor-col-resize touch-none rounded-full select-none hover:bg-primary/50',
+                                header.column.getIsResizing() && 'bg-primary',
+                              )}
+                            />
+                          )}
+                        </th>
                       );
                     })}
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {infinite?.isFetchingNextPage && (
-            <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center py-1">
-              <div className="inline-flex items-center gap-2 rounded-full border bg-raised px-3.5 py-1.5 text-xs font-medium text-ink shadow-md">
-                <LoaderCircle className="size-3.5 animate-spin text-primary" aria-hidden />
-                Loading more rows…
+                ))}
+              </thead>
+              <tbody>
+                {table.getRowModel().rows.map((row) => {
+                  const isActive = Boolean(activeRowId && getRowId?.(row.original) === activeRowId);
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={
+                        onRowClick
+                          ? (event) => {
+                              const target = event.target as HTMLElement | null;
+                              if (!target || !event.currentTarget.contains(target)) return;
+                              if (
+                                target.closest(
+                                  'a, button, input, select, textarea, label, [role="button"], [role="option"]',
+                                )
+                              ) {
+                                return;
+                              }
+                              onRowClick(row.original);
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        'group border-b transition-colors last:border-0 odd:bg-surface even:bg-surface-subtle/70 hover:bg-selected/35',
+                        onRowClick && 'cursor-pointer',
+                        isActive &&
+                          'bg-selected/50 shadow-[inset_3px_0_0_var(--primary)] hover:bg-selected/60',
+                      )}
+                    >
+                      {row.getVisibleCells().map(({ id, column, getContext }) => {
+                        const isPinnedRight =
+                          column.id === 'actions' || column.columnDef.meta?.pinned === 'right';
+                        return (
+                          <td
+                            key={id}
+                            className={cn(
+                              'align-middle first:pl-5 last:pr-5',
+                              cellClass,
+                              column.columnDef.meta?.numeric && 'text-right',
+                              isPinnedRight &&
+                                'sticky right-0 z-10 bg-surface shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)] group-even:bg-surface-subtle group-hover:bg-selected dark:shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.35)]',
+                            )}
+                          >
+                            {flexRender(column.columnDef.cell, getContext())}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {infinite?.isFetchingNextPage && (
+              <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center py-1">
+                <div className="inline-flex items-center gap-2 rounded-full border bg-raised px-3.5 py-1.5 text-xs font-medium text-ink shadow-md">
+                  <LoaderCircle className="size-3.5 animate-spin text-primary" aria-hidden />
+                  Loading more rows…
+                </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {isPlaceholderData && !infinite?.isFetchingNextPage && (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-surface/55 p-4 backdrop-blur-[1px]"
+          >
+            <div className="inline-flex items-center gap-2.5 rounded-xl border bg-raised/95 px-4 py-2.5 text-sm font-medium text-ink shadow-md">
+              <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden />
+              <span>Loading {label.toLowerCase()}…</span>
             </div>
-          )}
+          </div>
+        )}
+
+        {isFetching && !isPlaceholderData && !infinite?.isFetchingNextPage && (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-x-0 top-12 z-30 flex justify-center"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border bg-raised/95 px-3 py-1 text-xs font-medium text-ink shadow-md">
+              <LoaderCircle className="size-3.5 animate-spin text-primary" aria-hidden />
+              <span>Updating…</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {renderFooter && visibleCount > 0 && (
+        <div className="shrink-0 border-t bg-surface-subtle/80 px-5 py-2 text-xs">
+          {renderFooter(table.getRowModel().rows.map((row) => row.original))}
         </div>
       )}
 

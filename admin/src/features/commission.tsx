@@ -382,9 +382,18 @@ export function CommissionPage() {
           }}
           empty={
             isFiltered ? (
-              <Empty title="No orders match these filters">Remove a filter to see more.</Empty>
+              <Empty
+                illustration="no-filter-results"
+                title="No orders match these filters"
+                description="Remove a filter to see more."
+                actions={
+                  <Button variant="secondary" onClick={clearAll}>
+                    Clear filters
+                  </Button>
+                }
+              />
             ) : (
-              <Empty title={empty} />
+              <Empty illustration="all-clear" title={empty} />
             )
           }
         />

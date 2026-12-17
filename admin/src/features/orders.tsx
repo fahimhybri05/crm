@@ -407,11 +407,22 @@ export function OrdersPage() {
           }}
           empty={
             isFiltered ? (
-              <Empty title="No orders match these filters">Remove a filter to see more.</Empty>
+              <Empty
+                illustration="no-filter-results"
+                title="No orders match these filters"
+                description="Remove a filter to see more."
+                actions={
+                  <Button variant="secondary" onClick={clearAll}>
+                    Clear filters
+                  </Button>
+                }
+              />
             ) : (
-              <Empty title="No orders yet">
-                Create the first order, or import a monthly CSV file.
-              </Empty>
+              <Empty
+                illustration="no-data"
+                title="No orders yet"
+                description="Create the first order, or import a monthly CSV file."
+              />
             )
           }
         />

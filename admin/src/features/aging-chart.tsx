@@ -71,7 +71,14 @@ export function AgingChart() {
   if (error) return <ErrorNotice error={error} onRetry={() => void refetch()} />;
   if (total === undefined) return <Loading />;
   if (total === 0) {
-    return <Empty title="All commission has arrived">No order is missing or disputed.</Empty>;
+    return (
+      <Empty
+        illustration="all-clear"
+        size="compact"
+        title="All commission has arrived"
+        description="No order is missing or disputed."
+      />
+    );
   }
   return (
     <LazyChart
