@@ -3,6 +3,7 @@ import {
   cents,
   commissionStatus,
   dateOnly,
+  orderType,
   id,
   idParams,
   named,
@@ -59,6 +60,9 @@ const orderSummary = z.object({
   serviceStatus: serviceStatus.describe("The stage of the order's status"),
   status: orderStatusRef,
   commissionStatus,
+  orderType: orderType
+    .nullable()
+    .describe('null only on orders saved before order types, until the worker infers one'),
   isRenewal: z.boolean(),
   provider: z.string(),
   orderNumber: z.string().nullable(),
@@ -119,6 +123,7 @@ export const orderFilters = z.object({
   serviceStatus: serviceStatus.optional(),
   statusId: id.optional(),
   commissionStatus: commissionStatus.optional(),
+  orderType: orderType.optional(),
   agentId: id.optional(),
   sourceId: id.optional(),
   assignedEmployeeId: id.optional(),
@@ -195,7 +200,8 @@ export const orders = {
     notes: [
       'Send either "customerId" or "customer".',
       'A booked order needs the contact details set in the current policy. A draft does not.',
-      'A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise.',
+      'A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise. With the permission "orders.override", "duplicateReason" saves it anyway: the reason is audited and stored on the R7 exception, which stays open for review. When the policy already allows second orders, the reason is still stored; when the policy blocks them, the order is refused with or without a reason.',
+      'Without "orderType", the type is inferred: a business customer is "business", an order of 5G products only is "5g", anything else "residential".',
       'If "portalLogin" belongs to another agent, the order is saved and an exception asks an admin to decide the credit.',
       'A user whose login belongs to an agent always creates orders for that agent and may leave out "agentId".',
       '"assignedEmployeeId" needs the permission "orders.assign". A user who sees only assigned orders is assigned the new order.',
@@ -210,8 +216,11 @@ export const orders = {
         address: addressInput.nullish(),
         accountNumber: text(50).nullish(),
         orderNumber: text(50).nullish(),
+        orderType: orderType.optional(),
         saleDate: dateOnly,
-        installDate: dateOnly.nullish(),
+        installDate: dateOnly
+          .nullish()
+          .describe('The admin suggests the sale date plus the policy offset for the order type'),
         agentId: id.optional(),
         sourceId: id,
         assignedEmployeeId: id.nullish(),
@@ -222,6 +231,9 @@ export const orders = {
         portalLogin: text(191).nullish(),
         relatedOrderId: id.nullish(),
         linkType: z.enum(['renewal', 'add_on']).nullish(),
+        duplicateReason: text(1000)
+          .nullish()
+          .describe('Why a second, unlinked order on the same account is saved anyway'),
         lines: z
           .array(
             z.object({
@@ -302,6 +314,7 @@ export const orders = {
         agentId: id,
         confirmAgent: z.literal(true),
         sourceId: id,
+        orderType,
         assignedEmployeeId: id.nullable(),
         isRenewal: z.boolean(),
         relatedOrderId: id.nullable(),
@@ -312,6 +325,98 @@ export const orders = {
     response: orderDetail,
     errors: ['not_found', 'duplicate_account', 'invalid_reference', 'forbidden'],
     example: { body: { installDate: '2027-01-12' } },
+  }),
+  counts: endpoint({
+    method: 'GET',
+    path: '/orders/counts',
+    tag: 'orders',
+    summary: 'Count the orders that match the list filters',
+    notes: [
+      'Takes the same filters as GET /orders. Counts by the meaning of each status: "open" waits for an install, "installed" earns commission, "cancelled" ended before or after the install.',
+    ],
+    permission: 'orders.view',
+    query: orderFilters,
+    response: z.object({
+      total: z.int(),
+      open: z.int(),
+      installed: z.int(),
+      cancelled: z.int(),
+    }),
+  }),
+  installBoard: endpoint({
+    method: 'GET',
+    path: '/orders/install-board',
+    tag: 'orders',
+    summary: 'Open orders to install in a date range, and those past due',
+    notes: [
+      'Lists orders whose status is open (booked or scheduled) and whose install date falls in the range, sorted by install date.',
+      '"pastDue" lists open orders whose install date is before the business today, oldest first, up to 200.',
+      'The range is at most 31 days.',
+    ],
+    permission: 'orders.view',
+    query: z
+      .object({ from: dateOnly, to: dateOnly })
+      .refine(({ from, to }) => from <= to, { message: 'from must not be after to', path: ['to'] })
+      .refine(({ from, to }) => Date.parse(to) - Date.parse(from) <= 30 * 86_400_000, {
+        message: 'The range is at most 31 days',
+        path: ['to'],
+      }),
+    response: z.object({
+      today: dateOnly.describe('The business today'),
+      items: z.array(orderSummary).describe('Up to 2,000 orders'),
+      total: z.int().describe('Every matching order, also those beyond the 2,000 listed'),
+      pastDue: z.array(orderSummary),
+      pastDueTotal: z.int().describe('Every past-due order, also those beyond the 200 listed'),
+    }),
+  }),
+  bulk: endpoint({
+    method: 'POST',
+    path: '/orders/bulk',
+    tag: 'orders',
+    summary: 'Change many orders at once',
+    notes: [
+      'Each order is changed in its own transaction, with the same checks and audit entry as the single-order endpoint, so one failure does not undo the others.',
+      '"status" needs "orders.transition", "installDate" needs "orders.edit", and "assign" needs "orders.assign". An order the user cannot see is reported as "not_found".',
+      'Repeating a request with the same Idempotency-Key and body returns the first answer and changes nothing; the same key with another body is refused.',
+      'The result lists every order with "ok", or the error code it met.',
+    ],
+    permission: 'orders.view',
+    idempotent: true,
+    body: z.object({
+      orderIds: z.array(id).min(1).max(200),
+      change: z.discriminatedUnion('kind', [
+        z.object({
+          kind: z.literal('status'),
+          toStatusId: id,
+          installDate: dateOnly.optional(),
+          reason: text(2000).optional(),
+        }),
+        z.object({ kind: z.literal('installDate'), installDate: dateOnly.nullable() }),
+        z.object({ kind: z.literal('assign'), assignedEmployeeId: id.nullable() }),
+      ]),
+    }),
+    response: z.object({
+      succeeded: z.int(),
+      failed: z.int(),
+      results: z.array(
+        z.object({
+          orderId: id,
+          ok: z.boolean(),
+          code: z
+            .string()
+            .nullable()
+            .describe('The error code, as the single-order endpoint gives it'),
+          message: z.string().nullable(),
+        }),
+      ),
+    }),
+    errors: ['forbidden', 'idempotency_key_reused', 'request_in_progress'],
+    example: {
+      body: {
+        orderIds: ['01900000-0000-7000-8000-000000000001'],
+        change: { kind: 'installDate', installDate: '2027-01-12' },
+      },
+    },
   }),
   transition: endpoint({
     method: 'POST',

@@ -28,6 +28,15 @@ export const businessPolicySchema = z.strictObject({
       clawback: z.enum(['deduct', 'keep']),
     })
     .default({ clawback: 'deduct' }),
+  /** Days from sale to the default install date, per order type (spec §5.5). */
+  installOffsetDays: z
+    .strictObject({
+      residential: z.int().min(0).max(365),
+      business: z.int().min(0).max(365),
+      mobile: z.int().min(0).max(365),
+      '5g': z.int().min(0).max(365),
+    })
+    .default({ residential: 3, business: 7, mobile: 0, '5g': 0 }),
 });
 
 export type BusinessPolicy = z.infer<typeof businessPolicySchema>;
@@ -54,4 +63,5 @@ export const INITIAL_POLICY: BusinessPolicy = {
     RENEW: { commission: 'not_due', isRenewal: true, confirmed: false },
   },
   agentCommission: { clawback: 'deduct' },
+  installOffsetDays: { residential: 3, business: 7, mobile: 0, '5g': 0 },
 };

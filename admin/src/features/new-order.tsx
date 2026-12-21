@@ -2,14 +2,15 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { api } from '@crm/contracts';
-import { PROVINCES } from '@crm/domain';
+import { defaultInstallDate, inferOrderType, PROVINCES, type OrderType } from '@crm/domain';
 import { Plus, Trash2 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   useFieldArray,
   useForm,
   useWatch,
+  type Control,
   type FieldPath,
   type UseFormRegister,
 } from 'react-hook-form';
@@ -21,6 +22,7 @@ import { ErrorNotice, Notice } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { ApiProblem, useAction, useApi } from '@/lib/api';
 import { formatDate } from '@/lib/format';
+import { ORDER_TYPE_OPTIONS, orderTypeLabel } from './order-board-tools';
 import { useAssignableOptions, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 
@@ -46,7 +48,7 @@ export function NewOrderPage() {
     { enabled: customerId !== null },
   );
   // Fields that are not shown are not sent: the address is optional as a whole.
-  const { control, register, setError, getFieldState, formState, handleSubmit } = useForm<
+  const { control, register, setError, setValue, getFieldState, formState, handleSubmit } = useForm<
     Values,
     unknown,
     z.output<typeof schema>
@@ -61,10 +63,11 @@ export function NewOrderPage() {
     },
   });
   const lines = useFieldArray({ control, name: 'lines' });
-  const [customerType, accountNumber, relatedOrderId] = useWatch({
+  const [customerType, accountNumber, relatedOrderId, installDate] = useWatch({
     control,
-    name: ['customer.type', 'accountNumber', 'relatedOrderId'],
+    name: ['customer.type', 'accountNumber', 'relatedOrderId', 'installDate'],
   });
+  const suggestion = useInstallSuggestion(control, knownCustomer.data?.type);
   const create = useAction(api.orders.create, ['orders', 'customers', 'exceptions'], (order) => {
     toast.success('Order created');
     router.push(`/orders/${order.id}`);
@@ -172,9 +175,37 @@ export function NewOrderPage() {
               ]}
               {...register('status')}
             />
+            <SelectField
+              empty="Work it out from the customer and products"
+              options={ORDER_TYPE_OPTIONS}
+              {...text('orderType', 'Order type')}
+            />
             <div className="grid grid-cols-2 gap-4">
               <TextField type="date" {...text('saleDate', 'Sale date')} />
-              <TextField type="date" {...text('installDate', 'Install date')} />
+              <TextField
+                type="date"
+                {...text('installDate', 'Install date')}
+                hint={
+                  suggestion &&
+                  (suggestion.date === installDate ? (
+                    `Usual for ${orderTypeLabel(suggestion.type).toLowerCase()} orders.`
+                  ) : (
+                    <button
+                      type="button"
+                      className="text-left text-primary underline-offset-2 hover:underline"
+                      onClick={() =>
+                        setValue('installDate', suggestion.date, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                    >
+                      Use {formatDate(suggestion.date)}, usual for{' '}
+                      {orderTypeLabel(suggestion.type).toLowerCase()} orders
+                    </button>
+                  ))
+                }
+              />
             </div>
             <TextField placeholder="099-1234-5678" {...text('accountNumber', 'Account number')} />
             <TextField
@@ -261,6 +292,7 @@ export function NewOrderPage() {
             accountNumber={accountNumber}
             isChosen={Boolean(relatedOrderId)}
             linkError={error('linkType')}
+            canOverride={can('orders.override')}
             register={register}
           />
         )}
@@ -283,11 +315,13 @@ function LinkOrder({
   accountNumber,
   isChosen,
   linkError,
+  canOverride,
   register,
 }: {
   accountNumber: string;
   isChosen: boolean;
   linkError: string | undefined;
+  canOverride: boolean;
   register: UseFormRegister<Values>;
 }) {
   const { data } = useApi(api.orders.list, { query: { search: accountNumber.trim() } });
@@ -322,7 +356,49 @@ function LinkOrder({
             />
           )}
         </div>
+        {canOverride && !isChosen && (
+          <TextArea
+            label="Or save it as a separate order, because"
+            hint="The reason is kept in the audit log, and the order is listed under Problems for a second look."
+            maxLength={1000}
+            {...register('duplicateReason', blankToUndefined)}
+          />
+        )}
       </div>
     </Panel>
   );
+}
+
+/**
+ * The install date the business rules suggest: the sale date plus the days set for the order type.
+ * Without a chosen type it uses the same guess as the server. Null until the rules have loaded.
+ */
+function useInstallSuggestion(
+  control: Control<Values>,
+  knownCustomerType: 'person' | 'business' | undefined,
+): { date: string; type: OrderType } | null {
+  const [saleDate, chosenType, customerType, lines] = useWatch({
+    control,
+    name: ['saleDate', 'orderType', 'customer.type', 'lines'],
+  });
+  const policies = useApi(api.policies.list, {}, { staleTime: 5 * 60_000 });
+  const products = useApi(api.reference.products, {}, { staleTime: 5 * 60_000 });
+  const categories = useMemo(() => {
+    const byId = new Map((products.data?.items ?? []).map((item) => [item.id, item.category]));
+    return (lines ?? []).flatMap((line) => {
+      const category = line?.productId ? byId.get(line.productId) : undefined;
+      return category ? [category] : [];
+    });
+  }, [lines, products.data]);
+  const policy = policies.data?.items.find(
+    (version) => version.version === policies.data?.currentVersion,
+  );
+  if (!policy || !saleDate || !/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return null;
+  const type: OrderType =
+    chosenType ??
+    inferOrderType({
+      customerType: knownCustomerType ?? customerType ?? 'person',
+      productCategories: categories,
+    });
+  return { date: defaultInstallDate(saleDate, type, policy.config), type };
 }

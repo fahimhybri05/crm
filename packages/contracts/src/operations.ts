@@ -16,6 +16,32 @@ import {
 import { endpoint } from './endpoint.js';
 import { orderFilters } from './orders.js';
 
+/** Columns of the orders CSV, in their default order, with their headings. */
+export const ORDER_EXPORT_COLUMNS = {
+  orderId: 'Order ID',
+  saleDate: 'Sale date',
+  installDate: 'Install date',
+  customer: 'Customer',
+  customerType: 'Customer type',
+  orderType: 'Order type',
+  accountNumber: 'Account number',
+  orderNumber: 'Order number',
+  province: 'Province',
+  products: 'Products',
+  agent: 'Agent',
+  source: 'Source',
+  status: 'Status',
+  serviceStatus: 'Service status',
+  commissionStatus: 'Commission status',
+  renewal: 'Renewal',
+  openExceptions: 'Open exceptions',
+} as const;
+export type OrderExportColumn = keyof typeof ORDER_EXPORT_COLUMNS;
+const ORDER_EXPORT_COLUMN_KEYS = Object.keys(ORDER_EXPORT_COLUMNS) as [
+  OrderExportColumn,
+  ...OrderExportColumn[],
+];
+
 const exceptionStatus = z.enum(['open', 'in_progress', 'resolved', 'ignored']);
 const severity = z.enum(['info', 'warning', 'error']);
 const exceptionSchema = z.object({
@@ -354,10 +380,19 @@ export const reports = {
     summary: 'Download orders as CSV',
     notes: [
       'Accepts the same filters as GET /orders and returns up to 50,000 rows.',
+      '"columns" picks the columns and their order, as comma-separated keys of ORDER_EXPORT_COLUMNS; without it, every column is included.',
       'It does not include phone numbers, email addresses or street addresses. Each download is audited.',
     ],
     permission: 'reports.export',
-    query: orderFilters,
+    query: orderFilters.extend({
+      columns: z
+        .string()
+        .max(1000)
+        .transform((value) => value.split(',').map((key) => key.trim()))
+        .pipe(z.array(z.enum(ORDER_EXPORT_COLUMN_KEYS)).min(1))
+        .optional()
+        .describe('Comma-separated column keys, for example "saleDate,customer,status"'),
+    }),
     response: 'csv',
     rateLimit: 10,
   }),

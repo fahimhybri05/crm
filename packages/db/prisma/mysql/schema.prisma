@@ -21,6 +21,16 @@ enum ServiceStatus {
   @@map("service_status")
 }
 
+/// What was sold (spec §5.1). The API spells five_g as "5g".
+enum OrderType {
+  residential
+  business
+  mobile
+  five_g      @map("5g")
+
+  @@map("order_type")
+}
+
 enum StatusTone {
   neutral
   good
@@ -171,6 +181,7 @@ model User {
   agentId        String?     @unique @map("agent_id") @db.Char(36)
   agent          Agent?      @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   access         UserAccess?
+  savedViews     SavedView[]
   assignedOrders Order[]     @relation("AssignedEmployee")
 
   @@map("users")
@@ -333,6 +344,45 @@ model OrderStatusTransition {
   @@map("order_status_transitions")
 }
 
+/// A user's saved filters for a list page (spec §5.4).
+/// The stored answer to a request sent with an Idempotency-Key whose effects have no event row of
+/// their own, such as a bulk change. A retry with the same key and body gets this answer back.
+model IdempotentRequest {
+  id          String    @id @default(uuid(7)) @db.Char(36)
+  /// "<operation>:<user id>:<Idempotency-Key>".
+  key         String    @unique @db.VarChar(191)
+  /// SHA-256 of the request body, so the key cannot be reused for another request.
+  requestHash String    @map("request_hash") @db.Char(64)
+  /// Null while the request runs.
+  response    Json?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime? @map("deleted_at") @db.DateTime(3)
+  createdById String    @map("created_by") @db.Char(36)
+  version     Int       @default(1)
+
+  @@map("idempotent_requests")
+}
+
+model SavedView {
+  id          String    @id @default(uuid(7)) @db.Char(36)
+  userId      String    @map("user_id") @db.Char(36)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The list it belongs to, for example "orders".
+  page        String    @db.VarChar(50)
+  name        String    @db.VarChar(100)
+  /// The list's URL query string, without personal data (search text is never saved).
+  query       String    @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime? @map("deleted_at") @db.DateTime(3)
+  createdById String    @map("created_by") @db.Char(36)
+  version     Int       @default(1)
+
+  @@index([userId, page])
+  @@map("saved_views")
+}
+
 model LeadSource {
   id          String    @id @default(uuid(7)) @db.Char(36)
   code        String    @unique
@@ -466,6 +516,8 @@ model Order {
   installDate        DateTime?        @map("install_date") @db.Date
   /// Projection of the latest service event.
   serviceStatus      ServiceStatus    @default(draft) @map("service_status")
+  /// Null only on orders saved before order types, until the worker infers one.
+  orderType          OrderType?       @map("order_type")
   /// The configurable status. Null only on orders the status backfill has not reached yet.
   statusId           String?          @map("status_id") @db.Char(36)
   status             OrderStatus?     @relation(fields: [statusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -504,6 +556,7 @@ model Order {
   @@index([provider, orderNumber])
   @@index([serviceStatus, installDate])
   @@index([statusId, installDate])
+  @@index([orderType])
   @@index([commissionStatus, installDate])
   @@map("orders")
 }

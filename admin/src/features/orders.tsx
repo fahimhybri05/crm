@@ -1,11 +1,11 @@
 'use client';
 
-import { api, orderFilters, toHttpRequest } from '@crm/contracts';
-import { Download, Plus } from 'lucide-react';
+import { api, orderFilters } from '@crm/contracts';
+import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import type { z } from 'zod';
-import { DataTable } from '@/components/data-table';
+import { DataTable, type GridSelection } from '@/components/data-table';
 import type { FilterChipItem } from '@/components/filter-bar';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
@@ -16,9 +16,18 @@ import { useAssignableOptions, useOrderStatuses, useReferenceOptions } from '@/l
 import { useSession } from '@/lib/session';
 import { useDebouncedValue } from '@/lib/use-debounce';
 import { useFilters } from '@/lib/use-filters';
+import {
+  BulkOrdersDialog,
+  ExportOrders,
+  ORDER_TYPE_OPTIONS,
+  OrderCounts,
+  orderTypeLabel,
+  SavedViews,
+} from './order-board-tools';
 import { OrderQuickLook } from './order-quick-look';
 import {
   buildOrderColumns,
+  type OrderRow,
   ORDER_COMMISSION_OPTIONS,
   ORDER_PROVINCE_OPTIONS,
   ORDER_SERVICE_OPTIONS,
@@ -27,6 +36,7 @@ import {
 const FILTER_PARAMS = [
   'serviceStatus',
   'statusId',
+  'orderType',
   'commissionStatus',
   'agentId',
   'assignedEmployeeId',
@@ -57,6 +67,8 @@ export function OrdersPage() {
   // A search can hold a customer's name, so it stays out of the address.
   const [search, setSearch] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkRows, setBulkRows] = useState<OrderRow[] | null>(null);
   const text = useDebouncedValue(search.trim(), 250);
 
   const rawFilterValues = useMemo(
@@ -130,6 +142,10 @@ export function OrdersPage() {
             onChange: (assignedEmployeeId: string) => set({ assignedEmployeeId }),
           },
         }),
+        orderType: {
+          value: values.orderType ?? '',
+          onChange: (orderType) => set({ orderType }),
+        },
         province: {
           value: values.province ?? '',
           onChange: (province) => set({ province }),
@@ -166,6 +182,16 @@ export function OrdersPage() {
             label: 'Status',
             value: lookupLabel(statuses.options, values.statusId),
             onClear: () => set({ statusId: '' }),
+          },
+        ]
+      : []),
+    ...(values.orderType
+      ? [
+          {
+            key: 'orderType',
+            label: 'Type',
+            value: orderTypeLabel(values.orderType),
+            onClear: () => set({ orderType: '' }),
           },
         ]
       : []),
@@ -282,6 +308,27 @@ export function OrdersPage() {
   ];
 
   const isFiltered = Object.keys(filters).length > 0;
+  // Saved views hold what is in the address: the filters and the sort, never the search text.
+  const viewQuery = new URLSearchParams(
+    ALL_URL_KEYS.flatMap((name) => (values[name] ? [[name, values[name]]] : [])),
+  ).toString();
+  const applyView = (query: string) => {
+    const next = new URLSearchParams(query);
+    set(Object.fromEntries(ALL_URL_KEYS.map((name) => [name, next.get(name) ?? ''])));
+  };
+  const changesMany = can('orders.transition') || can('orders.edit') || can('orders.assign');
+  const selection: GridSelection<OrderRow> | undefined = changesMany
+    ? {
+        selectedIds,
+        onChange: setSelectedIds,
+        rowLabel: (order) => order.customer.name || 'order without a name',
+        renderBulkBar: (rows) => (
+          <Button variant="primary" className="h-8 px-3 text-xs" onClick={() => setBulkRows(rows)}>
+            Change selected
+          </Button>
+        ),
+      }
+    : undefined;
   const clearAll = () => {
     setSearch('');
     set(Object.fromEntries(FILTER_PARAMS.map((name) => [name, ''])));
@@ -293,7 +340,7 @@ export function OrdersPage() {
         <DataTable
           title="Orders"
           titleAs="h1"
-          subtitle="Track every sale from booking to installation and commission payout."
+          subtitle={<OrderCounts filters={filters} />}
           label="Orders"
           gridId="orders"
           fillHeight
@@ -305,6 +352,7 @@ export function OrdersPage() {
           onPaginationModeChange={paged.setPaginationMode}
           scrollResetKey={paged.scrollResetKey}
           getRowId={(order) => order.id}
+          selection={selection}
           activeRowId={previewId ?? undefined}
           onRowClick={(order) => setPreviewId(order.id)}
           search={{
@@ -315,16 +363,8 @@ export function OrdersPage() {
           }}
           toolbarExtra={
             <>
-              {can('reports.export') && (
-                <Button asChild className="h-8 px-2.5 text-xs">
-                  <a
-                    href={`/api/v1${toHttpRequest(api.reports.exportOrders, { query: filters }).url}`}
-                  >
-                    <Download aria-hidden />
-                    Download CSV
-                  </a>
-                </Button>
-              )}
+              <SavedViews page="orders" query={viewQuery} onApply={applyView} />
+              {can('reports.export') && <ExportOrders filters={filters} />}
               {can('orders.create') && (
                 <Button asChild variant="primary" className="h-8 px-2.5 text-xs">
                   <Link href="/orders/new">
@@ -354,6 +394,13 @@ export function OrdersPage() {
                     options={statuses.options}
                     value={values.statusId ?? ''}
                     onChange={(event) => set({ statusId: event.target.value })}
+                  />
+                  <SelectField
+                    label="Order type"
+                    empty="Any type"
+                    options={ORDER_TYPE_OPTIONS}
+                    value={values.orderType ?? ''}
+                    onChange={(event) => set({ orderType: event.target.value })}
                   />
                   <SelectField
                     label="Commission"
@@ -478,6 +525,15 @@ export function OrdersPage() {
         />
       </Panel>
       <OrderQuickLook orderId={previewId} onClose={() => setPreviewId(null)} />
+      <BulkOrdersDialog
+        orders={bulkRows ?? []}
+        open={bulkRows !== null}
+        onClose={() => setBulkRows(null)}
+        onDone={() => {
+          setBulkRows(null);
+          setSelectedIds(new Set());
+        }}
+      />
     </ViewportPage>
   );
 }

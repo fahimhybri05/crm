@@ -16,6 +16,10 @@ export const ERROR_CODES = {
   already_exists: [409, 'A record with the same unique value exists.'],
   duplicate_account: [409, 'Another order uses this account. Link them as a renewal or add-on.'],
   idempotency_key_reused: [409, 'The Idempotency-Key was already used for a different request.'],
+  request_in_progress: [
+    409,
+    'A request with this Idempotency-Key is still running. Retry shortly.',
+  ],
   import_already_uploaded: [409, 'The same file was already imported.'],
   import_not_ready: [409, 'The import is not in a state that allows this action.'],
   import_unconfirmed: [409, 'The import uses business meanings that are not confirmed yet.'],

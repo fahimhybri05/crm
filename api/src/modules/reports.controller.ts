@@ -1,4 +1,10 @@
-import { api, type RequestOf, type ResponseOf } from '@crm/contracts';
+import {
+  api,
+  ORDER_EXPORT_COLUMNS,
+  type OrderExportColumn,
+  type RequestOf,
+  type ResponseOf,
+} from '@crm/contracts';
 import type { Prisma, PrismaClient } from '@crm/db';
 import { daysBetween } from '@crm/domain';
 import { Controller, Inject, Res } from '@nestjs/common';
@@ -49,24 +55,26 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? upper : ((sorted[middle - 1] ?? 0) + upper) / 2;
 }
 
-const EXPORT_COLUMNS: Readonly<Record<string, (order: OrderSummary) => unknown>> = {
-  'Order ID': (o) => o.id,
-  'Sale date': (o) => o.saleDate,
-  'Install date': (o) => o.installDate,
-  Customer: (o) => o.customer.name,
-  'Customer type': (o) => o.customer.type,
-  'Account number': (o) => o.accountNumber,
-  'Order number': (o) => o.orderNumber,
-  Province: (o) => o.province,
-  Products: (o) => o.products.map((product) => product.name).join(', '),
-  Agent: (o) => o.agent.code,
-  Source: (o) => o.source.name,
-  Status: (o) => o.status.name,
-  'Service status': (o) => o.serviceStatus,
-  'Commission status': (o) => o.commissionStatus,
-  Renewal: (o) => (o.isRenewal ? 'yes' : 'no'),
-  'Open exceptions': (o) => o.openExceptions,
+const EXPORT_COLUMNS: Readonly<Record<OrderExportColumn, (order: OrderSummary) => unknown>> = {
+  orderId: (o) => o.id,
+  saleDate: (o) => o.saleDate,
+  installDate: (o) => o.installDate,
+  customer: (o) => o.customer.name,
+  customerType: (o) => o.customer.type,
+  orderType: (o) => o.orderType,
+  accountNumber: (o) => o.accountNumber,
+  orderNumber: (o) => o.orderNumber,
+  province: (o) => o.province,
+  products: (o) => o.products.map((product) => product.name).join(', '),
+  agent: (o) => o.agent.code,
+  source: (o) => o.source.name,
+  status: (o) => o.status.name,
+  serviceStatus: (o) => o.serviceStatus,
+  commissionStatus: (o) => o.commissionStatus,
+  renewal: (o) => (o.isRenewal ? 'yes' : 'no'),
+  openExceptions: (o) => o.openExceptions,
 };
+const ALL_COLUMNS = Object.keys(EXPORT_COLUMNS) as OrderExportColumn[];
 
 @Controller()
 export class ReportsController {
@@ -290,26 +298,32 @@ export class ReportsController {
     @CurrentActor() actor: Actor,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<string> {
-    const parts = [stringify([Object.keys(EXPORT_COLUMNS)], { bom: true })];
+    const { columns = ALL_COLUMNS, ...filters } = query;
+    const parts = [
+      stringify([columns.map((column) => ORDER_EXPORT_COLUMNS[column])], { bom: true }),
+    ];
     let total = 0;
     let after: string | undefined;
     const statuses = await loadStatusBook(this.prisma);
     while (total < EXPORT_LIMIT) {
       const orders = await this.prisma.order.findMany({
-        where: { AND: [orderWhere(query, actor), after ? { id: { gt: after } } : {}] },
+        where: { AND: [orderWhere(filters, actor), after ? { id: { gt: after } } : {}] },
         orderBy: { id: 'asc' },
         take: EXPORT_CHUNK,
         include: orderInclude,
       });
       const rows = orders.map((order) => summarizeOrder(order, statuses));
       parts.push(
-        stringify(rows.map((o) => Object.values(EXPORT_COLUMNS).map((read) => safeCell(read(o))))),
+        stringify(rows.map((o) => columns.map((column) => safeCell(EXPORT_COLUMNS[column](o))))),
       );
       total += orders.length;
       after = orders.at(-1)?.id;
       if (orders.length < EXPORT_CHUNK) break;
     }
-    await audit(this.prisma, actor, 'orders.exported', 'report', 'orders.csv', { rows: total });
+    await audit(this.prisma, actor, 'orders.exported', 'report', 'orders.csv', {
+      rows: total,
+      columns,
+    });
     void reply
       .header('content-type', 'text/csv; charset=utf-8')
       .header('content-disposition', 'attachment; filename="orders.csv"');

@@ -1,12 +1,14 @@
 import type { api, RequestOf, ResponseOf } from '@crm/contracts';
 import type { Prisma, PrismaClient } from '@crm/db';
+import { SERVICE_STATUSES, statusFlags } from '@crm/domain';
 import { Inject, Injectable } from '@nestjs/common';
 import { can, type Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
-import { toDate } from '../common/format.js';
+import { businessToday, toDate } from '../common/format.js';
 import { decodeCursor, toPage } from '../common/paging.js';
 import { scopedOrders } from '../common/scope.js';
-import { PRISMA } from '../common/tokens.js';
+import { CONFIG, PRISMA } from '../common/tokens.js';
+import type { Config } from '../config.js';
 import {
   detailOrder,
   OPEN_EXCEPTION,
@@ -14,6 +16,7 @@ import {
   summarizeOrder,
   type OrderDetail,
 } from './order-view.js';
+import { toDbType } from './order-type.js';
 import { loadStatusBook } from './status-book.js';
 
 type ListQuery = RequestOf<typeof api.orders.list>['query'];
@@ -30,6 +33,7 @@ function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
     deletedAt: null,
     serviceStatus: filters.serviceStatus,
     statusId: filters.statusId,
+    orderType: filters.orderType && toDbType(filters.orderType),
     commissionStatus: filters.commissionStatus,
     agentId: filters.agentId,
     sourceId: filters.sourceId,
@@ -49,9 +53,76 @@ function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
   };
 }
 
+/** Stages whose orders still wait for an install (statusFlags isOpen). */
+const OPEN_STAGES = SERVICE_STATUSES.filter((stage) => statusFlags(stage).isOpen);
+/** A board covers at most 31 days; this keeps a crowded month whole. */
+const BOARD_LIMIT = 2000;
+const PAST_DUE_LIMIT = 200;
+
 @Injectable()
 export class OrderReader {
-  constructor(@Inject(PRISMA) private readonly prisma: PrismaClient) {}
+  constructor(
+    @Inject(PRISMA) private readonly prisma: PrismaClient,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  /** Counts by meaning, never by status name, so renamed statuses count the same. */
+  async counts(filters: OrderFilters, actor: Actor): Promise<ResponseOf<typeof api.orders.counts>> {
+    const groups = await this.prisma.order.groupBy({
+      by: ['serviceStatus'],
+      where: orderWhere(filters, actor),
+      _count: { _all: true },
+    });
+    const result = { total: 0, open: 0, installed: 0, cancelled: 0 };
+    for (const group of groups) {
+      const count = group._count._all;
+      const flags = statusFlags(group.serviceStatus);
+      result.total += count;
+      if (flags.isOpen) result.open += count;
+      if (flags.isInstalled) result.installed += count;
+      if (flags.isCancelled) result.cancelled += count;
+    }
+    return result;
+  }
+
+  async installBoard(
+    range: { from: string; to: string },
+    actor: Actor,
+  ): Promise<ResponseOf<typeof api.orders.installBoard>> {
+    const today = businessToday(this.config.businessTimeZone);
+    const open = {
+      AND: [scopedOrders(actor), { deletedAt: null, serviceStatus: { in: OPEN_STAGES } }],
+    } satisfies Prisma.OrderWhereInput;
+    const inRange = {
+      AND: [open, { installDate: { gte: toDate(range.from), lte: toDate(range.to) } }],
+    } satisfies Prisma.OrderWhereInput;
+    const late = { AND: [open, { installDate: { lt: toDate(today) } }] };
+    const [statuses, items, total, pastDue, pastDueTotal] = await Promise.all([
+      loadStatusBook(this.prisma),
+      this.prisma.order.findMany({
+        where: inRange,
+        orderBy: [{ installDate: 'asc' }, { id: 'asc' }],
+        take: BOARD_LIMIT,
+        include: orderInclude,
+      }),
+      this.prisma.order.count({ where: inRange }),
+      this.prisma.order.findMany({
+        where: late,
+        orderBy: [{ installDate: 'asc' }, { id: 'asc' }],
+        take: PAST_DUE_LIMIT,
+        include: orderInclude,
+      }),
+      this.prisma.order.count({ where: late }),
+    ]);
+    const view = (order: (typeof items)[number]) => summarizeOrder(order, statuses);
+    return {
+      today,
+      items: items.map(view),
+      total,
+      pastDue: pastDue.map(view),
+      pastDueTotal,
+    };
+  }
 
   async list(query: ListQuery, actor: Actor): Promise<ResponseOf<typeof api.orders.list>> {
     const { cursor, limit, sort, ...filters } = query;

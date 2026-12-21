@@ -9,6 +9,7 @@ export * from './lifecycle.js';
 export * from './normalize.js';
 export * from './order-rules.js';
 export * from './order-statuses.js';
+export * from './order-types.js';
 export * from './permissions.js';
 export * from './policy.js';
 export * from './reconciliation.js';

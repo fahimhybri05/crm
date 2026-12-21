@@ -1,6 +1,7 @@
 import type { ActivePolicy, Import, ImportRow, Prisma, PrismaClient } from '@crm/db';
 import {
   COMMISSION_TRANSITIONS,
+  inferOrderType,
   planImportRow,
   SERVICE_TRANSITIONS,
   catchUpPath,
@@ -18,6 +19,7 @@ import { PolicyService, type Today } from '../common/policy.service.js';
 import { PRISMA } from '../common/tokens.js';
 import { buildSearchText } from '../orders/order-view.js';
 import { Reconciler } from '../orders/reconciler.js';
+import { toDbType } from '../orders/order-type.js';
 import { loadStatusBook, type StatusBook } from '../orders/status-book.js';
 import { setCommission, setService, updateOrder } from '../orders/status-writer.js';
 import { readMapping, type ImportStats, type RowResult } from './import-view.js';
@@ -278,7 +280,7 @@ export class ImportProcessor {
       }));
     const products = await tx.product.findMany({
       where: { code: { in: planned.productCodes } },
-      select: { id: true, code: true },
+      select: { id: true, code: true, category: true },
     });
     const productIds = new Map(products.map((product) => [product.code, product.id]));
     const accountId = planned.account && (await this.resolveAccount(tx, planned.account));
@@ -303,6 +305,12 @@ export class ImportProcessor {
         installDate: planned.installDate && toDate(planned.installDate),
         serviceStatus: planned.service,
         statusId: initial.id,
+        orderType: toDbType(
+          inferOrderType({
+            customerType: customer.type,
+            productCategories: products.map((product) => product.category),
+          }),
+        ),
         commissionStatus: planned.commission,
         isRenewal: planned.isRenewal,
         refFlag: planned.refFlag,

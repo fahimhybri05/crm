@@ -26,6 +26,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `serviceStatus` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `statusId` | UUID | no |  |
 | `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice | no | One of: `residential`, `business`, `mobile`, `5g` |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | no |  |
 | `assignedEmployeeId` | UUID | no |  |
@@ -50,6 +51,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].status.name` | string |  |
 | `items[].status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `items[].commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `items[].orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `items[].isRenewal` | boolean |  |
 | `items[].provider` | string |  |
 | `items[].orderNumber` | string or null |  |
@@ -106,6 +108,7 @@ Response shape, with example values:
         "tone": "neutral"
       },
       "commissionStatus": "not_due",
+      "orderType": "residential",
       "isRenewal": true,
       "provider": "text",
       "orderNumber": "text",
@@ -171,6 +174,7 @@ Response shape, with example values:
 | `status.name` | string |  |
 | `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
 | `orderNumber` | string or null |  |
@@ -247,6 +251,7 @@ Response shape, with example values:
     "tone": "neutral"
   },
   "commissionStatus": "not_due",
+  "orderType": "residential",
   "isRenewal": true,
   "provider": "text",
   "orderNumber": "text",
@@ -396,7 +401,8 @@ Response shape, with example values:
 
 - Send either "customerId" or "customer".
 - A booked order needs the contact details set in the current policy. A draft does not.
-- A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise.
+- A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise. With the permission "orders.override", "duplicateReason" saves it anyway: the reason is audited and stored on the R7 exception, which stays open for review. When the policy already allows second orders, the reason is still stored; when the policy blocks them, the order is refused with or without a reason.
+- Without "orderType", the type is inferred: a business customer is "business", an order of 5G products only is "5g", anything else "residential".
 - If "portalLogin" belongs to another agent, the order is saved and an exception asks an admin to decide the credit.
 - A user whose login belongs to an agent always creates orders for that agent and may leave out "agentId".
 - "assignedEmployeeId" needs the permission "orders.assign". A user who sees only assigned orders is assigned the new order.
@@ -426,8 +432,9 @@ Response shape, with example values:
 | `address.postalCode` | string | yes |  |
 | `accountNumber` | string or null | no | at most 50 characters |
 | `orderNumber` | string or null | no | at most 50 characters |
+| `orderType` | choice | no | One of: `residential`, `business`, `mobile`, `5g` |
 | `saleDate` | date | yes | Business date, YYYY-MM-DD |
-| `installDate` | date or null | no | Business date, YYYY-MM-DD |
+| `installDate` | date or null | no | The admin suggests the sale date plus the policy offset for the order type |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | yes |  |
 | `assignedEmployeeId` | UUID or null | no |  |
@@ -435,6 +442,7 @@ Response shape, with example values:
 | `portalLogin` | string or null | no | at most 191 characters |
 | `relatedOrderId` | UUID or null | no |  |
 | `linkType` | choice or null | no | One of: `renewal`, `add_on` |
+| `duplicateReason` | string or null | no | Why a second, unlinked order on the same account is saved anyway. at most 1000 characters |
 | `lines` | list of object | yes | at least 1 items, at most 20 items |
 | `lines[].productId` | UUID | yes |  |
 | `lines[].quantity` | integer | no | minimum 1, maximum 100. Default: `1` |
@@ -456,6 +464,7 @@ Response shape, with example values:
 | `status.name` | string |  |
 | `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
 | `orderNumber` | string or null |  |
@@ -559,6 +568,7 @@ Response shape, with example values:
     "tone": "neutral"
   },
   "commissionStatus": "not_due",
+  "orderType": "residential",
   "isRenewal": true,
   "provider": "text",
   "orderNumber": "text",
@@ -658,6 +668,7 @@ Response shape, with example values:
 | `agentId` | UUID | no |  |
 | `confirmAgent` | boolean | no | One of: `true` |
 | `sourceId` | UUID | no |  |
+| `orderType` | choice | no | One of: `residential`, `business`, `mobile`, `5g` |
 | `assignedEmployeeId` | UUID or null | no |  |
 | `isRenewal` | boolean | no |  |
 | `relatedOrderId` | UUID or null | no |  |
@@ -684,6 +695,7 @@ Response shape, with example values:
 | `status.name` | string |  |
 | `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
 | `orderNumber` | string or null |  |
@@ -765,6 +777,7 @@ Response shape, with example values:
     "tone": "neutral"
   },
   "commissionStatus": "not_due",
+  "orderType": "residential",
   "isRenewal": true,
   "provider": "text",
   "orderNumber": "text",
@@ -832,6 +845,358 @@ Response shape, with example values:
 }
 ```
 
+## Count the orders that match the list filters
+
+`GET /api/v1/orders/counts`
+
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
+
+- Takes the same filters as GET /orders. Counts by the meaning of each status: "open" waits for an install, "installed" earns commission, "cancelled" ended before or after the install.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `search` | string | no | Part of a name, account number or order number. at least 2 characters, at most 100 characters |
+| `saleFrom` | date | no | Business date, YYYY-MM-DD |
+| `saleTo` | date | no | Business date, YYYY-MM-DD |
+| `installFrom` | date | no | Business date, YYYY-MM-DD |
+| `installTo` | date | no | Business date, YYYY-MM-DD |
+| `serviceStatus` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `statusId` | UUID | no |  |
+| `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice | no | One of: `residential`, `business`, `mobile`, `5g` |
+| `agentId` | UUID | no |  |
+| `sourceId` | UUID | no |  |
+| `assignedEmployeeId` | UUID | no |  |
+| `productId` | UUID | no |  |
+| `province` | choice | no | One of: `AB`, `BC`, `MB`, `NB`, `NL`, `NS`, `NT`, `NU`, `ON`, `PE`, `QC`, `SK`, `YT` |
+| `hasExceptions` | choice | no | One of: `true`, `false` |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `total` | integer |  |
+| `open` | integer |  |
+| `installed` | integer |  |
+| `cancelled` | integer |  |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/orders/counts" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "total": 1,
+  "open": 1,
+  "installed": 1,
+  "cancelled": 1
+}
+```
+
+## Open orders to install in a date range, and those past due
+
+`GET /api/v1/orders/install-board`
+
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
+
+- Lists orders whose status is open (booked or scheduled) and whose install date falls in the range, sorted by install date.
+- "pastDue" lists open orders whose install date is before the business today, oldest first, up to 200.
+- The range is at most 31 days.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `from` | date | yes | Business date, YYYY-MM-DD |
+| `to` | date | yes | Business date, YYYY-MM-DD |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `today` | date | The business today |
+| `items` | list of object | Up to 2,000 orders |
+| `items[].id` | UUID |  |
+| `items[].version` | integer | Send this value in If-Match when changing the record |
+| `items[].saleDate` | date | Business date, YYYY-MM-DD |
+| `items[].installDate` | date or null | Business date, YYYY-MM-DD |
+| `items[].serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].status` | object |  |
+| `items[].status.id` | UUID |  |
+| `items[].status.code` | string |  |
+| `items[].status.name` | string |  |
+| `items[].status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `items[].commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `items[].orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
+| `items[].isRenewal` | boolean |  |
+| `items[].provider` | string |  |
+| `items[].orderNumber` | string or null |  |
+| `items[].accountNumber` | string or null |  |
+| `items[].province` | string or null |  |
+| `items[].customer` | object |  |
+| `items[].customer.id` | UUID |  |
+| `items[].customer.name` | string |  |
+| `items[].customer.type` | choice | One of: `person`, `business` |
+| `items[].agent` | object |  |
+| `items[].agent.id` | UUID |  |
+| `items[].agent.code` | string |  |
+| `items[].agent.name` | string |  |
+| `items[].source` | object |  |
+| `items[].source.id` | UUID |  |
+| `items[].source.code` | string |  |
+| `items[].source.name` | string |  |
+| `items[].products` | list of object |  |
+| `items[].products[].id` | UUID |  |
+| `items[].products[].code` | string |  |
+| `items[].products[].name` | string |  |
+| `items[].openExceptions` | integer |  |
+| `items[].assignedEmployee` | object or null | The employee who follows the order up |
+| `items[].assignedEmployee.id` | UUID |  |
+| `items[].assignedEmployee.name` | string |  |
+| `total` | integer | Every matching order, also those beyond the 2,000 listed |
+| `pastDue` | list of object |  |
+| `pastDue[].id` | UUID |  |
+| `pastDue[].version` | integer | Send this value in If-Match when changing the record |
+| `pastDue[].saleDate` | date | Business date, YYYY-MM-DD |
+| `pastDue[].installDate` | date or null | Business date, YYYY-MM-DD |
+| `pastDue[].serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `pastDue[].status` | object |  |
+| `pastDue[].status.id` | UUID |  |
+| `pastDue[].status.code` | string |  |
+| `pastDue[].status.name` | string |  |
+| `pastDue[].status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `pastDue[].commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `pastDue[].orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
+| `pastDue[].isRenewal` | boolean |  |
+| `pastDue[].provider` | string |  |
+| `pastDue[].orderNumber` | string or null |  |
+| `pastDue[].accountNumber` | string or null |  |
+| `pastDue[].province` | string or null |  |
+| `pastDue[].customer` | object |  |
+| `pastDue[].customer.id` | UUID |  |
+| `pastDue[].customer.name` | string |  |
+| `pastDue[].customer.type` | choice | One of: `person`, `business` |
+| `pastDue[].agent` | object |  |
+| `pastDue[].agent.id` | UUID |  |
+| `pastDue[].agent.code` | string |  |
+| `pastDue[].agent.name` | string |  |
+| `pastDue[].source` | object |  |
+| `pastDue[].source.id` | UUID |  |
+| `pastDue[].source.code` | string |  |
+| `pastDue[].source.name` | string |  |
+| `pastDue[].products` | list of object |  |
+| `pastDue[].products[].id` | UUID |  |
+| `pastDue[].products[].code` | string |  |
+| `pastDue[].products[].name` | string |  |
+| `pastDue[].openExceptions` | integer |  |
+| `pastDue[].assignedEmployee` | object or null | The employee who follows the order up |
+| `pastDue[].assignedEmployee.id` | UUID |  |
+| `pastDue[].assignedEmployee.name` | string |  |
+| `pastDueTotal` | integer | Every past-due order, also those beyond the 200 listed |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/orders/install-board" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "today": "2027-01-04",
+  "items": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "version": 1,
+      "saleDate": "2027-01-04",
+      "installDate": "2027-01-04",
+      "serviceStatus": "draft",
+      "status": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text",
+        "tone": "neutral"
+      },
+      "commissionStatus": "not_due",
+      "orderType": "residential",
+      "isRenewal": true,
+      "provider": "text",
+      "orderNumber": "text",
+      "accountNumber": "text",
+      "province": "text",
+      "customer": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text",
+        "type": "person"
+      },
+      "agent": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "source": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "products": [
+        {
+          "id": "01900000-0000-7000-8000-000000000001",
+          "code": "text",
+          "name": "text"
+        }
+      ],
+      "openExceptions": 1,
+      "assignedEmployee": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      }
+    }
+  ],
+  "total": 1,
+  "pastDue": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "version": 1,
+      "saleDate": "2027-01-04",
+      "installDate": "2027-01-04",
+      "serviceStatus": "draft",
+      "status": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text",
+        "tone": "neutral"
+      },
+      "commissionStatus": "not_due",
+      "orderType": "residential",
+      "isRenewal": true,
+      "provider": "text",
+      "orderNumber": "text",
+      "accountNumber": "text",
+      "province": "text",
+      "customer": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text",
+        "type": "person"
+      },
+      "agent": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "source": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "products": [
+        {
+          "id": "01900000-0000-7000-8000-000000000001",
+          "code": "text",
+          "name": "text"
+        }
+      ],
+      "openExceptions": 1,
+      "assignedEmployee": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      }
+    }
+  ],
+  "pastDueTotal": 1
+}
+```
+
+## Change many orders at once
+
+`POST /api/v1/orders/bulk`
+
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
+
+- Each order is changed in its own transaction, with the same checks and audit entry as the single-order endpoint, so one failure does not undo the others.
+- "status" needs "orders.transition", "installDate" needs "orders.edit", and "assign" needs "orders.assign". An order the user cannot see is reported as "not_found".
+- Repeating a request with the same Idempotency-Key and body returns the first answer and changes nothing; the same key with another body is refused.
+- The result lists every order with "ok", or the error code it met.
+
+### Headers
+
+- `Idempotency-Key` (required): a new UUID for each action. Reuse it only for a retry.
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `orderIds` | list of UUID | yes | at least 1 items, at most 200 items |
+| `change` | any | yes |  |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `succeeded` | integer |  |
+| `failed` | integer |  |
+| `results` | list of object |  |
+| `results[].orderId` | UUID |  |
+| `results[].ok` | boolean |  |
+| `results[].code` | string or null | The error code, as the single-order endpoint gives it |
+| `results[].message` | string or null |  |
+
+### Errors
+
+`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `idempotency_key_reused` (409), `request_in_progress` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/orders/bulk" \
+  -b cookies.txt \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "orderIds": [
+    "01900000-0000-7000-8000-000000000001"
+  ],
+  "change": {
+    "kind": "installDate",
+    "installDate": "2027-01-12"
+  }
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "succeeded": 1,
+  "failed": 1,
+  "results": [
+    {
+      "orderId": "01900000-0000-7000-8000-000000000001",
+      "ok": true,
+      "code": "text",
+      "message": "text"
+    }
+  ]
+}
+```
+
 ## Change the order status
 
 `POST /api/v1/orders/:id/transitions`
@@ -880,6 +1245,7 @@ Response shape, with example values:
 | `status.name` | string |  |
 | `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
 | `orderNumber` | string or null |  |
@@ -962,6 +1328,7 @@ Response shape, with example values:
     "tone": "neutral"
   },
   "commissionStatus": "not_due",
+  "orderType": "residential",
   "isRenewal": true,
   "provider": "text",
   "orderNumber": "text",

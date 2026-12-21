@@ -307,6 +307,7 @@ Response shape, with example values:
 **Limit:** 10 requests a minute for each address.
 
 - Accepts the same filters as GET /orders and returns up to 50,000 rows.
+- "columns" picks the columns and their order, as comma-separated keys of ORDER_EXPORT_COLUMNS; without it, every column is included.
 - It does not include phone numbers, email addresses or street addresses. Each download is audited.
 
 ### Query
@@ -321,12 +322,14 @@ Response shape, with example values:
 | `serviceStatus` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `statusId` | UUID | no |  |
 | `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice | no | One of: `residential`, `business`, `mobile`, `5g` |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | no |  |
 | `assignedEmployeeId` | UUID | no |  |
 | `productId` | UUID | no |  |
 | `province` | choice | no | One of: `AB`, `BC`, `MB`, `NB`, `NL`, `NS`, `NT`, `NU`, `ON`, `PE`, `QC`, `SK`, `YT` |
 | `hasExceptions` | choice | no | One of: `true`, `false` |
+| `columns` | string | no | Comma-separated column keys, for example "saleDate,customer,status". at most 1000 characters |
 
 ### Response 200
 

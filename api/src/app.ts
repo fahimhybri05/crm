@@ -31,9 +31,12 @@ import { GovernanceController } from './modules/governance.controller.js';
 import { JobsService } from './modules/jobs.service.js';
 import { OrderStatusesController } from './modules/order-statuses.controller.js';
 import { ReferenceController } from './modules/reference.controller.js';
+import { SavedViewsController } from './modules/saved-views.controller.js';
+import { SavedViews } from './modules/saved-views.service.js';
 import { ReportsController } from './modules/reports.controller.js';
 import { SystemController } from './modules/system.controller.js';
 import { UsersController } from './modules/users.controller.js';
+import { BulkOrders } from './orders/bulk-orders.js';
 import { OrderReader } from './orders/order-reader.js';
 import { OrderWriter } from './orders/order-writer.js';
 import { OrdersController } from './orders/orders.controller.js';
@@ -70,6 +73,7 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       AgentPayController,
       ReferenceController,
       OrderStatusesController,
+      SavedViewsController,
       GovernanceController,
     ],
     providers: [
@@ -84,6 +88,8 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       PolicyService,
       OrderReader,
       OrderWriter,
+      BulkOrders,
+      SavedViews,
       AgentPayService,
       AgentPayPoster,
       Reconciler,

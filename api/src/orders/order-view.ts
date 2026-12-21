@@ -2,6 +2,7 @@ import type { api, ResponseOf } from '@crm/contracts';
 import type { Prisma } from '@crm/db';
 import { COMMISSION_TRANSITIONS, SERVICE_TRANSITIONS } from '@crm/domain';
 import { customerName, maskEmail, maskPhone, toIsoDate } from '../common/format.js';
+import { fromDbType } from './order-type.js';
 import type { StatusBook } from './status-book.js';
 
 export type OrderSummary = ResponseOf<typeof api.orders.list>['items'][number];
@@ -36,6 +37,7 @@ export const summarizeOrder = (order: OrderRow, statuses: StatusBook): OrderSumm
   serviceStatus: order.serviceStatus,
   status: statuses.ref(order),
   commissionStatus: order.commissionStatus,
+  orderType: fromDbType(order.orderType),
   isRenewal: order.isRenewal,
   provider: order.provider,
   orderNumber: order.orderNumber,

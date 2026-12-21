@@ -111,6 +111,7 @@ Response shape, with example values:
 | `orders[].status.name` | string |  |
 | `orders[].status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `orders[].commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orders[].orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `orders[].isRenewal` | boolean |  |
 | `orders[].provider` | string |  |
 | `orders[].orderNumber` | string or null |  |
@@ -176,6 +177,7 @@ Response shape, with example values:
         "tone": "neutral"
       },
       "commissionStatus": "not_due",
+      "orderType": "residential",
       "isRenewal": true,
       "provider": "text",
       "orderNumber": "text",

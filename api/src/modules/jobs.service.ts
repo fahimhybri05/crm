@@ -8,6 +8,7 @@ import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { ImportProcessor } from '../imports/import-processor.js';
 import { Reconciler } from '../orders/reconciler.js';
+import { backfillOrderTypes } from '../orders/order-type.js';
 import { backfillOrderStatuses } from '../orders/status-book.js';
 
 const LOCK_MS = 30 * 60 * 1000;
@@ -43,14 +44,16 @@ export class JobsService {
     }
   }
 
-  /** Capped per pass and never fatal: a failure is logged and retried on the next pass. */
+  /** Fills new columns on older orders. Capped per pass and never fatal: a failure is retried. */
   private async fillOrderStatuses(): Promise<void> {
     try {
       const changed = await backfillOrderStatuses(this.prisma);
       if (changed > 0) this.logger.log(`Gave ${changed} orders the default status of their stage`);
+      const typed = await backfillOrderTypes(this.prisma);
+      if (typed > 0) this.logger.log(`Inferred the order type of ${typed} orders`);
     } catch (error) {
       this.logger.error(
-        'Could not give orders their default status',
+        'Could not fill order statuses or types',
         error instanceof Error ? error.stack : error,
       );
     }

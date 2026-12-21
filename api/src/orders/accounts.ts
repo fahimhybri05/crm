@@ -9,6 +9,8 @@ interface AccountUse {
   relatedOrderId?: string | null | undefined;
   actorId: string;
   policy: BusinessPolicy;
+  /** Saves an unlinked second order anyway; the caller has checked orders.override. */
+  overridden?: boolean;
 }
 
 /**
@@ -18,7 +20,7 @@ interface AccountUse {
 export async function claimAccount(
   tx: Prisma.TransactionClient,
   use: AccountUse,
-): Promise<{ id: string; warn: boolean }> {
+): Promise<{ id: string; warn: boolean; overridden: boolean }> {
   const identifier = classifyAccountNumber(use.number, use.policy);
   if (identifier.kind !== 'account') {
     throw invalid(
@@ -39,13 +41,14 @@ export async function claimAccount(
     where: { accountId: account.id, deletedAt: null, id: { not: use.orderId } },
     select: { id: true },
   });
-  const decision = checkSameAccount(
-    {
-      existingOrders: others.length,
-      linkedToExisting: others.some((order) => order.id === use.relatedOrderId),
-    },
-    use.policy,
-  );
+  const same = {
+    existingOrders: others.length,
+    linkedToExisting: others.some((order) => order.id === use.relatedOrderId),
+  };
+  const plain = checkSameAccount(same, use.policy);
+  const decision = use.overridden
+    ? checkSameAccount({ ...same, overridden: true }, use.policy)
+    : plain;
   if (decision === 'block') throw new ApiError('duplicate_account');
-  return { id: account.id, warn: decision === 'warn' };
+  return { id: account.id, warn: decision === 'warn', overridden: plain === 'block' };
 }

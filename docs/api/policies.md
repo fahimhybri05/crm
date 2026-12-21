@@ -34,6 +34,11 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.legacyPayoutMap.*.confirmed` | boolean |  |
 | `items[].config.agentCommission` | object | Default: `{"clawback":"deduct"}` |
 | `items[].config.agentCommission.clawback` | choice | One of: `deduct`, `keep` |
+| `items[].config.installOffsetDays` | object | Default: `{"residential":3,"business":7,"mobile":0,"5g":0}` |
+| `items[].config.installOffsetDays.residential` | integer | minimum 0, maximum 365 |
+| `items[].config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
+| `items[].config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
+| `items[].config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
 | `items[].reason` | string |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].createdBy` | string |  |
@@ -75,6 +80,12 @@ Response shape, with example values:
         },
         "agentCommission": {
           "clawback": "deduct"
+        },
+        "installOffsetDays": {
+          "residential": 1,
+          "business": 1,
+          "mobile": 1,
+          "5g": 1
         }
       },
       "reason": "text",
@@ -115,6 +126,11 @@ Response shape, with example values:
 | `config.legacyPayoutMap.*.confirmed` | boolean | yes |  |
 | `config.agentCommission` | object | no | Default: `{"clawback":"deduct"}` |
 | `config.agentCommission.clawback` | choice | yes | One of: `deduct`, `keep` |
+| `config.installOffsetDays` | object | no | Default: `{"residential":3,"business":7,"mobile":0,"5g":0}` |
+| `config.installOffsetDays.residential` | integer | yes | minimum 0, maximum 365 |
+| `config.installOffsetDays.business` | integer | yes | minimum 0, maximum 365 |
+| `config.installOffsetDays.mobile` | integer | yes | minimum 0, maximum 365 |
+| `config.installOffsetDays.5g` | integer | yes | minimum 0, maximum 365 |
 | `reason` | string | yes | at most 1000 characters |
 
 ### Response 201
@@ -137,6 +153,11 @@ Response shape, with example values:
 | `config.legacyPayoutMap.*.confirmed` | boolean |  |
 | `config.agentCommission` | object | Default: `{"clawback":"deduct"}` |
 | `config.agentCommission.clawback` | choice | One of: `deduct`, `keep` |
+| `config.installOffsetDays` | object | Default: `{"residential":3,"business":7,"mobile":0,"5g":0}` |
+| `config.installOffsetDays.residential` | integer | minimum 0, maximum 365 |
+| `config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
+| `config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
+| `config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
 | `reason` | string |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `createdBy` | string |  |
@@ -175,6 +196,12 @@ Response shape, with example values:
     },
     "agentCommission": {
       "clawback": "deduct"
+    },
+    "installOffsetDays": {
+      "residential": 1,
+      "business": 1,
+      "mobile": 1,
+      "5g": 1
     }
   },
   "reason": "text",

@@ -117,6 +117,8 @@ export interface GridSelection<Row> {
   selectedIds: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
   isRowSelectable?: (row: Row) => boolean;
+  /** Names a row for screen readers, for example the customer's name. */
+  rowLabel?: (row: Row) => string;
   renderBulkBar: (selectedRows: Row[], clear: () => void) => ReactNode;
 }
 
@@ -341,14 +343,17 @@ export function DataTable<Row>({
         const id = getRowId(row.original);
         const selectable = !selection.isRowSelectable || selection.isRowSelectable(row.original);
         const checked = selection.selectedIds.has(id);
+        // The label fills the cell, so a click near the box ticks it instead of opening the row.
         return (
-          <div className="flex items-center justify-center">
+          <label
+            className="-m-1.5 flex min-h-8 cursor-pointer items-center justify-center p-1.5"
+            onClick={(event) => event.stopPropagation()}
+          >
             <input
               type="checkbox"
-              aria-label={`Select row ${id}`}
+              aria-label={`Select ${selection.rowLabel?.(row.original) ?? 'row'}`}
               disabled={!selectable}
               checked={checked}
-              onClick={(event) => event.stopPropagation()}
               onChange={(event) => {
                 const nextIds = new Set(selection.selectedIds);
                 if (event.target.checked) nextIds.add(id);
@@ -357,7 +362,7 @@ export function DataTable<Row>({
               }}
               className="size-4 accent-primary disabled:opacity-35"
             />
-          </div>
+          </label>
         );
       },
     };

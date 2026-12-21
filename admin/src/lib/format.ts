@@ -33,8 +33,5 @@ export function parseCents(input: string): number | null {
   return Number(match[1].replaceAll(',', '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
 }
 
-export const shiftDate = (date: string, days: number): string => {
-  const shifted = new Date(`${date}T00:00:00Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + days);
-  return shifted.toISOString().slice(0, 10);
-};
+/** Moves a business date by whole days; the same rule as the server's. */
+export { shiftDate } from '@crm/domain';

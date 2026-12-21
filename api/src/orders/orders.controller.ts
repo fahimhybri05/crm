@@ -3,6 +3,7 @@ import { Controller, Inject } from '@nestjs/common';
 import type { Actor } from '../common/actor.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
 import { scopedOrders } from '../common/scope.js';
+import { BulkOrders } from './bulk-orders.js';
 import { OrderReader } from './order-reader.js';
 import type { OrderDetail } from './order-view.js';
 import { OrderWriter } from './order-writer.js';
@@ -17,6 +18,7 @@ export class OrdersController {
   constructor(
     @Inject(OrderReader) private readonly reader: OrderReader,
     @Inject(OrderWriter) private readonly writer: OrderWriter,
+    @Inject(BulkOrders) private readonly bulkOrders: BulkOrders,
   ) {}
 
   @Route(orders.list)
@@ -25,6 +27,30 @@ export class OrdersController {
     @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof orders.list>> {
     return this.reader.list(query, actor);
+  }
+
+  @Route(orders.counts)
+  counts(
+    @Input() { query }: RequestOf<typeof orders.counts>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orders.counts>> {
+    return this.reader.counts(query, actor);
+  }
+
+  @Route(orders.installBoard)
+  installBoard(
+    @Input() { query }: RequestOf<typeof orders.installBoard>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orders.installBoard>> {
+    return this.reader.installBoard(query, actor);
+  }
+
+  @Route(orders.bulk)
+  bulk(
+    @Input() { body, idempotencyKey }: RequestOf<typeof orders.bulk> & Keyed,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orders.bulk>> {
+    return this.bulkOrders.apply(body, actor, idempotencyKey);
   }
 
   @Route(orders.get)

@@ -1,4 +1,10 @@
-import { COMMISSION_STATUSES, PERMISSIONS, PROVINCES, SERVICE_STATUSES } from '@crm/domain';
+import {
+  COMMISSION_STATUSES,
+  ORDER_TYPES,
+  PERMISSIONS,
+  PROVINCES,
+  SERVICE_STATUSES,
+} from '@crm/domain';
 import { z } from 'zod';
 
 export const id = z.uuid();
@@ -8,6 +14,7 @@ export const timestamp = z.iso.datetime().describe('UTC time, ISO 8601');
 export const version = z.int().describe('Send this value in If-Match when changing the record');
 export const serviceStatus = z.enum(SERVICE_STATUSES);
 export const commissionStatus = z.enum(COMMISSION_STATUSES);
+export const orderType = z.enum(ORDER_TYPES);
 export const permission = z.enum(PERMISSIONS);
 export const province = z.enum(PROVINCES);
 export const cents = z.int().describe('Whole cents; null means the amount is unknown');

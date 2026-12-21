@@ -54,6 +54,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `status.name` | string |  |
 | `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
 | `orderNumber` | string or null |  |
@@ -137,6 +138,7 @@ Response shape, with example values:
     "tone": "neutral"
   },
   "commissionStatus": "not_due",
+  "orderType": "residential",
   "isRenewal": true,
   "provider": "text",
   "orderNumber": "text",

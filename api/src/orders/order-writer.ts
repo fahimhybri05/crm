@@ -26,6 +26,7 @@ import { claimAccount } from './accounts.js';
 import { buildSearchText, type OrderDetail } from './order-view.js';
 import { OrderReader } from './order-reader.js';
 import { Reconciler } from './reconciler.js';
+import { inferredType, toDbType } from './order-type.js';
 import { loadStatusBook, targetStatus } from './status-book.js';
 import { setCommission, setService, updateOrder } from './status-writer.js';
 
@@ -102,14 +103,25 @@ export class OrderWriter {
       await this.checkReferences(tx, { ...input, agentId }, actor);
       const customer = await this.resolveCustomer(tx, input, actor);
       if (input.status === 'booked') this.requireContact(customer, config);
+      if (input.duplicateReason && !can(actor, 'orders.override')) {
+        throw new ApiError('forbidden', 'Saving a second order anyway needs "orders.override".');
+      }
       const account = input.accountNumber
         ? await claimAccount(tx, {
             number: input.accountNumber,
             relatedOrderId: input.relatedOrderId,
             actorId: createdById,
             policy: config,
+            overridden: Boolean(input.duplicateReason),
           })
         : null;
+      const orderType = input.orderType
+        ? toDbType(input.orderType)
+        : await inferredType(
+            tx,
+            customer.type,
+            input.lines.map((line) => line.productId),
+          );
       const address =
         input.address &&
         (await tx.address.create({
@@ -134,6 +146,7 @@ export class OrderWriter {
           installDate: input.installDate ? toDate(input.installDate) : null,
           serviceStatus: input.status,
           statusId: initial.id,
+          orderType,
           attributionRule: input.attributionRule,
           portalLogin: input.portalLogin ?? null,
           searchText: buildSearchText({
@@ -166,8 +179,16 @@ export class OrderWriter {
         select: { id: true },
       });
       if (input.note) await this.insertNote(tx, order.id, input.note, actor);
-      await this.flagSharedAccount(tx, order.id, account);
-      await audit(tx, actor, 'order.created', 'order', order.id, { status: input.status });
+      await this.flagSharedAccount(
+        tx,
+        order.id,
+        account,
+        account?.warn ? input.duplicateReason : null,
+      );
+      await audit(tx, actor, 'order.created', 'order', order.id, {
+        status: input.status,
+        ...(account?.warn && input.duplicateReason && { duplicateReason: input.duplicateReason }),
+      });
       await this.reconciler.checkOrder(tx, order.id, policy, today);
       return order.id;
     });
@@ -245,6 +266,7 @@ export class OrderWriter {
         installDate: installDate ? toDate(installDate) : null,
         orderNumber,
         sourceId: input.sourceId ?? order.sourceId,
+        orderType: input.orderType ? toDbType(input.orderType) : order.orderType,
         agentId: input.agentId ?? order.agentId,
         assignedEmployeeId: reassigns
           ? (input.assignedEmployeeId ?? null)
@@ -546,10 +568,19 @@ export class OrderWriter {
     tx: Prisma.TransactionClient,
     orderId: string,
     account: { warn: boolean } | null,
+    overrideReason?: string | null,
   ): Promise<void> {
     if (!account?.warn) return;
     await tx.orderException.createMany({
-      data: [{ orderId, ruleCode: 'R7', severity: 'warning', createdById: SYSTEM_ACTOR.userId }],
+      data: [
+        {
+          orderId,
+          ruleCode: 'R7',
+          severity: 'warning',
+          ...(overrideReason && { details: { overrideReason } }),
+          createdById: SYSTEM_ACTOR.userId,
+        },
+      ],
       skipDuplicates: true,
     });
   }

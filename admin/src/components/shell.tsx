@@ -11,6 +11,7 @@ import {
   HandCoins,
   ListOrdered,
   LogOut,
+  CalendarDays,
   ListChecks,
   Menu,
   Moon,
@@ -47,6 +48,7 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
     items: [
       { href: '/', label: 'Dashboard', icon: ChartNoAxesColumn, permission: 'reports.view' },
       { href: '/orders', label: 'Orders', icon: ListOrdered, permission: 'orders.view' },
+      { href: '/installs', label: 'Installs', icon: CalendarDays, permission: 'orders.view' },
       {
         href: '/commission',
         label: 'Commission',
@@ -162,7 +164,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div
       className={cn(
-        'transition-[grid-template-columns] duration-200 md:grid',
+        'transition-[grid-template-columns] duration-200 md:grid print:!block',
         collapsed ? 'md:grid-cols-[5.25rem_1fr]' : 'md:grid-cols-[16.25rem_1fr]',
       )}
     >
@@ -172,7 +174,7 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
-      <div className="md:sticky md:top-0 md:h-dvh md:p-3">
+      <div className="md:sticky md:top-0 md:h-dvh md:p-3 print:hidden">
         <aside className="glass-rail flex flex-col border-b md:h-full md:overflow-hidden md:rounded-[22px] md:border">
           <div
             className={cn(

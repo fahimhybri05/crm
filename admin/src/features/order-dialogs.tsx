@@ -14,6 +14,7 @@ import { parseCents } from '@/lib/format';
 import { useAssignableOptions, useOrderStatuses, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import type { Order } from './order';
+import { ORDER_TYPE_OPTIONS } from './order-board-tools';
 
 interface FormProps {
   order: Order;
@@ -252,6 +253,7 @@ function EditForm({ order, onClose }: FormProps) {
       installDate: order.installDate,
       accountNumber: order.accountNumber,
       orderNumber: order.orderNumber,
+      orderType: order.orderType,
       ...(canReassign && { agentId: order.agent.id }),
       sourceId: order.source.id,
       ...(canAssign && { assignedEmployeeId: order.assignedEmployee?.id ?? null }),
@@ -290,6 +292,13 @@ function EditForm({ order, onClose }: FormProps) {
         defaultValue={order.accountNumber ?? ''}
       />
       <TextField label="Order number" name="orderNumber" defaultValue={order.orderNumber ?? ''} />
+      <SelectField
+        label="Order type"
+        name="orderType"
+        options={ORDER_TYPE_OPTIONS}
+        {...(order.orderType === null && { empty: 'Not set' })}
+        defaultValue={order.orderType ?? ''}
+      />
       {canReassign ? (
         <SelectField
           key={`agent-${agents.length}`}

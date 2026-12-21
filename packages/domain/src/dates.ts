@@ -51,3 +51,7 @@ export function parseBusinessDate(input: string): Result<ParsedDate, 'invalid_da
 
 export const daysBetween = (from: IsoDate, to: IsoDate): number =>
   Math.round((toUtc(to) - toUtc(from)) / MS_PER_DAY);
+
+/** The business date a number of days after another (or before, when negative). */
+export const shiftDate = (date: IsoDate, days: number): IsoDate =>
+  new Date(toUtc(date) + days * MS_PER_DAY).toISOString().slice(0, 10);

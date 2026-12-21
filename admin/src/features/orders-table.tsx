@@ -9,6 +9,7 @@ import { COMMISSION_LABELS, LineStatus, serviceLabel } from '@/components/line-s
 import { Tag } from '@/components/ui/feedback';
 import { SelectField, type Option } from '@/components/ui/field';
 import { formatDate, plural } from '@/lib/format';
+import { ORDER_TYPE_OPTIONS, orderTypeLabel } from './order-board-tools';
 
 export type OrderRow = ResponseOf<typeof api.orders.list>['items'][number];
 
@@ -45,6 +46,7 @@ export interface OrderColumnFilterHooks {
     options: readonly Option[];
     onChange: (value: string) => void;
   };
+  orderType?: { value: string; onChange: (value: string) => void };
   province?: { value: string; onChange: (value: string) => void };
   hasExceptions?: { value: string; onChange: (value: string) => void };
 }
@@ -210,6 +212,24 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
       ),
     },
     ...(hooks?.assignedEmployeeId ? [assignedColumn(hooks.assignedEmployeeId)] : []),
+    {
+      id: 'orderType',
+      header: 'Type',
+      accessorFn: (order) => orderTypeLabel(order.orderType),
+      meta: hooks?.orderType
+        ? {
+            headerFilter: {
+              type: 'singleSelect',
+              value: hooks.orderType.value,
+              options: ORDER_TYPE_OPTIONS,
+              onChange: hooks.orderType.onChange,
+            },
+          }
+        : { filterVariant: 'multiSelect' },
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap">{orderTypeLabel(row.original.orderType)}</span>
+      ),
+    },
     {
       id: 'province',
       header: 'Province',

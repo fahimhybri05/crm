@@ -62,6 +62,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `already_exists` | 409 | A record with the same unique value exists. |
 | `duplicate_account` | 409 | Another order uses this account. Link them as a renewal or add-on. |
 | `idempotency_key_reused` | 409 | The Idempotency-Key was already used for a different request. |
+| `request_in_progress` | 409 | A request with this Idempotency-Key is still running. Retry shortly. |
 | `import_already_uploaded` | 409 | The same file was already imported. |
 | `import_not_ready` | 409 | The import is not in a state that allows this action. |
 | `import_unconfirmed` | 409 | The import uses business meanings that are not confirmed yet. |
@@ -113,6 +114,9 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/orders/:id/timeline` | [Read an order’s history, newest first](orders.md#read-an-orders-history-newest-first) | `orders.view` |
 | POST | `/orders` | [Create an order](orders.md#create-an-order) | `orders.create` |
 | PATCH | `/orders/:id` | [Change an order’s details](orders.md#change-an-orders-details) | `orders.edit` |
+| GET | `/orders/counts` | [Count the orders that match the list filters](orders.md#count-the-orders-that-match-the-list-filters) | `orders.view` |
+| GET | `/orders/install-board` | [Open orders to install in a date range, and those past due](orders.md#open-orders-to-install-in-a-date-range-and-those-past-due) | `orders.view` |
+| POST | `/orders/bulk` | [Change many orders at once](orders.md#change-many-orders-at-once) | `orders.view` |
 | POST | `/orders/:id/transitions` | [Change the order status](orders.md#change-the-order-status) | `orders.transition` |
 | POST | `/orders/:id/notes` | [Add a note to an order](orders.md#add-a-note-to-an-order) | `orders.view` |
 
@@ -140,6 +144,14 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/products` | [Add a product](reference.md#add-a-product) | `reference.manage` |
 | PATCH | `/products/:id` | [Change a product](reference.md#change-a-product) | `reference.manage` |
 | POST | `/products/:id/aliases` | [Add a spelling that imports should recognise](reference.md#add-a-spelling-that-imports-should-recognise) | `reference.manage` |
+
+### [saved-views](saved-views.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/saved-views` | [List the signed-in user's saved views for a page](saved-views.md#list-the-signed-in-users-saved-views-for-a-page) | `orders.view` |
+| POST | `/saved-views` | [Save the current filters as a view](saved-views.md#save-the-current-filters-as-a-view) | `orders.view` |
+| PATCH | `/saved-views/:id` | [Rename a view, change its filters, or remove it](saved-views.md#rename-a-view-change-its-filters-or-remove-it) | `orders.view` |
 
 ### [Customers](customers.md)
 

@@ -2,6 +2,30 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.12.0] - 2026-12-21
+
+### Added
+
+- Order type: residential, business, mobile or 5G (spec `docs/NEW_PLAN.MD` §5). A new order without one gets a best guess: a business customer is business, an order of 5G products only is 5G, anything else residential. The type shows on orders, filters the list and can be changed on the order.
+- Install date suggestion: the sale date plus the days set per order type in the business rules (`installOffsetDays`, default residential 3, business 7, mobile 0, 5G 0). New orders offer it; people pick the date.
+- Duplicate account override: with `orders.override`, a second order on an account can be saved as a separate order with a reason (`duplicateReason`). The reason goes to the audit log and to the R7 exception, which stays open for a second look. When the business rules already allow second orders, the reason is still kept; when they block them, the order is refused with or without a reason. Linking as a renewal or add-on still works as before.
+- Installs page: open orders to install today, tomorrow, in the next 7 days or on a day, grouped by product or agent, with the orders past due. It prints as a run sheet, and says when the list is cut short. `api`: `GET /orders/install-board`, with `total` and `pastDueTotal`.
+- Counts above the orders list (total, open, installed, cancelled) for the current filters. `api`: `GET /orders/counts`.
+- Changing many orders at once: status, install date or the assigned person, from a selection on the orders list (ADR 0007). Each order is changed in its own transaction with the usual checks and audit entry, and the result lists the orders that could not be changed; Retry sends only those. Each kind of change needs its own permission. `api`: `POST /orders/bulk` (with `Idempotency-Key`, at most 200 orders). Its answer is stored in the new table `idempotent_requests`, so a repeated request changes nothing, the same key with another body is refused, and a repeat while the first still runs gets the new error `request_in_progress`.
+- Saved views: each user can save the filters and sort of the orders list or the installs page under a name. Only the page's own filter, sort and layout keys with valid values can be saved, so no search text or other free text is stored. `api`: `GET`, `POST /saved-views` and `PATCH /saved-views/:id`.
+- Choosing the columns of the orders CSV. `api`: `columns` on `GET /reports/orders.csv`, and an "Order type" column.
+- Worker: gives orders saved before this release a best-guess type, 500 at a time. It keeps their "Last changed" time. An index on `orders.order_type` keeps this check cheap once every order has a type.
+
+### Changed
+
+- The orders list subtitle shows the counts instead of a description.
+- Printing a page hides the sidebar.
+- `admin`: a selection box in a table is named after its row (the customer, on orders), and a click just beside it ticks it instead of opening the row.
+
+### Upgrade
+
+- Run `pnpm db:deploy` for migrations `20261221100000_order_types_and_views` and `20261221110000_bulk_idempotency`. They add the nullable column `orders.order_type` with an index, and the tables `saved_views` and `idempotent_requests`. Then restart `./run.sh`: the worker fills the order types within a few minutes. Check the guessed types of business and mobile orders afterwards.
+
 ## [0.11.0] - 2026-12-21
 
 ### Added

@@ -828,6 +828,255 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     });
   });
 
+  describe('order board', () => {
+    const statusByStage = async (stage: string) => {
+      const { items } = await owner.ok(api.orderStatuses.list);
+      const found = items.find((status) => status.stage === stage && status.isDefault);
+      if (!found) throw new Error(`no default status for ${stage}`);
+      return found;
+    };
+
+    const homeLines = async () => {
+      const { items } = await owner.ok(api.reference.products);
+      const home = items.find((product) => product.category === 'internet');
+      if (!home) throw new Error('no internet product');
+      return [{ productId: home.id }];
+    };
+
+    it('infers the order type, keeps a chosen one, and filters by it', async () => {
+      const lines = await homeLines();
+      expect((await createOrder()).orderType).toBe('5g');
+      const inferred = await createOrder({ lines });
+      expect(inferred.orderType).toBe('residential');
+      const business = await createOrder({
+        customer: {
+          type: 'business',
+          legalName: 'Acme Holdings Inc',
+          phone: '604-555-0123',
+          email: 'ops@example.com',
+        },
+      });
+      expect(business.orderType).toBe('business');
+      const mobile = await createOrder({ orderType: 'mobile' });
+      expect(mobile.orderType).toBe('mobile');
+
+      const changed = await owner.ok(
+        api.orders.update,
+        { params: { id: inferred.id }, body: { orderType: '5g' } },
+        { version: inferred.version },
+      );
+      expect(changed.orderType).toBe('5g');
+
+      const { items } = await owner.ok(api.orders.list, {
+        query: { orderType: 'mobile', limit: 200 },
+      });
+      expect(items.map((order) => order.id)).toContain(mobile.id);
+      expect(items.every((order) => order.orderType === 'mobile')).toBe(true);
+    });
+
+    it('fills the type of older orders without moving "last changed"', async () => {
+      const order = await createOrder({ lines: await homeLines() });
+      const before = await world.app.prisma.order.update({
+        where: { id: order.id },
+        data: { orderType: null },
+        select: { updatedAt: true },
+      });
+      await world.runJobs();
+      const after = await world.app.prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+        select: { orderType: true, updatedAt: true },
+      });
+      expect(after.orderType).toBe('residential');
+      expect(after.updatedAt.toISOString()).toBe(before.updatedAt.toISOString());
+    });
+
+    it('saves a second order on an account with a reason, and keeps it for review', async () => {
+      const first = await createOrder();
+      const body = orderBody({
+        accountNumber: first.accountNumber,
+        duplicateReason: 'Second line at the same home',
+      });
+      const refused = await dataEntry.fails(api.orders.create, { body });
+      expect(refused.code).toBe('forbidden');
+
+      const second = await owner.ok(api.orders.create, { body });
+      expect(second.accountNumber).toBe(first.accountNumber);
+      const { items } = await owner.ok(api.exceptions.list, { query: { orderId: second.id } });
+      expect(items.map((exception) => exception.ruleCode)).toContain('R7');
+      const audit = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: second.id, action: 'order.created' },
+        select: { diff: true },
+      });
+      expect(JSON.stringify(audit.diff)).toContain('Second line at the same home');
+    });
+
+    it('counts the orders that match the filters', async () => {
+      const agent = (
+        await owner.ok(api.reference.createAgent, {
+          body: { code: `COUNT${provider === 'mysql' ? 'M' : 'P'}`, displayName: 'Count Agent' },
+        })
+      ).id;
+      await createOrder({ agentId: agent });
+      await install({ agentId: agent });
+      const cancelled = await createOrder({ agentId: agent });
+      await move(cancelled.id, 'cancelled', { reason: 'Customer changed their mind' });
+
+      const counts = await owner.ok(api.orders.counts, { query: { agentId: agent } });
+      expect(counts).toEqual({ total: 3, open: 1, installed: 1, cancelled: 1 });
+    });
+
+    it('lists the installs in a range and those past due', async () => {
+      const tomorrow = addDays(today, 1);
+      const due = await createOrder();
+      await move(due.id, 'scheduled', { installDate: tomorrow });
+      const late = await createOrder({ saleDate: addDays(today, -10) });
+      await move(late.id, 'scheduled', { installDate: addDays(today, -2) });
+      const done = await install();
+
+      const board = await owner.ok(api.orders.installBoard, {
+        query: { from: tomorrow, to: tomorrow },
+      });
+      expect(board.today).toBe(today);
+      expect(board.items.map((order) => order.id)).toContain(due.id);
+      expect(board.items.every((order) => order.installDate === tomorrow)).toBe(true);
+      expect(board.pastDue.map((order) => order.id)).toContain(late.id);
+      expect(board.pastDue.map((order) => order.id)).not.toContain(done.id);
+
+      const tooLong = await owner.raw(
+        toHttpRequest(api.orders.installBoard, {
+          query: { from: today, to: addDays(today, 40) },
+        } as never),
+      );
+      expect(tooLong.status).toBe(400);
+    });
+
+    it('changes many orders, reporting each one, and repeats once for the same key', async () => {
+      const [a, b] = [await createOrder(), await createOrder()];
+      const scheduled = await statusByStage('scheduled');
+      const date = addDays(today, 3);
+      const body = {
+        orderIds: [a.id, b.id, missingId],
+        change: { kind: 'status' as const, toStatusId: scheduled.id, installDate: date },
+      };
+      const result = await owner.ok(
+        api.orders.bulk,
+        { body },
+        { idempotencyKey: `bulk-${provider}` },
+      );
+      expect(result).toMatchObject({ succeeded: 2, failed: 1 });
+      expect(result.results.find((row) => row.orderId === missingId)).toMatchObject({
+        ok: false,
+        code: 'not_found',
+      });
+      const again = await owner.ok(
+        api.orders.bulk,
+        { body },
+        { idempotencyKey: `bulk-${provider}` },
+      );
+      const reused = await owner.fails(
+        api.orders.bulk,
+        { body: { ...body, orderIds: [a.id] } },
+        { idempotencyKey: `bulk-${provider}` },
+      );
+      expect(reused.code).toBe('idempotency_key_reused');
+      expect(again).toEqual(result);
+      const events = await world.app.prisma.serviceEvent.count({
+        where: { orderId: a.id, toStatus: 'scheduled' },
+      });
+      expect(events).toBe(1);
+
+      const dateBody = {
+        orderIds: [a.id, b.id],
+        change: { kind: 'installDate' as const, installDate: addDays(today, 4) },
+      };
+      const dateKey = { idempotencyKey: `bulk-date-${provider}` };
+      const moved = await owner.ok(api.orders.bulk, { body: dateBody }, dateKey);
+      expect(moved.succeeded).toBe(2);
+      const detail = await owner.ok(api.orders.get, { params: { id: a.id } });
+      expect(detail.installDate).toBe(addDays(today, 4));
+      // A late retry of the same request must not undo a change made since.
+      await owner.ok(
+        api.orders.update,
+        { params: { id: a.id }, body: { installDate: addDays(today, 5) } },
+        { version: detail.version },
+      );
+      expect(await owner.ok(api.orders.bulk, { body: dateBody }, dateKey)).toEqual(moved);
+      const later = await owner.ok(api.orders.get, { params: { id: a.id } });
+      expect(later.installDate).toBe(addDays(today, 5));
+
+      const employee = await world.createUser('employee');
+      const assigned = await owner.ok(api.orders.bulk, {
+        body: { orderIds: [a.id], change: { kind: 'assign', assignedEmployeeId: employee.id } },
+      });
+      expect(assigned.succeeded).toBe(1);
+
+      const refused = await auditor.fails(api.orders.bulk, {
+        body: { orderIds: [a.id], change: { kind: 'installDate', installDate: null } },
+      });
+      expect(refused.code).toBe('forbidden');
+    });
+
+    it('keeps saved views to their owner and never saves search text', async () => {
+      const view = await owner.ok(api.savedViews.create, {
+        body: { page: 'orders', name: 'Open in Alberta', query: 'province=AB' },
+      });
+      const clash = await owner.fails(api.savedViews.create, {
+        body: { page: 'orders', name: 'Open in Alberta', query: 'province=BC' },
+      });
+      expect(clash.code).toBe('already_exists');
+      for (const query of ['search=Jane', '%73earch=Jane', 'province=Jane Doe', 'note=Jane']) {
+        const refused = await owner.raw(
+          toHttpRequest(api.savedViews.create, {
+            body: { page: 'orders', name: 'Named', query },
+          } as never),
+        );
+        expect(refused.status, query).toBe(400);
+      }
+      const normal = await owner.ok(api.savedViews.create, {
+        body: { page: 'installs', name: 'Week by agent', query: 'group=agent&range=week' },
+      });
+      expect(normal.query).toBe('group=agent&range=week');
+      const wrongPage = await owner.fails(
+        api.savedViews.update,
+        { params: { id: normal.id }, body: { query: 'province=AB' } },
+        { version: normal.version },
+      );
+      expect(wrongPage.code).toBe('validation_failed');
+
+      const other = await dataEntry.ok(api.savedViews.list, { query: { page: 'orders' } });
+      expect(other.items.map((item) => item.id)).not.toContain(view.id);
+      const hidden = await dataEntry.fails(
+        api.savedViews.update,
+        { params: { id: view.id }, body: { name: 'Mine now' } },
+        { version: view.version },
+      );
+      expect(hidden.code).toBe('not_found');
+
+      await owner.ok(
+        api.savedViews.update,
+        { params: { id: view.id }, body: { removed: true } },
+        { version: view.version },
+      );
+      const mine = await owner.ok(api.savedViews.list, { query: { page: 'orders' } });
+      expect(mine.items.map((item) => item.id)).not.toContain(view.id);
+      await owner.ok(api.savedViews.create, {
+        body: { page: 'orders', name: 'Open in Alberta', query: 'province=AB' },
+      });
+    });
+
+    it('exports only the chosen columns, in their order', async () => {
+      await createOrder();
+      const csv = await owner.ok(api.reports.exportOrders, {
+        query: { saleFrom: today, columns: 'orderType,agent' },
+      });
+      const header = String(csv)
+        .split('\n')[0]
+        ?.replace(/^\uFEFF/, '')
+        .trim();
+      expect(header).toBe('Order type,Agent');
+    });
+  });
+
   describe('ownership scope', () => {
     let agentA = '';
     let agentB = '';
@@ -989,6 +1238,43 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       });
       expect(toAgent.code).toBe('invalid_reference');
       expect((await agentClient.fails(api.users.assignable)).code).toBe('forbidden');
+    });
+
+    it('limits counts, the install board and bulk changes to what the user may see', async () => {
+      const employee = await world.createUser('employee', {
+        access: { orderScope: 'assigned', canChangeStatus: false },
+      });
+      const client = world.client();
+      await client.ok(api.auth.signIn, { body: { email: employee.email, password: PASSWORD } });
+      const tomorrow = addDays(today, 1);
+      const mine = await createOrder({ assignedEmployeeId: employee.id });
+      await move(mine.id, 'scheduled', { installDate: tomorrow });
+      await move(orderOfB, 'scheduled', { installDate: tomorrow });
+
+      const counts = await client.ok(api.orders.counts, { query: {} });
+      expect(counts).toMatchObject({ total: 1, open: 1 });
+      const board = await client.ok(api.orders.installBoard, {
+        query: { from: tomorrow, to: tomorrow },
+      });
+      expect(board.items.map((order) => order.id)).toEqual([mine.id]);
+      expect(board.total).toBe(1);
+
+      const moved = await client.ok(api.orders.bulk, {
+        body: {
+          orderIds: [mine.id, orderOfB],
+          change: { kind: 'installDate', installDate: addDays(today, 2) },
+        },
+      });
+      expect(moved.results).toEqual([
+        { orderId: mine.id, ok: true, code: null, message: null },
+        expect.objectContaining({ orderId: orderOfB, ok: false, code: 'not_found' }),
+      ]);
+      const { items } = await owner.ok(api.orderStatuses.list);
+      const installed = items.find((status) => status.stage === 'installed' && status.isDefault);
+      const refused = await client.fails(api.orders.bulk, {
+        body: { orderIds: [mine.id], change: { kind: 'status', toStatusId: installed?.id ?? '' } },
+      });
+      expect(refused.code).toBe('forbidden');
     });
 
     it('keeps agent pay to the linked agent when the scope is narrowed', async () => {

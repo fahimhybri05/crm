@@ -1,7 +1,7 @@
 'use client';
 
 import { api, type ResponseOf } from '@crm/contracts';
-import { COMMISSION_STATUSES, type BusinessPolicy } from '@crm/domain';
+import { COMMISSION_STATUSES, type BusinessPolicy, type OrderType } from '@crm/domain';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import { SelectField, TextArea, TextField, type Option } from '@/components/ui/f
 import { useAction, useApi } from '@/lib/api';
 import { formatDate, formatTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
+import { ORDER_TYPE_OPTIONS } from './order-board-tools';
 
 type Version = ResponseOf<typeof api.policies.list>['items'][number];
 type ChoiceRule =
@@ -178,6 +179,25 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
           />
         </div>
       </Panel>
+      <Panel
+        title="Install dates"
+        description="A new order suggests its install date as the sale date plus these days. People can still pick another date."
+      >
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {ORDER_TYPE_OPTIONS.map(([type, label]) => (
+            <DaysField
+              key={type}
+              label={`${label} (days after sale)`}
+              min={0}
+              value={config.installOffsetDays[type as OrderType]}
+              disabled={!canEdit}
+              onChange={(days) =>
+                change({ installOffsetDays: { ...config.installOffsetDays, [type]: days } })
+              }
+            />
+          ))}
+        </div>
+      </Panel>
       <PayValues
         map={config.legacyPayoutMap}
         canEdit={canEdit}
@@ -216,11 +236,13 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
 
 function DaysField({
   label,
+  min = 1,
   value,
   disabled,
   onChange,
 }: {
   label: string;
+  min?: number;
   value: number;
   disabled: boolean;
   onChange: (value: number) => void;
@@ -229,7 +251,8 @@ function DaysField({
     <TextField
       label={label}
       type="number"
-      min={1}
+      min={min}
+      max={365}
       required
       disabled={disabled}
       value={Number.isNaN(value) ? '' : value}

@@ -25,13 +25,20 @@ export function missingBookingContact(
 export type SameAccountDecision = 'allow' | 'warn' | 'block';
 
 export function checkSameAccount(
-  input: { existingOrders: number; linkedToExisting: boolean },
+  input: {
+    existingOrders: number;
+    linkedToExisting: boolean;
+    /** A reason given to save an unlinked second order anyway (spec §5.4). */
+    overridden?: boolean;
+  },
   policy: BusinessPolicy,
 ): SameAccountDecision {
   if (input.existingOrders === 0) return 'allow';
   switch (policy.sameAccountOrders) {
     case 'linked_only':
-      return input.linkedToExisting ? 'allow' : 'block';
+      if (input.linkedToExisting) return 'allow';
+      // Saved, but R7 stays open so someone reviews the second order.
+      return input.overridden ? 'warn' : 'block';
     case 'warn':
       return 'warn';
     case 'block':
