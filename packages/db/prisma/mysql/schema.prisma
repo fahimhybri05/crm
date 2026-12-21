@@ -150,6 +150,48 @@ enum ExceptionStatus {
   @@map("exception_status")
 }
 
+/// How a product's commission rate is found (spec §7.2).
+enum CommissionMode {
+  own_rate
+  same_as_product
+  flat
+
+  @@map("commission_mode")
+}
+
+/// Dealer: what the provider pays the dealer. Agent: what the dealer pays the agent.
+enum CommissionLayer {
+  dealer
+  agent
+
+  @@map("commission_layer")
+}
+
+/// earn: an install's amount. void: cancels an earn line in its own, still open month.
+/// clawback: takes an earn line back in a later month. adjustment: a person's correction.
+enum CommissionLineKind {
+  earn
+  void
+  clawback
+  adjustment
+
+  @@map("commission_line_kind")
+}
+
+enum CommissionPeriodStatus {
+  open
+  closed
+
+  @@map("commission_period_status")
+}
+
+enum RateCardKind {
+  agent
+  dealer_tier
+
+  @@map("rate_card_kind")
+}
+
 model User {
   id                 String           @id @default(uuid(7)) @db.Char(36)
   email              String
@@ -246,36 +288,43 @@ model UserRole {
 
 /// Append-only. Holds the business decisions that may change; see docs/adr/0001.
 model PolicyVersion {
-  version       Int                @id
-  effectiveFrom DateTime           @map("effective_from") @db.Date
-  config        Json
-  reason        String             @db.Text
-  serviceEvents ServiceEvent[]
-  payoutEvents  PayoutEvent[]
-  agentLedger   AgentLedgerEntry[]
-  createdAt     DateTime           @default(now()) @map("created_at") @db.DateTime(3)
-  createdById   String             @map("created_by") @db.Char(36)
+  version         Int                @id
+  effectiveFrom   DateTime           @map("effective_from") @db.Date
+  config          Json
+  reason          String             @db.Text
+  serviceEvents   ServiceEvent[]
+  payoutEvents    PayoutEvent[]
+  agentLedger     AgentLedgerEntry[]
+  commissionLines CommissionLine[]
+  createdAt       DateTime           @default(now()) @map("created_at") @db.DateTime(3)
+  createdById     String             @map("created_by") @db.Char(36)
 
   @@index([effectiveFrom])
   @@map("policy_versions")
 }
 
 model Agent {
-  id          String             @id @default(uuid(7)) @db.Char(36)
-  code        String             @unique
-  displayName String             @map("display_name")
-  team        String?
-  active      Boolean            @default(true)
-  aliases     AgentAlias[]
-  orders      Order[]
-  rates       AgentRate[]
-  ledger      AgentLedgerEntry[]
-  user        User?
-  createdAt   DateTime           @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
-  deletedAt   DateTime?          @map("deleted_at") @db.DateTime(3)
-  createdById String             @map("created_by") @db.Char(36)
-  version     Int                @default(1)
+  id              String             @id @default(uuid(7)) @db.Char(36)
+  code            String             @unique
+  displayName     String             @map("display_name")
+  team            String?
+  active          Boolean            @default(true)
+  /// False for the dealer's own agent (KM): its installs earn the dealer only (spec §7.1).
+  earnsPayout     Boolean            @default(true) @map("earns_payout")
+  rateEntries     RateCardEntry[]
+  multipliers     AgentMultiplier[]
+  payouts         AgentPayout[]
+  commissionLines CommissionLine[]
+  aliases         AgentAlias[]
+  orders          Order[]
+  rates           AgentRate[]
+  ledger          AgentLedgerEntry[]
+  user            User?
+  createdAt       DateTime           @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt       DateTime?          @map("deleted_at") @db.DateTime(3)
+  createdById     String             @map("created_by") @db.Char(36)
+  version         Int                @default(1)
 
   @@map("agents")
 }
@@ -384,36 +433,50 @@ model SavedView {
 }
 
 model LeadSource {
-  id          String    @id @default(uuid(7)) @db.Char(36)
-  code        String    @unique
-  name        String
-  active      Boolean   @default(true)
-  orders      Order[]
-  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
-  deletedAt   DateTime? @map("deleted_at") @db.DateTime(3)
-  createdById String    @map("created_by") @db.Char(36)
-  version     Int       @default(1)
+  id              String            @id @default(uuid(7)) @db.Char(36)
+  code            String            @unique
+  name            String
+  active          Boolean           @default(true)
+  orders          Order[]
+  rateEntries     RateCardEntry[]
+  multipliers     AgentMultiplier[]
+  commissionLines CommissionLine[]
+  createdAt       DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt       DateTime?         @map("deleted_at") @db.DateTime(3)
+  createdById     String            @map("created_by") @db.Char(36)
+  version         Int               @default(1)
 
   @@map("lead_sources")
 }
 
 model Product {
-  id          String         @id @default(uuid(7)) @db.Char(36)
-  code        String         @unique
-  name        String
-  category    String
-  speedMbps   Int?           @map("speed_mbps")
-  active      Boolean        @default(true)
-  aliases     ProductAlias[]
-  orderLines  OrderLine[]
-  agentRates  AgentRate[]
-  createdAt   DateTime       @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt   DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
-  deletedAt   DateTime?      @map("deleted_at") @db.DateTime(3)
-  createdById String         @map("created_by") @db.Char(36)
-  version     Int            @default(1)
+  id                     String           @id @default(uuid(7)) @db.Char(36)
+  code                   String           @unique
+  name                   String
+  category               String
+  speedMbps              Int?             @map("speed_mbps")
+  active                 Boolean          @default(true)
+  commissionMode         CommissionMode   @default(own_rate) @map("commission_mode")
+  /// For same_as_product: the product whose rate this one uses.
+  commissionRefProductId String?          @map("commission_ref_product_id") @db.Char(36)
+  commissionRefProduct   Product?         @relation("CommissionRef", fields: [commissionRefProductId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  commissionReferencedBy Product[]        @relation("CommissionRef")
+  /// For flat: the amount when the rate card has none for this product.
+  flatAmountCents        BigInt?          @map("flat_amount_cents")
+  rateEntries            RateCardEntry[]
+  commissionLines        CommissionLine[] @relation("LineProduct")
+  commissionRateLines    CommissionLine[] @relation("LineRateProduct")
+  aliases                ProductAlias[]
+  orderLines             OrderLine[]
+  agentRates             AgentRate[]
+  createdAt              DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt              DateTime?        @map("deleted_at") @db.DateTime(3)
+  createdById            String           @map("created_by") @db.Char(36)
+  version                Int              @default(1)
 
+  @@index([commissionRefProductId])
   @@map("products")
 }
 
@@ -493,45 +556,50 @@ model Account {
 }
 
 model Order {
-  id                 String           @id @default(uuid(7)) @db.Char(36)
-  customerId         String           @map("customer_id") @db.Char(36)
-  customer           Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  serviceAddressId   String?          @map("service_address_id") @db.Char(36)
-  serviceAddress     Address?         @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  accountId          String?          @map("account_id") @db.Char(36)
-  account            Account?         @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  agentId            String           @map("agent_id") @db.Char(36)
-  agent              Agent            @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  sourceId           String           @map("source_id") @db.Char(36)
-  source             LeadSource       @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  relatedOrderId     String?          @map("related_order_id") @db.Char(36)
-  relatedOrder       Order?           @relation("OrderLinks", fields: [relatedOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  relatedOrders      Order[]          @relation("OrderLinks")
-  linkType           OrderLink?       @map("link_type")
-  importRowId        String?          @map("import_row_id") @db.Char(36)
-  importRow          ImportRow?       @relation(fields: [importRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  provider           String           @default("rogers")
-  orderNumber        String?          @map("order_number")
-  saleDate           DateTime         @map("sale_date") @db.Date
-  installDate        DateTime?        @map("install_date") @db.Date
+  id                      String           @id @default(uuid(7)) @db.Char(36)
+  customerId              String           @map("customer_id") @db.Char(36)
+  customer                Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  serviceAddressId        String?          @map("service_address_id") @db.Char(36)
+  serviceAddress          Address?         @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  accountId               String?          @map("account_id") @db.Char(36)
+  account                 Account?         @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  agentId                 String           @map("agent_id") @db.Char(36)
+  agent                   Agent            @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceId                String           @map("source_id") @db.Char(36)
+  source                  LeadSource       @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  relatedOrderId          String?          @map("related_order_id") @db.Char(36)
+  relatedOrder            Order?           @relation("OrderLinks", fields: [relatedOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  relatedOrders           Order[]          @relation("OrderLinks")
+  linkType                OrderLink?       @map("link_type")
+  importRowId             String?          @map("import_row_id") @db.Char(36)
+  importRow               ImportRow?       @relation(fields: [importRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  provider                String           @default("rogers")
+  orderNumber             String?          @map("order_number")
+  saleDate                DateTime         @map("sale_date") @db.Date
+  installDate             DateTime?        @map("install_date") @db.Date
   /// Projection of the latest service event.
-  serviceStatus      ServiceStatus    @default(draft) @map("service_status")
+  serviceStatus           ServiceStatus    @default(draft) @map("service_status")
   /// Null only on orders saved before order types, until the worker infers one.
-  orderType          OrderType?       @map("order_type")
+  orderType               OrderType?       @map("order_type")
   /// The configurable status. Null only on orders the status backfill has not reached yet.
-  statusId           String?          @map("status_id") @db.Char(36)
-  status             OrderStatus?     @relation(fields: [statusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  statusId                String?          @map("status_id") @db.Char(36)
+  status                  OrderStatus?     @relation(fields: [statusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Projection of the latest payout event.
-  commissionStatus   CommissionStatus @default(not_due) @map("commission_status")
-  isRenewal          Boolean          @default(false) @map("is_renewal")
-  refFlag            Boolean?         @map("ref_flag")
-  attributionRule    AttributionRule  @map("attribution_rule")
-  portalLogin        String?          @map("portal_login")
-  assignedEmployeeId String?          @map("assigned_employee_id") @db.Char(36)
-  assignedEmployee   User?            @relation("AssignedEmployee", fields: [assignedEmployeeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  notes              Note[]
+  commissionStatus        CommissionStatus @default(not_due) @map("commission_status")
+  isRenewal               Boolean          @default(false) @map("is_renewal")
+  refFlag                 Boolean?         @map("ref_flag")
+  attributionRule         AttributionRule  @map("attribution_rule")
+  portalLogin             String?          @map("portal_login")
+  assignedEmployeeId      String?          @map("assigned_employee_id") @db.Char(36)
+  assignedEmployee        User?            @relation("AssignedEmployee", fields: [assignedEmployeeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  notes                   Note[]
   /// Lower-case text for the search box: name, account and order number.
-  searchText         String           @default("") @map("search_text") @db.VarChar(700)
+  searchText              String           @default("") @map("search_text") @db.VarChar(700)
+  /// Raised by the commission engine each time it works on the order, so two workers never do.
+  commissionRev           Int              @default(0) @map("commission_rev")
+  /// The order version the commission engine last brought its lines up to date with.
+  commissionSyncedVersion Int?             @map("commission_synced_version")
+  commissionLines         CommissionLine[]
 
   lines         OrderLine[]
   serviceEvents ServiceEvent[]
@@ -562,20 +630,21 @@ model Order {
 }
 
 model OrderLine {
-  id                String    @id @default(uuid(7)) @db.Char(36)
-  orderId           String    @map("order_id") @db.Char(36)
-  order             Order     @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  productId         String    @map("product_id") @db.Char(36)
-  product           Product   @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  quantity          Int       @default(1)
-  isBase            Boolean   @map("is_base")
-  monthlyPriceCents BigInt?   @map("monthly_price_cents")
-  currency          String    @default("CAD") @db.Char(3)
-  createdAt         DateTime  @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
-  deletedAt         DateTime? @map("deleted_at") @db.DateTime(3)
-  createdById       String    @map("created_by") @db.Char(36)
-  version           Int       @default(1)
+  id                String           @id @default(uuid(7)) @db.Char(36)
+  orderId           String           @map("order_id") @db.Char(36)
+  order             Order            @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  productId         String           @map("product_id") @db.Char(36)
+  product           Product          @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  quantity          Int              @default(1)
+  isBase            Boolean          @map("is_base")
+  monthlyPriceCents BigInt?          @map("monthly_price_cents")
+  commissionLines   CommissionLine[]
+  currency          String           @default("CAD") @db.Char(3)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt         DateTime?        @map("deleted_at") @db.DateTime(3)
+  createdById       String           @map("created_by") @db.Char(36)
+  version           Int              @default(1)
 
   @@index([orderId])
   @@index([productId])
@@ -665,6 +734,177 @@ model AgentRate {
 
 /// Append-only. Money owed to and paid to agents: earned on install, clawbacks, adjustments
 /// and payments. An agent's balance is the sum of amount_cents.
+/// One versioned amount on a rate card: an agent's card, or a dealer tier's (spec §7.2). Rows are
+/// never changed: a new amount is a new row from a date, and a null amount clears the rate.
+model RateCardEntry {
+  id            String       @id @default(uuid(7)) @db.Char(36)
+  kind          RateCardKind
+  agentId       String?      @map("agent_id") @db.Char(36)
+  agent         Agent?       @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tier          Int?
+  /// "agent:<agent id>" or "tier:<n>". Keeps the unique key the same on both databases.
+  cardKey       String       @map("card_key") @db.VarChar(50)
+  productId     String       @map("product_id") @db.Char(36)
+  product       Product      @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceId      String?      @map("source_id") @db.Char(36)
+  source        LeadSource?  @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The source id, or "any".
+  sourceKey     String       @map("source_key") @db.VarChar(36)
+  amountCents   BigInt?      @map("amount_cents")
+  currency      String       @default("CAD") @db.Char(3)
+  effectiveFrom DateTime     @map("effective_from") @db.Date
+  reason        String?      @db.Text
+  createdAt     DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  createdById   String       @map("created_by") @db.Char(36)
+
+  commissionLines CommissionLine[]
+
+  @@unique([cardKey, productId, sourceKey, effectiveFrom])
+  @@index([agentId])
+  @@index([productId])
+  @@index([sourceId])
+  @@map("rate_card_entries")
+}
+
+/// A per-agent, per-month bonus on agent pay, optionally for one source (spec §7.4).
+model AgentMultiplier {
+  id          String      @id @default(uuid(7)) @db.Char(36)
+  agentId     String      @map("agent_id") @db.Char(36)
+  agent       Agent       @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// First day of the month.
+  month       DateTime    @db.Date
+  sourceId    String?     @map("source_id") @db.Char(36)
+  source      LeadSource? @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// 10000 is ×1, 20000 is ×2.
+  basisPoints Int         @map("basis_points")
+  note        String?     @db.Text
+  /// "<agent id>|<yyyy-mm>|<source id or any>" while live, null once removed: one live
+  /// multiplier per agent, month and source on both databases.
+  liveKey     String?     @unique @map("live_key") @db.VarChar(90)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?   @map("deleted_at") @db.DateTime(3)
+  createdById String      @map("created_by") @db.Char(36)
+  version     Int         @default(1)
+
+  @@index([agentId, month])
+  @@index([sourceId])
+  @@index([month])
+  @@map("agent_multipliers")
+}
+
+/// A commission month: open until the Super Admin closes it (spec §7.6).
+model CommissionPeriod {
+  id          String                 @id @default(uuid(7)) @db.Char(36)
+  /// First day of the month.
+  month       DateTime               @unique @db.Date
+  status      CommissionPeriodStatus @default(open)
+  /// The dealer tier, frozen when the month closes.
+  finalTier   Int?                   @map("final_tier")
+  /// Something that prices the whole month changed: a multiplier, the policy or the tier.
+  needsSync   Boolean                @default(false) @map("needs_sync")
+  closedAt    DateTime?              @map("closed_at") @db.DateTime(3)
+  closedById  String?                @map("closed_by") @db.Char(36)
+  createdAt   DateTime               @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?              @map("deleted_at") @db.DateTime(3)
+  createdById String                 @map("created_by") @db.Char(36)
+  version     Int                    @default(1)
+
+  @@index([needsSync])
+  @@map("commission_periods")
+}
+
+/// The materialised commission of each product line, for the dealer and for the agent (spec §7.5).
+/// Append-only: a change is a void, clawback or adjustment row, never an edit.
+model CommissionLine {
+  id             String             @id @default(uuid(7)) @db.Char(36)
+  layer          CommissionLayer
+  kind           CommissionLineKind
+  orderId        String?            @map("order_id") @db.Char(36)
+  order          Order?             @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orderLineId    String?            @map("order_line_id") @db.Char(36)
+  orderLine      OrderLine?         @relation(fields: [orderLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  agentId        String             @map("agent_id") @db.Char(36)
+  agent          Agent              @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceId       String?            @map("source_id") @db.Char(36)
+  source         LeadSource?        @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  productId      String?            @map("product_id") @db.Char(36)
+  product        Product?           @relation("LineProduct", fields: [productId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// The product whose rate was used; differs for same-as products.
+  rateProductId  String?            @map("rate_product_id") @db.Char(36)
+  rateProduct    Product?           @relation("LineRateProduct", fields: [rateProductId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  quantity       Int?
+  /// First day of the month the line counts in.
+  month          DateTime           @db.Date
+  /// First day of the install month the line was earned for, when it counts in another month
+  /// because that month was already closed. Null means the same as "month".
+  earnedMonth    DateTime?          @map("earned_month") @db.Date
+  tier           Int?
+  rateCents      BigInt?            @map("rate_cents")
+  basisPoints    Int?               @map("basis_points")
+  rateMissing    Boolean            @default(false) @map("rate_missing")
+  rateEntryId    String?            @map("rate_entry_id") @db.Char(36)
+  rateEntry      RateCardEntry?     @relation(fields: [rateEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Signed: earn and positive adjustments add, void and clawback take away.
+  amountCents    BigInt             @map("amount_cents")
+  currency       String             @default("CAD") @db.Char(3)
+  /// The earn line a void or clawback reverses. Unique, so a line is reversed once.
+  reversesLineId String?            @unique @map("reverses_line_id") @db.Char(36)
+  reverses       CommissionLine?    @relation("Reversal", fields: [reversesLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy     CommissionLine?    @relation("Reversal")
+  reason         String?            @db.Text
+  policyVersion  Int                @map("policy_version")
+  policy         PolicyVersion      @relation(fields: [policyVersion], references: [version], onDelete: Restrict, onUpdate: Restrict)
+  createdAt      DateTime           @default(now()) @map("created_at") @db.DateTime(3)
+  createdById    String             @map("created_by") @db.Char(36)
+
+  @@index([orderId])
+  @@index([orderLineId])
+  @@index([agentId, month])
+  @@index([month, layer])
+  @@index([sourceId])
+  @@index([productId])
+  @@index([rateProductId])
+  @@index([rateEntryId])
+  @@index([policyVersion])
+  @@index([earnedMonth])
+  @@map("commission_lines")
+}
+
+/// What the dealer paid an agent for one closed month (spec §7.6), with a snapshot of what was
+/// owed. Unmarking sets deleted_at with a reason; the row is never removed.
+model AgentPayout {
+  id           String    @id @default(uuid(7)) @db.Char(36)
+  agentId      String    @map("agent_id") @db.Char(36)
+  agent        Agent     @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// First day of the month paid for.
+  month        DateTime  @db.Date
+  /// What the agent lines of the month added up to when it was marked paid.
+  owedCents    BigInt    @map("owed_cents")
+  paidCents    BigInt    @map("paid_cents")
+  currency     String    @default("CAD") @db.Char(3)
+  paidOn       DateTime  @map("paid_on") @db.Date
+  method       String?
+  reference    String?
+  note         String?   @db.Text
+  /// The month's lines and totals per product at the time, so the payout can be explained later.
+  snapshot     Json
+  /// "<agent id>|<yyyy-mm>" while marked paid, null once unmarked: one payout per agent and month.
+  liveKey      String?   @unique @map("live_key") @db.VarChar(50)
+  unmarkReason String?   @map("unmark_reason") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt    DateTime? @map("deleted_at") @db.DateTime(3)
+  createdById  String    @map("created_by") @db.Char(36)
+  version      Int       @default(1)
+
+  @@index([agentId, month])
+  @@index([month])
+  @@index([paidOn])
+  @@map("agent_payouts")
+}
+
 model AgentLedgerEntry {
   id             String          @id @default(uuid(7)) @db.Char(36)
   agentId        String          @map("agent_id") @db.Char(36)

@@ -39,6 +39,10 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
 | `items[].config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
 | `items[].config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
+| `items[].config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250]}` |
+| `items[].config.commission.startsOn` | date or null |  |
+| `items[].config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
+| `items[].config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
 | `items[].reason` | string |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].createdBy` | string |  |
@@ -86,6 +90,13 @@ Response shape, with example values:
           "business": 1,
           "mobile": 1,
           "5g": 1
+        },
+        "commission": {
+          "startsOn": "2027-01-04",
+          "tierCountUnit": "orders",
+          "tierMinimums": [
+            1
+          ]
         }
       },
       "reason": "text",
@@ -131,6 +142,10 @@ Response shape, with example values:
 | `config.installOffsetDays.business` | integer | yes | minimum 0, maximum 365 |
 | `config.installOffsetDays.mobile` | integer | yes | minimum 0, maximum 365 |
 | `config.installOffsetDays.5g` | integer | yes | minimum 0, maximum 365 |
+| `config.commission` | object | no | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250]}` |
+| `config.commission.startsOn` | date or null | yes |  |
+| `config.commission.tierCountUnit` | choice | yes | One of: `orders`, `lines` |
+| `config.commission.tierMinimums` | list of integer | yes | at least 1 items, at most 10 items |
 | `reason` | string | yes | at most 1000 characters |
 
 ### Response 201
@@ -158,6 +173,10 @@ Response shape, with example values:
 | `config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
 | `config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
 | `config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
+| `config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250]}` |
+| `config.commission.startsOn` | date or null |  |
+| `config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
+| `config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
 | `reason` | string |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `createdBy` | string |  |
@@ -202,6 +221,13 @@ Response shape, with example values:
       "business": 1,
       "mobile": 1,
       "5g": 1
+    },
+    "commission": {
+      "startsOn": "2027-01-04",
+      "tierCountUnit": "orders",
+      "tierMinimums": [
+        1
+      ]
     }
   },
   "reason": "text",

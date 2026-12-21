@@ -3,30 +3,12 @@ import {
   addMonths,
   businessPolicySchema,
   DEFAULT_ROLES,
-  earnedForOrder,
   INITIAL_POLICY,
   isIsoMonth,
   monthlyStatement,
   monthsBetween,
   monthStart,
-  pickRate,
-  type AgentRateRow,
 } from '../src/index.js';
-
-const rate = (
-  id: string,
-  agentId: string | null,
-  productId: string,
-  amountCents: bigint,
-  effectiveFrom: string,
-): AgentRateRow => ({ id, agentId, productId, amountCents, effectiveFrom });
-
-const rates = [
-  rate('d1', null, 'fibre', 4000n, '2026-01-01'),
-  rate('d2', null, 'fibre', 4500n, '2026-10-01'),
-  rate('a1', 'saiful', 'fibre', 6000n, '2026-09-15'),
-  rate('d3', null, 'tv', 1000n, '2026-01-01'),
-];
 
 describe('months', () => {
   it('steps across years', () => {
@@ -44,46 +26,6 @@ describe('months', () => {
     expect(isIsoMonth('2026-09')).toBe(true);
     expect(isIsoMonth('2026-13')).toBe(false);
     expect(isIsoMonth('2026-9')).toBe(false);
-  });
-});
-
-describe('agent rates', () => {
-  it("uses the agent's own rate in force on the date", () => {
-    expect(pickRate(rates, 'saiful', 'fibre', '2026-09-20')?.id).toBe('a1');
-  });
-  it('falls back to the default rate card', () => {
-    expect(pickRate(rates, 'saiful', 'fibre', '2026-09-01')?.id).toBe('d1');
-    expect(pickRate(rates, 'abed', 'fibre', '2026-09-20')?.id).toBe('d1');
-    expect(pickRate(rates, 'abed', 'fibre', '2026-10-01')?.id).toBe('d2');
-    expect(pickRate(rates, 'saiful', 'tv', '2026-10-01')?.id).toBe('d3');
-  });
-  it('finds nothing before the first rate or for an unknown product', () => {
-    expect(pickRate(rates, 'abed', 'fibre', '2025-12-31')).toBeNull();
-    expect(pickRate(rates, 'abed', 'phone', '2026-10-01')).toBeNull();
-  });
-});
-
-describe('earned amount', () => {
-  it('multiplies each rate by the quantity', () => {
-    const result = earnedForOrder(rates, 'saiful', '2026-09-20', [
-      { productId: 'fibre', quantity: 1 },
-      { productId: 'tv', quantity: 2 },
-    ]);
-    expect(result).toEqual({
-      ok: true,
-      amountCents: 8000n,
-      lines: [
-        { productId: 'fibre', quantity: 1, rateId: 'a1', rateCents: '6000', amountCents: '6000' },
-        { productId: 'tv', quantity: 2, rateId: 'd3', rateCents: '1000', amountCents: '2000' },
-      ],
-    });
-  });
-  it('earns nothing while a product has no rate', () => {
-    const result = earnedForOrder(rates, 'saiful', '2026-09-20', [
-      { productId: 'fibre', quantity: 1 },
-      { productId: 'phone', quantity: 1 },
-    ]);
-    expect(result).toEqual({ ok: false, missingProductIds: ['phone'] });
   });
 });
 

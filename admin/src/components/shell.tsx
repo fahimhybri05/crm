@@ -4,6 +4,7 @@ import { api } from '@crm/contracts';
 import type { Permission } from '@crm/domain';
 import {
   BadgeDollarSign,
+  Landmark,
   BookUser,
   ChartNoAxesColumn,
   CircleAlert,
@@ -54,6 +55,12 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
         label: 'Commission',
         icon: BadgeDollarSign,
         permission: 'payouts.view',
+      },
+      {
+        href: '/commission/month',
+        label: 'Commission month',
+        icon: Landmark,
+        permission: 'commission.view_dealer',
       },
       { href: '/agent-pay', label: 'Agent pay', icon: HandCoins, permission: 'payouts.view' },
       {
@@ -287,8 +294,14 @@ function Navigation({ collapsed, onNavigate }: { collapsed: boolean; onNavigate:
     { enabled: can('exceptions.view'), refetchInterval: 60_000 },
   );
   const open = summary.data?.items.reduce((sum, item) => sum + item.count, 0) ?? 0;
-  const isCurrent = (href: string) =>
+  const matches = (href: string) =>
     href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+  // A deeper item, such as /commission/month, wins over the item it sits under.
+  const isCurrent = (href: string) =>
+    matches(href) &&
+    !GROUPS.some((group) =>
+      group.items.some((item) => item.href.startsWith(`${href}/`) && matches(item.href)),
+    );
   return (
     <nav
       aria-label="Main"

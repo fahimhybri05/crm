@@ -63,6 +63,9 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `duplicate_account` | 409 | Another order uses this account. Link them as a renewal or add-on. |
 | `idempotency_key_reused` | 409 | The Idempotency-Key was already used for a different request. |
 | `request_in_progress` | 409 | A request with this Idempotency-Key is still running. Retry shortly. |
+| `commission_month_closed` | 409 | The commission month is closed. Changes go to the current open month. |
+| `commission_month_open` | 409 | Close the commission month first. |
+| `commission_month_paid` | 409 | An agent payout of this month is marked paid. Unmark it before reopening the month. |
 | `import_already_uploaded` | 409 | The same file was already imported. |
 | `import_not_ready` | 409 | The import is not in a state that allows this action. |
 | `import_unconfirmed` | 409 | The import uses business meanings that are not confirmed yet. |
@@ -197,15 +200,35 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 
 | Method | Path | Purpose | Permission |
 | --- | --- | --- | --- |
-| GET | `/agent-rates` | [List the pay rate for each product, with its history](agent-pay.md#list-the-pay-rate-for-each-product-with-its-history) | `payouts.view` |
-| POST | `/agent-rates` | [Set what an agent earns for one product from a date](agent-pay.md#set-what-an-agent-earns-for-one-product-from-a-date) | `commission.rates` |
 | GET | `/agent-pay` | [Each agent's pay for one month](agent-pay.md#each-agents-pay-for-one-month) | `payouts.view` |
 | GET | `/agent-pay/agents/:id` | [One agent's pay month by month](agent-pay.md#one-agents-pay-month-by-month) | `commission.view_own` |
 | GET | `/agent-pay/agents/:id/entries` | [An agent's pay entries, newest first](agent-pay.md#an-agents-pay-entries-newest-first) | `commission.view_own` |
-| GET | `/agent-pay/waiting` | [Installed orders that earn nothing yet because a product has no rate](agent-pay.md#installed-orders-that-earn-nothing-yet-because-a-product-has-no-rate) | `payouts.view` |
 | POST | `/agent-pay/agents/:id/payments` | [Record a payment made to an agent](agent-pay.md#record-a-payment-made-to-an-agent) | `commission.pay` |
 | POST | `/agent-pay/agents/:id/adjustments` | [Correct an agent's balance](agent-pay.md#correct-an-agents-balance) | `commission.pay` |
 | GET | `/agent-pay.csv` | [Download one month's agent pay as CSV](agent-pay.md#download-one-months-agent-pay-as-csv) | `payouts.view` |
+
+### [commission-engine](commission-engine.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/commission/settings` | [How each product's rate is found, and which agents earn pay](commission-engine.md#how-each-products-rate-is-found-and-which-agents-earn-pay) | `commission.rates` |
+| PATCH | `/commission/products/:id` | [Set how a product's commission rate is found](commission-engine.md#set-how-a-products-commission-rate-is-found) | `commission.rates` |
+| PATCH | `/commission/agents/:id` | [Set whether an agent earns pay](commission-engine.md#set-whether-an-agent-earns-pay) | `commission.rates` |
+| GET | `/rate-cards/entries` | [Every rate on one rate card, with its history](commission-engine.md#every-rate-on-one-rate-card-with-its-history) | `commission.rates` |
+| POST | `/rate-cards/entries` | [Set rates on a rate card from a date](commission-engine.md#set-rates-on-a-rate-card-from-a-date) | `commission.rates` |
+| GET | `/multipliers` | [The agent multipliers of a month](commission-engine.md#the-agent-multipliers-of-a-month) | `commission.rates` |
+| POST | `/multipliers` | [Multiply an agent's pay for a month](commission-engine.md#multiply-an-agents-pay-for-a-month) | `commission.rates` |
+| PATCH | `/multipliers/:id` | [Change or remove a multiplier](commission-engine.md#change-or-remove-a-multiplier) | `commission.rates` |
+| GET | `/commission/months/:month` | [A month's dealer commission, agent payouts and what the dealer keeps](commission-engine.md#a-months-dealer-commission-agent-payouts-and-what-the-dealer-keeps) | `commission.view_dealer` |
+| GET | `/commission/lines` | [Commission lines, newest first](commission-engine.md#commission-lines-newest-first) | `commission.view_own` |
+| POST | `/commission/months/:month/recalculate` | [Reprice a month at the rates in force now](commission-engine.md#reprice-a-month-at-the-rates-in-force-now) | `commission.rates` |
+| POST | `/commission/months/:month/close` | [Close a month: freeze its tier and lock its lines](commission-engine.md#close-a-month-freeze-its-tier-and-lock-its-lines) | `commission.rates` |
+| POST | `/commission/months/:month/reopen` | [Reopen a closed month](commission-engine.md#reopen-a-closed-month) | `commission.rates` |
+| GET | `/commission/months/:month/payouts` | [What each agent is owed for a month, and what was paid](commission-engine.md#what-each-agent-is-owed-for-a-month-and-what-was-paid) | `commission.view_own` |
+| POST | `/commission/payouts` | [Mark an agent's month paid](commission-engine.md#mark-an-agents-month-paid) | `commission.pay` |
+| PATCH | `/commission/payouts/:id` | [Unmark a payout](commission-engine.md#unmark-a-payout) | `commission.pay` |
+| GET | `/commission/reports/dealer` | [Dealer P&L by month: dealer commission, agent payouts, kept and tier](commission-engine.md#dealer-pl-by-month-dealer-commission-agent-payouts-kept-and-tier) | `commission.view_dealer` |
+| GET | `/commission/reports/agents.csv` | [Monthly agent commission report as CSV](commission-engine.md#monthly-agent-commission-report-as-csv) | `payouts.view` |
 
 ### [Business policies](policies.md)
 

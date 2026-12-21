@@ -2,6 +2,77 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.14.0] - 2026-12-21
+
+### Added
+
+- Closing a commission month (spec §7.6, ADR 0008): every order of the month is brought up to date, the tier is frozen and the month's lines are locked. A later change to one of its orders is written as a clawback, or a new line, in the first open month from today; each line shows the month it was earned for (`earnedMonth`). Any month can be closed, including the current one. Reopening is refused while a payout of the month is marked paid. `api`: `POST /commission/months/:month/close` and `/reopen`. `admin`: Close month and Reopen on the Commission month page.
+- Agent payouts: an agent's closed month can be marked paid, with the amount, date, method and reference. A snapshot of the month's agent lines and what was owed is kept with it, and the difference between owed and paid shows as the variance. One payout per agent and month; unmark it, with a reason, to correct it. A payout counts as a payment in the agent's balance in the month it was paid, next to "Record payment". `api`: `GET /commission/months/:month/payouts`, `POST /commission/payouts` (with `Idempotency-Key`) and `PATCH /commission/payouts/:id`. `admin`: an "Agent payouts" view on the Commission month page, and the month payout on each agent's statement.
+- Dealer P&L: twelve months of dealer commission, agent payouts, what the dealer keeps, clawbacks, amounts paid, tier and install count. `api`: `GET /commission/reports/dealer`. `admin`: Commission month → Dealer P&L.
+- Monthly agent commission report as CSV: per agent and product, then owed, paid and variance. Audited. `api`: `GET /commission/reports/agents.csv`.
+- Database: table `agent_payouts`; columns `commission_lines.earned_month`, `commission_periods.closed_at` and `closed_by`, and `agent_multipliers.live_key`; a foreign key and index on `commission_lines.rate_entry_id`; CHECKs that a closed month has its tier and closer, and that a live payout or multiplier has its key. Migration `20261221140000_commission_month_guard` adds a trigger that refuses a commission line in a closed month, and an index on `commission_lines.earned_month`.
+
+### Fixed
+
+- A disconnected order no longer loses its commission lines or lowers its month's install count. Money goes back only when the provider claws back.
+- A line replaced for another reason, such as a multiplier change, keeps the rate it was written with. Before, it took a rate entered later, which could price a $0 line without the recalculation preview.
+- A month's tier now uses the business rules in force at the end of that month, and its lines record that version. Before, a new version of the tier rules repriced every open month.
+- Orders whose agent pay was posted to the ledger before 0.13.0 no longer get a second agent line, and their pay is taken back once when they stop earning, as before.
+- Changing whether an agent earns a payout now reprices that agent's lines in open months.
+- Recalculating a month needs `commission.view_dealer`, and writes only exactly what the preview showed, even if the worker changes an order in between.
+- Two multipliers for the same agent, month and source can no longer be saved at the same time.
+- The worker no longer overwrites an order's "Last changed" time when the order changed while it was being synced, and one failing order no longer holds up the rest of its month.
+- The per-agent order count on the Commission month page counts the line's agent, like the amounts.
+- `admin`: removing a multiplier asks for confirmation.
+- A worker pass that started before a month was closed can no longer write lines into that month; the database refuses such a line too.
+- Closing a month no longer holds every order of the month locked in one long transaction: orders are brought up to date one by one, then the month is frozen in a short transaction that refuses if anything changed meanwhile.
+- Marking a payout and reopening the same month at the same time can no longer both succeed.
+- An open month that holds lines landed from a closed month with another tier is no longer repriced on every worker pass.
+- Recalculating a month no longer reprices the lines of a closed month that landed in it.
+- Changing whether an agent earns a payout no longer reprices closed months when one of their orders is edited later.
+- A payout can no longer be marked paid on a future date.
+- An order paid on the old agent ledger stays there even after that pay was taken back, as the old poster never paid an order twice.
+- The Dealer P&L reads each figure in one query for the whole range.
+- A rate corrected on the same day it starts now applies: the commission engine took the first entry saved for that date, while the rate card showed the last one.
+- `admin`: the refresh button on Agent payouts also refreshes the month's figures above the table.
+- `admin`: an agent statement shows a dash, not "Not paid", in months with nothing earned.
+- A missing required field now reads "Required" instead of "Invalid input: expected string, received undefined", in API problems and in the admin forms.
+
+### Upgrade
+
+- Run `pnpm db:deploy` for migrations `20261221130000_month_close_and_payouts` and `20261221140000_commission_month_guard`. The first adds the table and columns above and fills `agent_multipliers.live_key` for live multipliers. If two live multipliers share an agent, month and source, it stops: remove one of them first (on MySQL a failed migration can be half applied: restore the backup taken before the upgrade, as `docs/DEPLOYMENT.md` "11. Roll back" says, then run it again). The second adds the closed-month trigger and an index. Then restart `./run.sh`.
+
+## [0.13.0] - 2026-12-21
+
+### Added
+
+- Commission engine, part one (spec `docs/NEW_PLAN.MD` §7 and §11, ADR 0008). Every installed order now gets commission lines in two layers: what the provider pays the dealer, at the tier of the install month, and what the dealer pays the agent. Lines are append-only: a change is written as a reversal and a new line, never an edit.
+- Rate cards: one per agent and one per dealer tier, with a rate per product, and per lead source on agent cards. Rates are versions from a date; a new rate applies to installs from that date. `api`: `GET`, `POST /rate-cards/entries`. `admin`: Agent pay → Rate cards.
+- Product commission modes: the product's own rate, the rate of another product, or a flat amount used when a card has no rate. `api`: `GET /commission/settings`, `PATCH /commission/products/:id`.
+- Agents who earn no payout, such as the dealer's own login, get dealer lines only. `api`: `PATCH /commission/agents/:id`.
+- Multipliers: raise or lower an agent's pay for a month, for every source or one. The month's agent lines are repriced by the worker. `api`: `GET`, `POST /multipliers` and `PATCH /multipliers/:id` (with `If-Match`).
+- Commission month page: the tier and install count, what the dealer earns, what agents earn and what the dealer keeps, per agent, plus the month's multipliers. `api`: `GET /commission/months/:month` and `GET /commission/lines`.
+- Recalculating a month: a preview lists every line that would change, and applying it needs the preview's checksum, so nothing changes that was not shown. It is audited. `api`: `POST /commission/months/:month/recalculate`. A past month before the start date can be brought in this way.
+- Business rules: the commission start date, what the dealer tier counts (installed orders or product lines) and the install count each tier starts at. Defaults: tiers at 0, 200 and 250 installed orders.
+- Database: tables `rate_card_entries`, `agent_multipliers`, `commission_periods` and `commission_lines`, with CHECKs on amounts and kinds, and triggers that refuse to change or delete lines and rate entries.
+
+### Changed
+
+- A product without a rate now earns a $0 line flagged "rate missing" instead of waiting for a rate. A rate set later does not change it until the month is recalculated. Agent pay shows how many lines of the month are at $0.
+- Cancelling an installed order, or a provider clawback, voids its lines while the month is open. The agent's line follows only when the business rule says the agent's pay is taken back.
+- Agent pay balances and statements now read agent commission lines as well as the ledger. Payments and adjustments stay in the ledger.
+- A policy change to the tiers reprices every open month on the next worker pass.
+
+### Removed
+
+- `api`: `GET /agent-pay/rates`, `POST /agent-pay/rates` and `GET /agent-pay/waiting`, replaced by the rate cards. `waitingOrders` on `GET /agent-pay` is now `rateMissingLines`. The table `agent_rates` is no longer read and will be dropped in a later release.
+
+### Upgrade
+
+- Run `pnpm db:deploy` for migration `20261221120000_commission_engine`. It adds the four tables above, the columns `agents.earns_payout`, `orders.commission_rev`, `orders.commission_synced_version`, `products.commission_mode`, `products.commission_ref_product_id` and `products.flat_amount_cents`, with defaults, so existing rows need no backfill.
+- Then restart `./run.sh`. On its first pass the worker saves today as the commission start date in a new business rules version, so the orders already installed get no lines. To bring an earlier month in, set its rates and recalculate it on the Commission month page.
+- Enter the rate cards before the first installs, or recalculate the month afterwards: lines written without a rate stay at $0 until then.
+
 ## [0.12.0] - 2026-12-21
 
 ### Added

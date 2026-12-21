@@ -114,7 +114,7 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
   const [config, setConfig] = useState(latest.config);
   const save = useAction(
     api.policies.create,
-    ['policies', 'orders', 'exceptions'],
+    ['policies', 'orders', 'exceptions', api.commission.month.tag],
     ({ version }) => {
       toast.success(`Version ${version} saved`);
     },
@@ -198,6 +198,11 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
           ))}
         </div>
       </Panel>
+      <CommissionRules
+        value={config.commission}
+        canEdit={canEdit}
+        onChange={(commission) => change({ commission })}
+      />
       <PayValues
         map={config.legacyPayoutMap}
         canEdit={canEdit}
@@ -231,6 +236,109 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
         </Panel>
       )}
     </form>
+  );
+}
+
+type CommissionPolicy = BusinessPolicy['commission'];
+
+/** Start date, what the dealer tier counts, and the install count each tier starts at. */
+function CommissionRules({
+  value,
+  canEdit,
+  onChange,
+}: {
+  value: CommissionPolicy;
+  canEdit: boolean;
+  onChange: (value: CommissionPolicy) => void;
+}) {
+  const minimums = value.tierMinimums;
+  const setMinimum = (index: number, count: number) =>
+    onChange({
+      ...value,
+      tierMinimums: minimums.map((minimum, at) => (at === index ? count : minimum)),
+    });
+  return (
+    <Panel
+      title="Commission lines"
+      description="Installs from the start date get commission lines by themselves. Earlier months come in only when someone recalculates them. The tier of a month comes from its install count; each tier after the first starts at the count shown, which must rise from tier to tier."
+    >
+      <div className="grid gap-4">
+        <div className="grid gap-4 md:grid-cols-2">
+          <TextField
+            label="Commission lines start on"
+            type="date"
+            value={value.startsOn ?? ''}
+            disabled={!canEdit}
+            required={value.startsOn !== null}
+            hint={value.startsOn === null ? 'Set by the system on the first run.' : undefined}
+            onChange={(event) => onChange({ ...value, startsOn: event.target.value || null })}
+          />
+          <SelectField
+            label="The dealer tier counts"
+            options={[
+              ['orders', 'Installed orders'],
+              ['lines', 'Installed product lines'],
+            ]}
+            value={value.tierCountUnit}
+            disabled={!canEdit}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                tierCountUnit: event.target.value as CommissionPolicy['tierCountUnit'],
+              })
+            }
+          />
+        </div>
+        <fieldset className="grid gap-3">
+          <legend className="mb-2 text-sm font-medium">Tiers</legend>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {minimums.map((minimum, index) =>
+              index === 0 ? (
+                <TextField
+                  key="tier-1"
+                  label="Tier 1 starts at"
+                  value="0 installs"
+                  disabled
+                  readOnly
+                />
+              ) : (
+                <TextField
+                  key={`tier-${index + 1}`}
+                  label={`Tier ${index + 1} starts at`}
+                  type="number"
+                  min={(minimums[index - 1] ?? 0) + 1}
+                  required
+                  disabled={!canEdit}
+                  value={Number.isNaN(minimum) ? '' : minimum}
+                  onChange={(event) => setMinimum(index, event.target.valueAsNumber)}
+                />
+              ),
+            )}
+          </div>
+          {canEdit && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={minimums.length >= 10}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    tierMinimums: [...minimums, (minimums.at(-1) ?? 0) + 50],
+                  })
+                }
+              >
+                Add a tier
+              </Button>
+              <Button
+                disabled={minimums.length <= 1}
+                onClick={() => onChange({ ...value, tierMinimums: minimums.slice(0, -1) })}
+              >
+                Remove tier {minimums.length}
+              </Button>
+            </div>
+          )}
+        </fieldset>
+      </div>
+    </Panel>
   );
 }
 

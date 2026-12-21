@@ -1,7 +1,7 @@
 import type { api, RequestOf, ResponseOf } from '@crm/contracts';
-import type { Prisma, PrismaClient } from '@crm/db';
+import type { CommissionLineKind, Prisma, PrismaClient } from '@crm/db';
 import {
-  earnedForOrder,
+  addMonths,
   monthlyStatement,
   monthsBetween,
   monthStart,
@@ -22,16 +22,14 @@ import { PolicyService } from '../common/policy.service.js';
 import { payAgents } from '../common/scope.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
-import { loadRates, unearnedWhere } from './poster.js';
 
 type AgentPay = (typeof api)['agentPay'];
 type Response<K extends keyof AgentPay> = ResponseOf<AgentPay[K]>;
 type Request<K extends keyof AgentPay> = RequestOf<AgentPay[K]>;
 type Entry = Response<'recordPayment'>;
-type Balances = Omit<Response<'statement'>['months'][number], 'month'>;
+type Balances = Omit<Response<'statement'>['months'][number], 'month' | 'payout'>;
 
 const MAX_MONTHS = 36;
-const DEFAULT_SCOPE = 'default';
 
 const agentSelect = { id: true, code: true, displayName: true, active: true } as const;
 const entryInclude = {
@@ -62,6 +60,20 @@ function toBalances(row: Omit<ReturnType<typeof monthlyStatement>[number], 'mont
 
 const sumOf = (sum: { amountCents: bigint | null }): bigint => sum.amountCents ?? 0n;
 
+/** A void cancels an earning in its own month, so it counts against "earned". */
+const LINE_KIND_IN_LEDGER: Readonly<Record<CommissionLineKind, LedgerKind>> = {
+  earn: 'earned',
+  void: 'earned',
+  clawback: 'clawback',
+  adjustment: 'adjustment',
+};
+
+const activeAgentEarn = {
+  layer: 'agent',
+  kind: 'earn',
+  reversedBy: { is: null },
+} satisfies Prisma.CommissionLineWhereInput;
+
 @Injectable()
 export class AgentPayService {
   constructor(
@@ -87,143 +99,31 @@ export class AgentPayService {
     return agent;
   }
 
-  async rates({ query }: Request<'rates'>): Promise<Response<'rates'>> {
-    if (query.agentId) await this.findAgent(this.prisma, query.agentId);
-    const today = this.today();
-    const [products, rates] = await Promise.all([
-      this.prisma.product.findMany({
-        where: { deletedAt: null },
-        orderBy: [{ active: 'desc' }, { code: 'asc' }],
-        select: { id: true, code: true, name: true, active: true },
-      }),
-      this.prisma.agentRate.findMany({
-        where: {
-          deletedAt: null,
-          scopeKey: { in: query.agentId ? [query.agentId, DEFAULT_SCOPE] : [DEFAULT_SCOPE] },
-        },
-        orderBy: { effectiveFrom: 'desc' },
-      }),
-    ]);
-    const inForce = (scope: string, productId: string) =>
-      rates.find(
-        (r) =>
-          r.scopeKey === scope && r.productId === productId && toIsoDate(r.effectiveFrom) <= today,
-      );
-    const scope = query.agentId ?? DEFAULT_SCOPE;
-    return {
-      items: products.map((product) => {
-        const own = inForce(scope, product.id);
-        const current = own ?? (query.agentId ? inForce(DEFAULT_SCOPE, product.id) : undefined);
-        return {
-          product,
-          currentCents: current ? cents(current.amountCents) : null,
-          ownRate: own !== undefined,
-          history: rates
-            .filter((r) => r.scopeKey === scope && r.productId === product.id)
-            .map((r) => ({
-              id: r.id,
-              amountCents: cents(r.amountCents),
-              effectiveFrom: toIsoDate(r.effectiveFrom),
-              reason: r.reason,
-              createdAt: r.createdAt.toISOString(),
-            })),
-        };
-      }),
-    };
-  }
-
-  async setRate({ body }: Request<'setRate'>, actor: Actor): Promise<Response<'setRate'>> {
-    return this.prisma.$transaction(async (tx) => {
-      if (body.agentId) {
-        const agent = await tx.agent.findFirst({ where: { id: body.agentId, deletedAt: null } });
-        if (!agent) throw new ApiError('invalid_reference', 'The agent does not exist.');
-      }
-      const product = await tx.product.findFirst({
-        where: { id: body.productId, deletedAt: null },
-      });
-      if (!product) throw new ApiError('invalid_reference', 'The product does not exist.');
-      const scopeKey = body.agentId ?? DEFAULT_SCOPE;
-      const effectiveFrom = toDate(body.effectiveFrom);
-      const key = { scopeKey, productId: body.productId, effectiveFrom };
-      const earlier = await tx.agentRate.findUnique({
-        where: { scopeKey_productId_effectiveFrom: key },
-      });
-      const amountCents = BigInt(body.amountCents);
-      const rate = earlier
-        ? await tx.agentRate.update({
-            where: { id: earlier.id },
-            data: {
-              amountCents,
-              reason: body.reason ?? null,
-              deletedAt: null,
-              version: { increment: 1 },
-            },
-          })
-        : await tx.agentRate.create({
-            data: {
-              ...key,
-              agentId: body.agentId,
-              amountCents,
-              reason: body.reason ?? null,
-              createdById: actor.userId,
-            },
-          });
-      await audit(tx, actor, 'agent_rate.set', 'agent_rate', rate.id, {
-        agentId: body.agentId,
-        productCode: product.code,
-        effectiveFrom: body.effectiveFrom,
-        amountCents: {
-          from: earlier ? cents(earlier.amountCents) : null,
-          to: body.amountCents,
-        } as unknown as Prisma.InputJsonValue,
-      });
-      return {
-        id: rate.id,
-        amountCents: cents(rate.amountCents),
-        effectiveFrom: toIsoDate(rate.effectiveFrom),
-        reason: rate.reason,
-        createdAt: rate.createdAt.toISOString(),
-      };
-    });
-  }
-
   async summary({ query }: Request<'summary'>): Promise<Response<'summary'>> {
     const period = toDate(monthStart(query.month));
-    const [agents, before, during, waitingOrders] = await Promise.all([
+    const [agents, before, during, earning, rateMissingLines] = await Promise.all([
       this.prisma.agent.findMany({
         where: { deletedAt: null },
         orderBy: { code: 'asc' },
         select: agentSelect,
       }),
-      this.prisma.agentLedgerEntry.groupBy({
-        by: ['agentId'],
-        where: { period: { lt: period } },
-        _sum: { amountCents: true },
+      this.balancesBefore(period),
+      this.totalsIn({ gte: period, lte: period }),
+      this.prisma.commissionLine.groupBy({
+        by: ['agentId', 'orderId'],
+        where: { ...activeAgentEarn, month: period },
       }),
-      this.prisma.agentLedgerEntry.groupBy({
-        by: ['agentId', 'kind'],
-        where: { period },
-        _sum: { amountCents: true },
-        _count: { _all: true },
+      this.prisma.commissionLine.count({
+        where: { ...activeAgentEarn, month: period, rateMissing: true },
       }),
-      this.prisma.order.count({ where: unearnedWhere }),
     ]);
     const items = agents.flatMap((agent) => {
-      const opening = sumOf(
-        before.find((row) => row.agentId === agent.id)?._sum ?? {
-          amountCents: 0n,
-        },
-      );
-      const rows = during.filter((row) => row.agentId === agent.id);
-      if (!agent.active && opening === 0n && rows.length === 0) return [];
-      const totals: PeriodTotal[] = rows.map((row) => ({
-        period: monthStart(query.month),
-        kind: row.kind,
-        amountCents: sumOf(row._sum),
-      }));
+      const opening = before.get(agent.id) ?? 0n;
+      const totals = during.filter((row) => row.agentId === agent.id);
+      if (!agent.active && opening === 0n && totals.length === 0) return [];
       const [month] = monthlyStatement(opening, [query.month], totals);
       if (!month) return [];
-      const earnedOrders = rows.find((row) => row.kind === 'earned')?._count._all ?? 0;
+      const earnedOrders = earning.filter((row) => row.agentId === agent.id).length;
       return [{ agent, earnedOrders, ...toBalances(month) }];
     });
     const total = (field: keyof Balances): number =>
@@ -239,7 +139,7 @@ export class AgentPayService {
         paidCents: total('paidCents'),
         closingCents: total('closingCents'),
       },
-      waitingOrders,
+      rateMissingLines,
     };
   }
 
@@ -254,28 +154,28 @@ export class AgentPayService {
     const agent = await this.findAgent(this.prisma, params.id, payAgents(actor));
     const from = toDate(monthStart(query.from));
     const to = toDate(monthStart(query.to));
-    const [before, during] = await Promise.all([
-      this.prisma.agentLedgerEntry.aggregate({
-        where: { agentId: agent.id, period: { lt: from } },
-        _sum: { amountCents: true },
-      }),
-      this.prisma.agentLedgerEntry.groupBy({
-        by: ['period', 'kind'],
-        where: { agentId: agent.id, period: { gte: from, lte: to } },
-        _sum: { amountCents: true },
+    const [before, totals, payouts] = await Promise.all([
+      this.balancesBefore(from, agent.id),
+      this.totalsIn({ gte: from, lte: to }, agent.id),
+      this.prisma.agentPayout.findMany({
+        where: { agentId: agent.id, deletedAt: null, month: { gte: from, lte: to } },
+        select: { month: true, paidCents: true, paidOn: true },
       }),
     ]);
-    const totals = during.map((row) => ({
-      period: toIsoDate(row.period),
-      kind: row.kind,
-      amountCents: sumOf(row._sum),
-    }));
     return {
       agent,
-      months: monthlyStatement(sumOf(before._sum), months, totals).map(({ month, ...row }) => ({
-        month,
-        ...toBalances(row),
-      })),
+      months: monthlyStatement(before.get(agent.id) ?? 0n, months, totals).map(
+        ({ month, ...row }) => {
+          const payout = payouts.find((item) => toMonth(item.month) === month);
+          return {
+            month,
+            ...toBalances(row),
+            payout: payout
+              ? { paidCents: cents(payout.paidCents), paidOn: toIsoDate(payout.paidOn) }
+              : null,
+          };
+        },
+      ),
     };
   }
 
@@ -293,52 +193,6 @@ export class AgentPayService {
     });
     const view = await this.viewer(this.prisma, rows);
     return toPage(rows, query.limit, view);
-  }
-
-  async waiting({ query }: Request<'waiting'>): Promise<Response<'waiting'>> {
-    const rows = await this.prisma.order.findMany({
-      where: {
-        ...unearnedWhere,
-        ...(query.agentId && { agentId: query.agentId }),
-        ...afterId(query.cursor),
-      },
-      orderBy: { id: 'desc' },
-      take: query.limit + 1,
-      select: {
-        id: true,
-        orderNumber: true,
-        installDate: true,
-        agentId: true,
-        agent: { select: agentSelect },
-        customer: { select: { firstName: true, lastName: true, legalName: true } },
-        lines: {
-          where: { deletedAt: null },
-          select: {
-            productId: true,
-            quantity: true,
-            product: { select: { id: true, code: true, name: true } },
-          },
-        },
-      },
-    });
-    const rates = await loadRates(this.prisma);
-    return toPage(rows, query.limit, (order) => {
-      const installDate = toIsoDate(order.installDate ?? new Date(0));
-      const result = earnedForOrder(rates, order.agentId, installDate, order.lines);
-      const missing = result.ok ? [] : result.missingProductIds;
-      return {
-        id: order.id,
-        orderNumber: order.orderNumber,
-        customerName: customerName(order.customer),
-        installDate,
-        agent: order.agent,
-        missingProducts: order.lines
-          .map((line) => line.product)
-          .filter(
-            (product, index, all) => missing.includes(product.id) && all.indexOf(product) === index,
-          ),
-      };
-    });
   }
 
   recordPayment(
@@ -483,6 +337,85 @@ export class AgentPayService {
       if (!raced) throw error;
       return replay(raced, data);
     }
+  }
+
+  /**
+   * Balance per agent before a month. Earnings come from agent commission lines (ADR 0008);
+   * payments, adjustments and rows posted before the engine come from the ledger.
+   */
+  private async balancesBefore(period: Date, agentId?: string): Promise<Map<string, bigint>> {
+    const [ledger, lines, payouts] = await Promise.all([
+      this.prisma.agentLedgerEntry.groupBy({
+        by: ['agentId'],
+        where: { period: { lt: period }, ...(agentId && { agentId }) },
+        _sum: { amountCents: true },
+      }),
+      this.prisma.commissionLine.groupBy({
+        by: ['agentId'],
+        where: { layer: 'agent', month: { lt: period }, ...(agentId && { agentId }) },
+        _sum: { amountCents: true },
+      }),
+      this.prisma.agentPayout.groupBy({
+        by: ['agentId'],
+        where: { deletedAt: null, paidOn: { lt: period }, ...(agentId && { agentId }) },
+        _sum: { paidCents: true },
+      }),
+    ]);
+    const balances = new Map<string, bigint>();
+    const add = (id: string, amount: bigint) => balances.set(id, (balances.get(id) ?? 0n) + amount);
+    for (const row of [...ledger, ...lines]) add(row.agentId, sumOf(row._sum));
+    for (const row of payouts) add(row.agentId, -(row._sum.paidCents ?? 0n));
+    return balances;
+  }
+
+  /**
+   * Totals per agent, month and ledger kind, from the ledger, the agent commission lines and the
+   * month payouts. A payout counts as a payment in the month it was paid.
+   */
+  private async totalsIn(
+    range: { gte: Date; lte: Date },
+    agentId?: string,
+  ): Promise<(PeriodTotal & { agentId: string })[]> {
+    const [ledger, lines, payouts] = await Promise.all([
+      this.prisma.agentLedgerEntry.groupBy({
+        by: ['agentId', 'period', 'kind'],
+        where: { period: range, ...(agentId && { agentId }) },
+        _sum: { amountCents: true },
+      }),
+      this.prisma.commissionLine.groupBy({
+        by: ['agentId', 'month', 'kind'],
+        where: { layer: 'agent', month: range, ...(agentId && { agentId }) },
+        _sum: { amountCents: true },
+      }),
+      this.prisma.agentPayout.findMany({
+        where: {
+          deletedAt: null,
+          paidOn: { gte: range.gte, lt: toDate(monthStart(addMonths(toMonth(range.lte), 1))) },
+          ...(agentId && { agentId }),
+        },
+        select: { agentId: true, paidOn: true, paidCents: true },
+      }),
+    ]);
+    return [
+      ...payouts.map((row) => ({
+        agentId: row.agentId,
+        period: monthStart(toIsoDate(row.paidOn)),
+        kind: 'payment' as const,
+        amountCents: -row.paidCents,
+      })),
+      ...ledger.map((row) => ({
+        agentId: row.agentId,
+        period: toIsoDate(row.period),
+        kind: row.kind,
+        amountCents: sumOf(row._sum),
+      })),
+      ...lines.map((row) => ({
+        agentId: row.agentId,
+        period: toIsoDate(row.month),
+        kind: LINE_KIND_IN_LEDGER[row.kind],
+        amountCents: sumOf(row._sum),
+      })),
+    ];
   }
 
   /** Loads the names an entry shows, then returns a function that turns a row into its view. */

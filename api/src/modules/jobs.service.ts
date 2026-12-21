@@ -1,8 +1,8 @@
 import type { PrismaClient } from '@crm/db';
-import { AgentPayPoster } from '../agent-pay/poster.js';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { SessionService } from '../auth/session.service.js';
 import { isUniqueViolation } from '../common/api-error.js';
+import { CommissionEngine } from '../commission/engine.js';
 import { businessToday, toDate } from '../common/format.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
@@ -25,7 +25,7 @@ export class JobsService {
     @Inject(ImportProcessor) private readonly imports: ImportProcessor,
     @Inject(Reconciler) private readonly reconciler: Reconciler,
     @Inject(SessionService) private readonly sessions: SessionService,
-    @Inject(AgentPayPoster) private readonly agentPay: AgentPayPoster,
+    @Inject(CommissionEngine) private readonly commission: CommissionEngine,
   ) {}
 
   /** Does everything that is due now. */
@@ -38,9 +38,9 @@ export class JobsService {
     while (await this.imports.runNext());
     await this.fillOrderStatuses();
     // After imports, so that installs from an import earn in the same pass.
-    const posted = await this.agentPay.sweep();
-    if (posted.earned + posted.reversed > 0) {
-      this.logger.log(`Agent pay: ${posted.earned} earned, ${posted.reversed} taken back`);
+    const synced = await this.commission.sweep();
+    if (synced.orders + synced.months > 0) {
+      this.logger.log(`Commission: synced ${synced.orders} orders and ${synced.months} months`);
     }
   }
 

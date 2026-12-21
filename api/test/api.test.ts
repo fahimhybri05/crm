@@ -3,6 +3,7 @@ import { Prisma } from '@crm/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
+import { CommissionEngine, StaleContext } from '../src/commission/engine.js';
 import { PASSWORD, SECOND_ORIGIN, startWorld, type Client, type World } from './harness.js';
 
 const today = businessToday('America/Vancouver');
@@ -73,7 +74,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
   it('serves every documented endpoint and protects it', async () => {
     const visitor = world.client();
     for (const endpoint of allEndpoints) {
-      const params = { id: missingId };
+      const params = { id: missingId, month: '2026-12' };
       const { status } = await visitor.raw(
         toHttpRequest(endpoint, { params } as never, { version: 1, idempotencyKey: 'abcdefgh' }),
       );
@@ -89,7 +90,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     await client.ok(api.auth.signIn, { body: { email: nobody.email, password: PASSWORD } });
     for (const endpoint of allEndpoints.filter((e) => e.permission)) {
       const { status } = await client.raw(
-        toHttpRequest(endpoint, { params: { id: missingId } } as never),
+        toHttpRequest(endpoint, { params: { id: missingId, month: '2026-12' } } as never),
       );
       expect(status, `${endpoint.method} ${endpoint.path}`).toBe(403);
     }
@@ -476,12 +477,13 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     const { items, currentVersion } = await owner.ok(api.policies.list);
     const config = items[0]?.config;
     if (!config) throw new Error('No policy');
-    expect(currentVersion).toBe(1);
+    // The commission engine may already have saved its start date as a version of its own.
+    const latest = Math.max(...items.map((item) => item.version));
     const body = { effectiveFrom: addDays(today, 30), config, reason: 'Test of a later change' };
     const past = { ...body, effectiveFrom: addDays(today, -1) };
     await owner.fails(api.policies.create, { body: past });
-    expect((await owner.ok(api.policies.create, { body })).version).toBe(2);
-    expect((await owner.ok(api.policies.list)).currentVersion).toBe(1);
+    expect((await owner.ok(api.policies.create, { body })).version).toBe(latest + 1);
+    expect((await owner.ok(api.policies.list)).currentVersion).toBe(currentVersion);
   });
 
   it('reports figures and exports without contact details', async () => {
@@ -1386,56 +1388,87 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       payAgentId = agent.id;
     });
 
-    it('waits for a rate before an installed order earns', async () => {
+    const agentLines = (id: string) =>
+      owner.ok(api.commission.lines, { query: { layer: 'agent', orderId: id, limit: 50 } });
+    const preview = (client = owner) =>
+      client.ok(api.commission.recalculate, { params: { month }, body: {} });
+
+    it('writes a $0 line flagged "rate missing" when no rate is set', async () => {
       ({ id: orderId } = await install({ agentId: payAgentId }));
       await world.runJobs();
-      const waiting = await owner.ok(api.agentPay.waiting, { query: { agentId: payAgentId } });
-      expect(waiting.items).toMatchObject([
-        { id: orderId, missingProducts: [{ id: productId }], agent: { id: payAgentId } },
+      expect((await agentLines(orderId)).items).toMatchObject([
+        { kind: 'earn', amountCents: 0, rateMissing: true, rateCents: 0, month, reversed: false },
       ]);
-      expect(
-        (await owner.ok(api.agentPay.summary, { query: { month } })).waitingOrders,
-      ).toBeGreaterThanOrEqual(1);
-      expect(await rows()).toMatchObject({ earnedCents: 0, closingCents: 0 });
+      const summary = await owner.ok(api.agentPay.summary, { query: { month } });
+      expect(summary.rateMissingLines).toBeGreaterThanOrEqual(1);
+      expect(await rows()).toMatchObject({ earnedOrders: 1, earnedCents: 0, closingCents: 0 });
     });
 
-    it("earns at the agent's own rate and keeps the amount when the rate changes", async () => {
-      const rate = (agent: string | null, amountCents: number) =>
-        owner.ok(api.agentPay.setRate, {
-          body: { agentId: agent, productId, amountCents, effectiveFrom: '2026-01-01' },
-        });
-      await rate(null, 5000);
-      await rate(payAgentId, 7000);
-      await world.runJobs();
-      await world.runJobs();
-      const entries = await finance.ok(api.agentPay.entries, { params: { id: payAgentId } });
-      expect(entries.items).toMatchObject([
-        {
-          kind: 'earned',
-          amountCents: 7000,
-          month,
-          order: { id: orderId },
-          detail: [{ quantity: 1, rateCents: 7000, amountCents: 7000 }],
-          createdBy: 'System',
+    it('prices missing rates only when the month is recalculated, then keeps the amount', async () => {
+      await owner.ok(api.commission.setRates, {
+        body: {
+          card: { kind: 'agent', agentId: payAgentId },
+          effectiveFrom: '2026-01-01',
+          reason: 'Starting rates',
+          rates: [{ productId, sourceId: null, amountCents: 7000 }],
         },
+      });
+      await world.runJobs();
+      expect(await rows()).toMatchObject({ earnedCents: 0 });
+
+      const before = await preview();
+      expect(before.applied).toBe(false);
+      expect(before.changes).toContainEqual(
+        expect.objectContaining({
+          order: expect.objectContaining({ id: orderId }),
+          layer: 'agent',
+          beforeCents: 0,
+          afterCents: 7000,
+        }),
+      );
+      const stale = await owner.fails(api.commission.recalculate, {
+        params: { month },
+        body: { confirm: 'f'.repeat(64) },
+      });
+      expect(stale.code).toBe('version_conflict');
+      const applied = await owner.ok(api.commission.recalculate, {
+        params: { month },
+        body: { confirm: before.checksum },
+      });
+      expect(applied).toMatchObject({ applied: true, checksum: before.checksum });
+      expect(
+        await world.app.prisma.auditLog.count({
+          where: { action: 'commission.month_recalculated' },
+        }),
+      ).toBe(1);
+      expect((await preview()).changes).toEqual([]);
+
+      const lines = await agentLines(orderId);
+      expect(lines.items.filter((line) => line.kind === 'earn' && !line.reversed)).toMatchObject([
+        { amountCents: 7000, rateCents: 7000, rateMissing: false },
+      ]);
+      expect(lines.items.filter((line) => line.kind === 'void')).toMatchObject([
+        { amountCents: 0 },
       ]);
 
-      await rate(payAgentId, 9000);
-      await world.runJobs();
-      const card = await owner.ok(api.agentPay.rates, { query: { agentId: payAgentId } });
-      expect(card.items.find((item) => item.product.id === productId)).toMatchObject({
-        currentCents: 9000,
-        ownRate: true,
-        history: [{ amountCents: 9000, effectiveFrom: '2026-01-01' }],
+      await owner.ok(api.commission.setRates, {
+        body: {
+          card: { kind: 'agent', agentId: payAgentId },
+          effectiveFrom: today,
+          reason: 'New card',
+          rates: [{ productId, sourceId: null, amountCents: 9000 }],
+        },
       });
+      await world.runJobs();
+      const card = await owner.ok(api.commission.rateCard, {
+        query: { card: `agent:${payAgentId}` },
+      });
+      expect(card.items.map((item) => item.amountCents)).toEqual([9000, 7000]);
       expect(await rows()).toMatchObject({
         earnedOrders: 1,
         earnedCents: 7000,
         closingCents: 7000,
       });
-      expect(
-        (await owner.ok(api.agentPay.waiting, { query: { agentId: payAgentId } })).items,
-      ).toEqual([]);
     });
 
     it('records a payment once per key', async () => {
@@ -1460,7 +1493,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect(await rows()).toMatchObject({ paidCents: 3000, closingCents: 4000 });
     });
 
-    it('takes the earned amount back after a provider clawback', async () => {
+    it('voids the earning of an open month after a provider clawback', async () => {
       const params = { id: orderId };
       await owner.ok(api.orders.recordPayout, { params, body: { to: 'paid', amountCents: 12000 } });
       await owner.ok(api.orders.recordPayout, {
@@ -1470,8 +1503,9 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       await world.runJobs();
       await world.runJobs();
       expect(await rows()).toMatchObject({
-        earnedCents: 7000,
-        clawbackCents: 7000,
+        earnedOrders: 0,
+        earnedCents: 0,
+        clawbackCents: 0,
         paidCents: 3000,
         closingCents: -3000,
       });
@@ -1502,7 +1536,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       });
       expect(statement.months).toMatchObject([
         { month: previous, openingCents: 0, closingCents: 0 },
-        { month, openingCents: 0, earnedCents: 7000, closingCents: 0 },
+        { month, openingCents: 0, earnedCents: 0, paidCents: 3000, closingCents: 0 },
       ]);
     });
 
@@ -1517,9 +1551,14 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
 
     it('lets only the owner set rates and hides amounts from data entry', async () => {
       const admin = await world.as('admin');
-      const body = { agentId: null, productId, amountCents: 1, effectiveFrom: today };
-      expect((await admin.fails(api.agentPay.setRate, { body })).code).toBe('forbidden');
-      expect((await finance.fails(api.agentPay.setRate, { body })).code).toBe('forbidden');
+      const body = {
+        card: { kind: 'agent' as const, agentId: payAgentId },
+        effectiveFrom: today,
+        reason: 'x',
+        rates: [{ productId, sourceId: null, amountCents: 1 }],
+      };
+      expect((await admin.fails(api.commission.setRates, { body })).code).toBe('forbidden');
+      expect((await finance.fails(api.commission.setRates, { body })).code).toBe('forbidden');
       expect((await dataEntry.fails(api.agentPay.summary, { query: { month } })).code).toBe(
         'forbidden',
       );
@@ -1537,10 +1576,425 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       });
     });
 
-    it('refuses to change the ledger', async () => {
+    it('refuses to change the ledger or the commission lines', async () => {
       await expect(
         world.app.prisma.agentLedgerEntry.updateMany({ data: { reason: 'x' } }),
       ).rejects.toThrow(/agent_ledger/);
+      await expect(
+        world.app.prisma.commissionLine.updateMany({ data: { reason: 'x' } }),
+      ).rejects.toThrow(/commission_lines/);
+      await expect(world.app.prisma.commissionLine.deleteMany({})).rejects.toThrow(
+        /commission_lines/,
+      );
+    });
+  });
+
+  describe('commission engine', () => {
+    const month = today.slice(0, 7);
+    let engineAgentId: string;
+    const linesOf = (id: string, layer: 'dealer' | 'agent') =>
+      owner.ok(api.commission.lines, { query: { layer, orderId: id, limit: 50 } });
+
+    beforeAll(async () => {
+      const agent = await owner.ok(api.reference.createAgent, {
+        body: { code: 'ENGINE', displayName: 'Engine Test' },
+      });
+      engineAgentId = agent.id;
+      await owner.ok(api.commission.setRates, {
+        body: {
+          card: { kind: 'dealer_tier', tier: 1 },
+          effectiveFrom: '2026-01-01',
+          reason: 'Tier 1 card',
+          rates: [{ productId, sourceId: null, amountCents: 20000 }],
+        },
+      });
+      await owner.ok(api.commission.setRates, {
+        body: {
+          card: { kind: 'agent', agentId: engineAgentId },
+          effectiveFrom: '2026-01-01',
+          reason: 'Agent card',
+          rates: [
+            { productId, sourceId: null, amountCents: 5000 },
+            { productId, sourceId, amountCents: 6000 },
+          ],
+        },
+      });
+    });
+
+    it('writes a dealer and an agent line on install, at the source rate, keeping updatedAt', async () => {
+      const { id } = await install({ agentId: engineAgentId });
+      const before = await world.app.prisma.order.findUniqueOrThrow({ where: { id } });
+      await world.runJobs();
+      expect((await linesOf(id, 'dealer')).items).toMatchObject([
+        { kind: 'earn', tier: 1, rateCents: 20000, amountCents: 20000, rateMissing: false },
+      ]);
+      expect((await linesOf(id, 'agent')).items).toMatchObject([
+        { kind: 'earn', rateCents: 6000, basisPoints: 10000, amountCents: 6000 },
+      ]);
+      const after = await world.app.prisma.order.findUniqueOrThrow({ where: { id } });
+      expect(after.updatedAt).toEqual(before.updatedAt);
+      await world.runJobs();
+      expect((await linesOf(id, 'agent')).items).toHaveLength(1);
+    });
+
+    it('voids both layers when an order of an open month is cancelled', async () => {
+      const { id } = await createOrder({ agentId: engineAgentId });
+      await move(id, 'scheduled', { installDate: today });
+      await move(id, 'installed');
+      await world.runJobs();
+      await owner.ok(api.orders.transition, {
+        params: { id },
+        body: { to: 'cancelled', reason: 'Customer cancelled', force: true },
+      });
+      await world.runJobs();
+      for (const layer of ['dealer', 'agent'] as const) {
+        const { items } = await linesOf(id, layer);
+        expect(items.map((line) => line.kind).sort()).toEqual(['earn', 'void']);
+        expect(items.reduce((sum, line) => sum + line.amountCents, 0)).toBe(0);
+      }
+    });
+
+    it('reprices the agent lines of the month when a multiplier is set', async () => {
+      const { id } = await install({ agentId: engineAgentId });
+      await world.runJobs();
+      const created = await owner.ok(api.commission.createMultiplier, {
+        body: { agentId: engineAgentId, month, sourceId: null, basisPoints: 15000 },
+      });
+      const again = await owner.fails(api.commission.createMultiplier, {
+        body: { agentId: engineAgentId, month, sourceId: null, basisPoints: 12000 },
+      });
+      expect(again.code).toBe('already_exists');
+      await world.runJobs();
+      const active = (await linesOf(id, 'agent')).items.filter(
+        (line) => line.kind === 'earn' && !line.reversed,
+      );
+      expect(active).toMatchObject([{ rateCents: 6000, basisPoints: 15000, amountCents: 9000 }]);
+
+      const stale = await owner.fails(
+        api.commission.updateMultiplier,
+        { params: { id: created.id }, body: { removed: true } },
+        { version: created.version + 1 },
+      );
+      expect(stale.code).toBe('version_conflict');
+      const refused = await finance.fails(
+        api.commission.updateMultiplier,
+        { params: { id: created.id }, body: { basisPoints: 1 } },
+        { version: created.version },
+      );
+      expect(refused.code).toBe('forbidden');
+      await owner.ok(
+        api.commission.updateMultiplier,
+        { params: { id: created.id }, body: { removed: true } },
+        { version: created.version },
+      );
+      await world.runJobs();
+      const back = (await linesOf(id, 'agent')).items.filter(
+        (line) => line.kind === 'earn' && !line.reversed,
+      );
+      expect(back).toMatchObject([{ basisPoints: 10000, amountCents: 6000 }]);
+    });
+
+    it('follows an agent who stops or starts earning a payout, for written lines too', async () => {
+      const activeAgentLines = async (id: string) =>
+        (await linesOf(id, 'agent')).items.filter((line) => line.kind === 'earn' && !line.reversed);
+      const { id: earlier } = await install({ agentId: engineAgentId });
+      await world.runJobs();
+      expect(await activeAgentLines(earlier)).toHaveLength(1);
+
+      const settings = await owner.ok(api.commission.settings);
+      const agent = settings.agents.find((item) => item.id === engineAgentId);
+      await owner.ok(
+        api.commission.setAgentPayout,
+        { params: { id: engineAgentId }, body: { earnsPayout: false } },
+        { version: agent?.version ?? 0 },
+      );
+      const { id } = await install({ agentId: engineAgentId });
+      await world.runJobs();
+      expect((await linesOf(id, 'agent')).items).toEqual([]);
+      expect((await linesOf(id, 'dealer')).items).toHaveLength(1);
+      expect(await activeAgentLines(earlier)).toEqual([]);
+
+      await owner.ok(
+        api.commission.setAgentPayout,
+        { params: { id: engineAgentId }, body: { earnsPayout: true } },
+        { version: (agent?.version ?? 0) + 1 },
+      );
+      await world.runJobs();
+      expect(await activeAgentLines(earlier)).toHaveLength(1);
+      expect(await activeAgentLines(id)).toHaveLength(1);
+    });
+
+    it('never pays twice for an order paid on the old ledger, and takes it back once', async () => {
+      const { id } = await install({ agentId: engineAgentId });
+      await world.runJobs();
+      const someUser = await world.app.prisma.user.findFirstOrThrow({ select: { id: true } });
+      const policy = await world.app.prisma.policyVersion.findFirstOrThrow({
+        orderBy: { version: 'desc' },
+      });
+      await world.app.prisma.agentLedgerEntry.create({
+        data: {
+          agentId: engineAgentId,
+          kind: 'earned',
+          amountCents: 4000n,
+          orderId: id,
+          period: new Date(`${month}-01T00:00:00Z`),
+          occurredOn: new Date(`${today}T00:00:00Z`),
+          policyVersion: policy.version,
+          idempotencyKey: `agent-pay:earned:${id}`,
+          createdById: someUser.id,
+        },
+      });
+      // Any change to the order brings it back to the engine.
+      await owner.ok(api.orders.transition, {
+        params: { id },
+        body: { to: 'disconnected', reason: 'Line moved' },
+      });
+      await world.runJobs();
+      const active = (await linesOf(id, 'agent')).items.filter(
+        (line) => line.kind === 'earn' && !line.reversed,
+      );
+      expect(active).toEqual([]);
+
+      await owner.ok(api.orders.recordPayout, {
+        params: { id },
+        body: { to: 'paid', amountCents: 1 },
+      });
+      await owner.ok(api.orders.recordPayout, {
+        params: { id },
+        body: { to: 'clawed_back', amountCents: -1 },
+      });
+      await world.runJobs();
+      await world.runJobs();
+      const ledger = await world.app.prisma.agentLedgerEntry.findMany({
+        where: { orderId: id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(ledger.map((row) => [row.kind, row.amountCents])).toEqual([
+        ['earned', 4000n],
+        ['clawback', -4000n],
+      ]);
+    });
+
+    it('keeps paying a disconnected order', async () => {
+      const { id } = await install({ agentId: engineAgentId });
+      await world.runJobs();
+      await owner.ok(api.orders.transition, {
+        params: { id },
+        body: { to: 'disconnected', reason: 'Customer moved' },
+      });
+      await world.runJobs();
+      for (const layer of ['dealer', 'agent'] as const) {
+        expect((await linesOf(id, layer)).items.map((line) => line.kind)).toEqual(['earn']);
+      }
+    });
+
+    it('writes no lines for installs before the start date', async () => {
+      const old = addDays(today, -400);
+      const { id } = await createOrder({ agentId: engineAgentId, saleDate: old });
+      await move(id, 'scheduled', { installDate: addDays(old, 2) });
+      await move(id, 'installed');
+      await world.runJobs();
+      expect((await linesOf(id, 'dealer')).items).toEqual([]);
+    });
+
+    it('refuses a product that takes its rate from itself', async () => {
+      const settings = await owner.ok(api.commission.settings);
+      const product = settings.products.find((item) => item.id === productId);
+      const refused = await owner.fails(
+        api.commission.setProductMode,
+        {
+          params: { id: productId },
+          body: { mode: 'same_as_product', refProductId: productId, flatAmountCents: null },
+        },
+        { version: product?.version ?? 0 },
+      );
+      expect(refused.code).toBe('validation_failed');
+    });
+
+    it('closes a month, lands later changes in the next open month, and pays agents', async () => {
+      const next = addDays(`${month}-28`, 7).slice(0, 7);
+      const { id: kept } = await install({ agentId: engineAgentId });
+      await world.runJobs();
+      const owed = (await owner.ok(api.commission.payouts, { params: { month } })).items.find(
+        (item) => item.agent.id === engineAgentId,
+      );
+      expect(owed?.owedCents).toBeGreaterThan(0);
+      const payBody = {
+        agentId: engineAgentId,
+        month,
+        paidCents: 1000,
+        paidOn: today,
+        method: 'e-transfer',
+      };
+      const early = await owner.fails(
+        api.commission.markPaid,
+        { body: payBody },
+        { idempotencyKey: `early-${provider}` },
+      );
+      expect(early.code).toBe('commission_month_open');
+
+      const engine = world.app.nest.get(CommissionEngine);
+      // A pass that read the months before the close, still running after it.
+      const stale = await engine.loadContext(world.app.prisma);
+      const closed = await owner.ok(api.commission.closeMonth, { params: { month }, body: {} });
+      expect(closed).toMatchObject({ status: 'closed', finalTier: 1 });
+      expect(
+        (await owner.fails(api.commission.closeMonth, { params: { month }, body: {} })).code,
+      ).toBe('commission_month_closed');
+      expect(
+        (await owner.fails(api.commission.recalculate, { params: { month }, body: {} })).code,
+      ).toBe('commission_month_closed');
+      expect((await finance.ok(api.commission.month, { params: { month } })).tierIsFinal).toBe(
+        true,
+      );
+
+      const { id: late } = await install({ agentId: engineAgentId });
+      await expect(
+        world.app.prisma.$transaction((tx) => engine.syncOrder(tx, late, stale)),
+      ).rejects.toBeInstanceOf(StaleContext);
+      expect(await world.app.prisma.commissionLine.count({ where: { orderId: late } })).toBe(0);
+      // The database refuses a line in a closed month, whatever writes it.
+      const written = await world.app.prisma.commissionLine.findFirstOrThrow({
+        where: { orderId: kept, layer: 'dealer' },
+      });
+      await expect(
+        world.app.prisma.commissionLine.create({
+          data: {
+            layer: written.layer,
+            kind: 'earn',
+            orderId: written.orderId,
+            orderLineId: written.orderLineId,
+            agentId: written.agentId,
+            sourceId: written.sourceId,
+            productId: written.productId,
+            rateProductId: written.rateProductId,
+            quantity: written.quantity,
+            month: written.month,
+            tier: written.tier,
+            rateCents: written.rateCents,
+            basisPoints: written.basisPoints,
+            rateMissing: written.rateMissing,
+            amountCents: written.amountCents,
+            policyVersion: written.policyVersion,
+            createdById: written.createdById,
+          },
+        }),
+      ).rejects.toThrow(/commission month.*closed/);
+      await owner.ok(api.orders.transition, {
+        params: { id: kept },
+        body: { to: 'cancelled', reason: 'Customer cancelled', force: true },
+      });
+      await world.runJobs();
+      expect((await linesOf(late, 'dealer')).items).toMatchObject([
+        { kind: 'earn', month: next, earnedMonth: month },
+      ]);
+      const reversals = (await linesOf(kept, 'dealer')).items.filter(
+        (line) => line.kind !== 'earn',
+      );
+      expect(reversals).toMatchObject([{ kind: 'clawback', month: next }]);
+
+      const future = await owner.fails(
+        api.commission.markPaid,
+        { body: { ...payBody, paidOn: addDays(today, 3) } },
+        { idempotencyKey: `future-${provider}` },
+      );
+      expect(future.code).toBe('validation_failed');
+      const invalidAmount = await owner.fails(
+        api.commission.markPaid,
+        { body: { ...payBody, paidCents: -1 } },
+        { idempotencyKey: `negative-${provider}` },
+      );
+      expect(invalidAmount.code).toBe('validation_failed');
+      const refused = await dataEntry.fails(
+        api.commission.markPaid,
+        { body: payBody },
+        { idempotencyKey: `data-entry-${provider}` },
+      );
+      expect(refused.code).toBe('forbidden');
+      const paid = await owner.ok(
+        api.commission.markPaid,
+        { body: payBody },
+        { idempotencyKey: `pay-${provider}` },
+      );
+      const again = await owner.ok(
+        api.commission.markPaid,
+        { body: payBody },
+        { idempotencyKey: `pay-${provider}` },
+      );
+      expect(again.id).toBe(paid.id);
+      expect(paid).toMatchObject({ paidCents: 1000, owedCents: owed?.owedCents });
+      const second = await owner.fails(
+        api.commission.markPaid,
+        { body: payBody },
+        { idempotencyKey: `pay2-${provider}` },
+      );
+      expect(second.code).toBe('already_exists');
+      const row = (await owner.ok(api.commission.payouts, { params: { month } })).items.find(
+        (item) => item.agent.id === engineAgentId,
+      );
+      expect(row?.varianceCents).toBe((owed?.owedCents ?? 0) - 1000);
+      const statement = await owner.ok(api.agentPay.statement, {
+        params: { id: engineAgentId },
+        query: { from: month, to: month },
+      });
+      expect(statement.months[0]).toMatchObject({ paidCents: 1000, payout: { paidOn: today } });
+      expect(
+        (await finance.fails(api.commission.closeMonth, { params: { month }, body: {} })).code,
+      ).toBe('forbidden');
+
+      const ownAgent = await world.as('agent', { agentId: engineAgentId });
+      const own = await ownAgent.ok(api.commission.payouts, { params: { month } });
+      expect(own.items.map((item) => item.agent.id)).toEqual([engineAgentId]);
+
+      const reopen = { params: { month }, body: { reason: 'Correction' } };
+      expect((await owner.fails(api.commission.reopenMonth, reopen)).code).toBe(
+        'commission_month_paid',
+      );
+      const unmark = { params: { id: paid.id }, body: { reason: 'Paid the wrong amount' } };
+      expect(
+        (await owner.fails(api.commission.unmarkPaid, unmark, { version: paid.version + 1 })).code,
+      ).toBe('version_conflict');
+      await owner.ok(api.commission.unmarkPaid, unmark, { version: paid.version });
+      expect(await owner.ok(api.commission.reopenMonth, reopen)).toMatchObject({ status: 'open' });
+      expect(
+        await world.app.prisma.auditLog.count({
+          where: { action: { in: ['commission.month_closed', 'commission.month_reopened'] } },
+        }),
+      ).toBe(2);
+      await expect(world.app.prisma.agentPayout.deleteMany({})).rejects.toThrow(/agent_payouts/);
+    });
+
+    it('reports the dealer P&L and exports the agent report', async () => {
+      const report = await finance.ok(api.commission.dealerReport, {
+        query: { from: month, to: month },
+      });
+      const summary = await finance.ok(api.commission.month, { params: { month } });
+      expect(report.items).toMatchObject([
+        { month, dealerCents: summary.dealerCents, agentCents: summary.agentCents, paidCents: 0 },
+      ]);
+      const reply = await owner.raw(
+        toHttpRequest(api.commission.agentReport, { query: { month } }),
+      );
+      expect(reply.status).toBe(200);
+      expect(String(reply.body)).toContain('Engine Test');
+    });
+
+    it('sums the month and hides dealer figures from users without access', async () => {
+      const summary = await finance.ok(api.commission.month, { params: { month } });
+      expect(summary).toMatchObject({ month, status: 'open', tier: 1, tierIsFinal: false });
+      expect(summary.keptCents).toBe(summary.dealerCents - summary.agentCents);
+      const row = summary.agents.find((item) => item.agent.id === engineAgentId);
+      expect(row?.dealerCents).toBeGreaterThan(0);
+      expect((await dataEntry.fails(api.commission.month, { params: { month } })).code).toBe(
+        'forbidden',
+      );
+      expect(
+        (
+          await dataEntry.fails(api.commission.lines, {
+            query: { layer: 'agent', limit: 10 },
+          })
+        ).code,
+      ).toBe('forbidden');
     });
   });
 

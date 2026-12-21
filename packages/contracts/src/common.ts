@@ -7,6 +7,13 @@ import {
 } from '@crm/domain';
 import { z } from 'zod';
 
+// A missing required field reads "Required", not zod's "Invalid input: expected string, received
+// undefined", in API problems and in the admin forms alike.
+z.config({
+  customError: (issue) =>
+    issue.code === 'invalid_type' && issue.input === undefined ? 'Required' : undefined,
+});
+
 export const id = z.uuid();
 export const idParams = z.object({ id });
 export const dateOnly = z.iso.date().describe('Business date, YYYY-MM-DD');

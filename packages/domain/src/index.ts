@@ -1,6 +1,7 @@
 export * from './access.js';
 export * from './address.js';
 export * from './agent-commission.js';
+export * from './commission.js';
 export * from './dates.js';
 export * from './identifiers.js';
 export * from './import-row.js';

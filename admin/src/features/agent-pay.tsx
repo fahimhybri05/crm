@@ -14,9 +14,9 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Notice, Tag, type Tone } from '@/components/ui/feedback';
 import { TextArea, TextField } from '@/components/ui/field';
-import { callApi, newIdempotencyKey, useApi, usePaginatedApi } from '@/lib/api';
+import { callApi, newIdempotencyKey, useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatDate, formatMoney, formatNumber, plural } from '@/lib/format';
+import { formatMoney, formatNumber, plural } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import {
   AdjustmentModal,
@@ -28,9 +28,8 @@ import {
 } from './agent-pay-parts';
 
 type Row = ResponseOf<typeof api.agentPay.summary>['items'][number];
-type Waiting = ResponseOf<typeof api.agentPay.waiting>['items'][number];
 type BalanceStatus = 'Payable' | 'Settled' | 'Overpaid' | 'No activity';
-type Tab = 'all' | 'due' | 'settled' | 'waiting';
+type Tab = 'all' | 'due' | 'settled';
 
 const STATUS_TONE: Readonly<Record<BalanceStatus, Tone>> = {
   Payable: 'warning',
@@ -92,8 +91,8 @@ export function AgentPayPage() {
 
   const items = useMemo(() => query.data?.items ?? [], [query.data?.items]);
   const totals = query.data?.totals;
-  const waitingOrders = query.data?.waitingOrders ?? 0;
-  const activeTab: Tab = tab === 'waiting' && waitingOrders === 0 ? 'all' : tab;
+  const rateMissingLines = query.data?.rateMissingLines ?? 0;
+  const activeTab: Tab = tab;
 
   const stats = useMemo(() => {
     let dueCount = 0;
@@ -126,12 +125,9 @@ export function AgentPayPage() {
         { value: 'all', label: `All (${formatNumber(items.length)})` },
         { value: 'due', label: `Payable (${formatNumber(stats.dueCount)})` },
         { value: 'settled', label: `Settled (${formatNumber(stats.settledCount)})` },
-        ...(waitingOrders > 0
-          ? [{ value: 'waiting', label: `Waiting (${formatNumber(waitingOrders)})` }]
-          : []),
       ],
     }),
-    [activeTab, items.length, stats.dueCount, stats.settledCount, waitingOrders],
+    [activeTab, items.length, stats.dueCount, stats.settledCount],
   );
 
   const columns = useMemo<ColumnDef<Row>[]>(
@@ -262,10 +258,10 @@ export function AgentPayPage() {
           {can('payouts.view') && (
             <Button asChild variant="secondary">
               <Link href="/agent-pay/rates">
-                <span>Rates</span>
-                {waitingOrders > 0 && (
+                <span>Rate cards</span>
+                {rateMissingLines > 0 && (
                   <span className="rounded-full bg-warning-wash px-1.5 py-0.5 text-[11px] leading-none font-semibold text-warning">
-                    {formatNumber(waitingOrders)}
+                    {formatNumber(rateMissingLines)}
                   </span>
                 )}
               </Link>
@@ -392,26 +388,27 @@ export function AgentPayPage() {
         )
       )}
 
-      {waitingOrders > 0 && (
+      {rateMissingLines > 0 && (
         <Notice className="shrink-0 items-center justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>
-              {waitingOrders === 1
-                ? '1 installed order earns nothing yet'
-                : `${formatNumber(waitingOrders)} installed orders earn nothing yet`}{' '}
-              because a product has no rate.
+              {rateMissingLines === 1
+                ? '1 agent line of this month was written at $0'
+                : `${formatNumber(rateMissingLines)} agent lines of this month were written at $0`}{' '}
+              because a product had no rate. Set the rate, then recalculate the month.
             </span>
             <span className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setTab(activeTab === 'waiting' ? 'all' : 'waiting')}
-                className="font-semibold underline hover:opacity-80"
-              >
-                {activeTab === 'waiting' ? 'Back to agents' : 'Review orders'}
-              </button>
               {can('commission.rates') && (
                 <Link href="/agent-pay/rates" className="font-semibold underline hover:opacity-80">
                   Set the rates
+                </Link>
+              )}
+              {can('commission.view_dealer') && (
+                <Link
+                  href={`/commission/month?month=${month}`}
+                  className="font-semibold underline hover:opacity-80"
+                >
+                  Open the month
                 </Link>
               )}
             </span>
@@ -420,139 +417,132 @@ export function AgentPayPage() {
       )}
 
       <Panel flush fillHeight>
-        {activeTab === 'waiting' ? (
-          <WaitingOrdersTable segments={segments} />
-        ) : (
-          <DataTable
-            fillHeight
-            title={formatMonth(month)}
-            subtitle="An order earns in the month it was installed. Click a row to open the statement."
-            label={`Agent pay for ${formatMonth(month)}`}
-            gridId="agent-pay"
-            query={{
-              data: query.data && { items: filteredItems },
-              error: query.error,
-              isPending: query.isPending,
-              isPlaceholderData: query.isPlaceholderData,
-              isFetching: query.isFetching,
-              refetch: query.refetch,
-            }}
-            columns={columns}
-            segments={segments}
-            getRowId={(row) => row.agent.id}
-            onRowClick={(row) => router.push(`/agent-pay/${row.agent.id}?month=${month}`)}
-            selection={
-              canPay
-                ? ({
-                    selectedIds,
-                    onChange: setSelectedIds,
-                    renderBulkBar: (selectedRows) => {
-                      const payableRows = selectedRows.filter((row) => row.closingCents > 0);
-                      const payableSum = payableRows.reduce(
-                        (sum, row) => sum + row.closingCents,
-                        0,
-                      );
-                      return (
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="text-xs text-muted">
-                            Combined payable:{' '}
-                            <strong className="font-semibold text-ink tabular-nums">
-                              {formatMoney(payableSum)}
-                            </strong>
-                          </span>
-                          <Button
-                            variant="primary"
-                            className="h-8 px-3 text-xs"
-                            disabled={payableRows.length === 0}
-                            onClick={() => setBatchOpen(true)}
-                          >
-                            Record batch payments ({formatNumber(payableRows.length)})
-                          </Button>
-                        </div>
-                      );
-                    },
-                  } satisfies GridSelection<Row>)
-                : undefined
-            }
-            renderFooter={(rows) => {
-              const orders = rows.reduce((sum, row) => sum + row.earnedOrders, 0);
-              const earned = rows.reduce((sum, row) => sum + row.earnedCents, 0);
-              const clawback = rows.reduce((sum, row) => sum + row.clawbackCents, 0);
-              const paid = rows.reduce((sum, row) => sum + row.paidCents, 0);
-              const payable = rows.reduce((sum, row) => sum + row.closingCents, 0);
-              return (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="font-semibold text-muted">
-                    Visible total ({formatNumber(rows.length)}{' '}
-                    {rows.length === 1 ? 'agent' : 'agents'})
+        <DataTable
+          fillHeight
+          title={formatMonth(month)}
+          subtitle="An order earns in the month it was installed. Click a row to open the statement."
+          label={`Agent pay for ${formatMonth(month)}`}
+          gridId="agent-pay"
+          query={{
+            data: query.data && { items: filteredItems },
+            error: query.error,
+            isPending: query.isPending,
+            isPlaceholderData: query.isPlaceholderData,
+            isFetching: query.isFetching,
+            refetch: query.refetch,
+          }}
+          columns={columns}
+          segments={segments}
+          getRowId={(row) => row.agent.id}
+          onRowClick={(row) => router.push(`/agent-pay/${row.agent.id}?month=${month}`)}
+          selection={
+            canPay
+              ? ({
+                  selectedIds,
+                  onChange: setSelectedIds,
+                  renderBulkBar: (selectedRows) => {
+                    const payableRows = selectedRows.filter((row) => row.closingCents > 0);
+                    const payableSum = payableRows.reduce((sum, row) => sum + row.closingCents, 0);
+                    return (
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="text-xs text-muted">
+                          Combined payable:{' '}
+                          <strong className="font-semibold text-ink tabular-nums">
+                            {formatMoney(payableSum)}
+                          </strong>
+                        </span>
+                        <Button
+                          variant="primary"
+                          className="h-8 px-3 text-xs"
+                          disabled={payableRows.length === 0}
+                          onClick={() => setBatchOpen(true)}
+                        >
+                          Record batch payments ({formatNumber(payableRows.length)})
+                        </Button>
+                      </div>
+                    );
+                  },
+                } satisfies GridSelection<Row>)
+              : undefined
+          }
+          renderFooter={(rows) => {
+            const orders = rows.reduce((sum, row) => sum + row.earnedOrders, 0);
+            const earned = rows.reduce((sum, row) => sum + row.earnedCents, 0);
+            const clawback = rows.reduce((sum, row) => sum + row.clawbackCents, 0);
+            const paid = rows.reduce((sum, row) => sum + row.paidCents, 0);
+            const payable = rows.reduce((sum, row) => sum + row.closingCents, 0);
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="font-semibold text-muted">
+                  Visible total ({formatNumber(rows.length)}{' '}
+                  {rows.length === 1 ? 'agent' : 'agents'})
+                </span>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
+                  <span>
+                    <span className="text-muted">Orders: </span>
+                    <strong className="font-semibold">{formatNumber(orders)}</strong>
                   </span>
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
+                  <span>
+                    <span className="text-muted">Earned: </span>
+                    <strong className="font-semibold">{formatMoney(earned)}</strong>
+                  </span>
+                  {clawback > 0 && (
                     <span>
-                      <span className="text-muted">Orders: </span>
-                      <strong className="font-semibold">{formatNumber(orders)}</strong>
-                    </span>
-                    <span>
-                      <span className="text-muted">Earned: </span>
-                      <strong className="font-semibold">{formatMoney(earned)}</strong>
-                    </span>
-                    {clawback > 0 && (
-                      <span>
-                        <span className="text-muted">Clawed back: </span>
-                        <strong className="font-semibold text-critical">
-                          {formatMoney(clawback)}
-                        </strong>
-                      </span>
-                    )}
-                    <span>
-                      <span className="text-muted">Paid: </span>
-                      <strong className="font-semibold">{formatMoney(paid)}</strong>
-                    </span>
-                    <span>
-                      <span className="text-muted">Payable: </span>
-                      <strong
-                        className={cn(
-                          'font-semibold',
-                          payable > 0 ? 'text-primary' : payable < 0 ? 'text-critical' : undefined,
-                        )}
-                      >
-                        {formatMoney(payable)}
+                      <span className="text-muted">Clawed back: </span>
+                      <strong className="font-semibold text-critical">
+                        {formatMoney(clawback)}
                       </strong>
                     </span>
-                  </div>
+                  )}
+                  <span>
+                    <span className="text-muted">Paid: </span>
+                    <strong className="font-semibold">{formatMoney(paid)}</strong>
+                  </span>
+                  <span>
+                    <span className="text-muted">Payable: </span>
+                    <strong
+                      className={cn(
+                        'font-semibold',
+                        payable > 0 ? 'text-primary' : payable < 0 ? 'text-critical' : undefined,
+                      )}
+                    >
+                      {formatMoney(payable)}
+                    </strong>
+                  </span>
                 </div>
-              );
-            }}
-            empty={
-              activeTab === 'due' ? (
-                <Empty
-                  illustration="all-clear"
-                  title="No agents are owed money this month"
-                  actions={
-                    <Button variant="secondary" onClick={() => setTab('all')}>
-                      Show all agents
-                    </Button>
-                  }
-                />
-              ) : activeTab === 'settled' ? (
-                <Empty
-                  illustration="no-filter-results"
-                  title="No settled agents with activity this month"
-                  actions={
-                    <Button variant="secondary" onClick={() => setTab('all')}>
-                      Show all agents
-                    </Button>
-                  }
-                />
-              ) : (
-                <Empty
-                  illustration="no-data"
-                  title="No agents yet"
-                  description="Add agents on the Agents and sources page."
-                />
-              )
-            }
-          />
-        )}
+              </div>
+            );
+          }}
+          empty={
+            activeTab === 'due' ? (
+              <Empty
+                illustration="all-clear"
+                title="No agents are owed money this month"
+                actions={
+                  <Button variant="secondary" onClick={() => setTab('all')}>
+                    Show all agents
+                  </Button>
+                }
+              />
+            ) : activeTab === 'settled' ? (
+              <Empty
+                illustration="no-filter-results"
+                title="No settled agents with activity this month"
+                actions={
+                  <Button variant="secondary" onClick={() => setTab('all')}>
+                    Show all agents
+                  </Button>
+                }
+              />
+            ) : (
+              <Empty
+                illustration="no-data"
+                title="No agents yet"
+                description="Add agents on the Agents and sources page."
+              />
+            )
+          }
+        />
       </Panel>
 
       {payTarget && (
@@ -705,88 +695,5 @@ function BatchPaymentModal({
         </Button>
       </form>
     </Dialog>
-  );
-}
-
-function WaitingOrdersTable({ segments }: { segments: GridSegmentGroup }) {
-  const router = useRouter();
-  const paged = usePaginatedApi(
-    api.agentPay.waiting,
-    { query: { limit: 50 } },
-    { filterKey: 'agent-pay-waiting' },
-  );
-  const columns = useMemo<ColumnDef<Waiting>[]>(
-    () => [
-      {
-        id: 'order',
-        header: 'Order',
-        accessorFn: (row) => `${row.customerName} ${row.orderNumber ?? ''}`,
-        meta: { hideable: false, filterVariant: 'text', minWidth: '12rem' },
-        cell: ({ row: { original } }) => (
-          <Link
-            href={`/orders/${original.id}`}
-            className="font-semibold text-primary hover:underline"
-          >
-            <span>{original.customerName}</span>
-            {original.orderNumber && (
-              <div className="text-xs font-normal text-muted">{original.orderNumber}</div>
-            )}
-          </Link>
-        ),
-      },
-      {
-        id: 'agent',
-        header: 'Agent',
-        accessorFn: (row) => row.agent.displayName,
-        meta: { filterVariant: 'text' },
-      },
-      {
-        id: 'installDate',
-        header: 'Installed',
-        accessorFn: (row) => row.installDate,
-        meta: { filterVariant: 'dateRange' },
-        cell: ({ row }) => formatDate(row.original.installDate),
-      },
-      {
-        id: 'missing',
-        header: 'Products without a rate',
-        accessorFn: (row) => row.missingProducts.map((p) => p.name).join(', '),
-        meta: { filterVariant: 'text', minWidth: '16rem' },
-        cell: ({ row }) =>
-          row.original.missingProducts.length === 0 ? (
-            <span className="text-muted">Being calculated; check again in a minute</span>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {row.original.missingProducts.map((product) => (
-                <Tag key={product.id} tone="warning">
-                  {product.name}
-                </Tag>
-              ))}
-            </div>
-          ),
-      },
-    ],
-    [],
-  );
-
-  return (
-    <DataTable
-      fillHeight
-      title="Waiting for a rate"
-      subtitle="Installed orders that earn nothing yet until their product rates are configured."
-      label="Installed orders waiting for a rate"
-      gridId="agent-pay-waiting"
-      query={paged.query}
-      pages={paged.pages}
-      infinite={paged.infinite}
-      paginationMode={paged.paginationMode}
-      onPaginationModeChange={paged.setPaginationMode}
-      scrollResetKey={paged.scrollResetKey}
-      segments={segments}
-      columns={columns}
-      getRowId={(row) => row.id}
-      onRowClick={(row) => router.push(`/orders/${row.id}`)}
-      empty={<Empty illustration="all-clear" title="Every installed order has earned" />}
-    />
   );
 }

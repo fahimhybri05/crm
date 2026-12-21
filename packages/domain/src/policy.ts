@@ -37,6 +37,28 @@ export const businessPolicySchema = z.strictObject({
       '5g': z.int().min(0).max(365),
     })
     .default({ residential: 3, business: 7, mobile: 0, '5g': 0 }),
+  /** The commission engine (spec §7, ADR 0008). */
+  commission: z
+    .strictObject({
+      /**
+       * Installs from this date get commission lines by themselves. Older installs get them only
+       * when the month is recalculated. Null: the engine has not started.
+       */
+      startsOn: z.iso.date().nullable(),
+      /** What the dealer tier counts in the install month: installed orders or product lines. */
+      tierCountUnit: z.enum(['orders', 'lines']),
+      /** The smallest install count of each tier, from tier 1: [0, 200, 250] (spec §7.3). */
+      tierMinimums: z
+        .array(z.int().min(0))
+        .min(1)
+        .max(10)
+        .refine((list) => list[0] === 0, 'Tier 1 starts at 0 installs')
+        .refine(
+          (list) => list.every((value, index) => index === 0 || value > (list[index - 1] ?? 0)),
+          'Each tier starts above the one before',
+        ),
+    })
+    .default({ startsOn: null, tierCountUnit: 'orders', tierMinimums: [0, 200, 250] }),
 });
 
 export type BusinessPolicy = z.infer<typeof businessPolicySchema>;
@@ -64,4 +86,5 @@ export const INITIAL_POLICY: BusinessPolicy = {
   },
   agentCommission: { clawback: 'deduct' },
   installOffsetDays: { residential: 3, business: 7, mobile: 0, '5g': 0 },
+  commission: { startsOn: null, tierCountUnit: 'orders', tierMinimums: [0, 200, 250] },
 };

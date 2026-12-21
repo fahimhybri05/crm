@@ -10,14 +10,6 @@ const month = z.string().refine(isIsoMonth, 'Use YYYY-MM').describe('Business mo
 const money = z.int().describe('Whole cents, CAD');
 const agentRef = z.object({ id, code: z.string(), displayName: z.string(), active: z.boolean() });
 
-const rateSchema = z.object({
-  id,
-  amountCents: money,
-  effectiveFrom: dateOnly,
-  reason: z.string().nullable(),
-  createdAt: timestamp,
-});
-
 const balances = {
   openingCents: money.describe('Owed to the agent at the start of the month'),
   earnedCents: money.describe('Earned for orders installed this month'),
@@ -53,59 +45,6 @@ const entrySchema = z.object({
 });
 
 export const agentPay = {
-  rates: endpoint({
-    method: 'GET',
-    path: '/agent-rates',
-    tag,
-    summary: 'List the pay rate for each product, with its history',
-    notes: [
-      'Leave out "agentId" for the default rate card. It applies to every agent without a rate of their own for that product.',
-      '"currentCents" is the rate in force today. "ownRate" is false when the amount comes from the default rate card.',
-    ],
-    permission: 'payouts.view',
-    query: z.object({ agentId: id.optional() }),
-    response: z.object({
-      items: z.array(
-        z.object({
-          product: z.object({ id, code: z.string(), name: z.string(), active: z.boolean() }),
-          currentCents: money.nullable().describe('null when no rate is in force today'),
-          ownRate: z.boolean(),
-          history: z.array(rateSchema).describe('This card only, newest first'),
-        }),
-      ),
-    }),
-  }),
-  setRate: endpoint({
-    method: 'POST',
-    path: '/agent-rates',
-    tag,
-    summary: 'Set what an agent earns for one product from a date',
-    notes: [
-      '"agentId": null sets the default rate card.',
-      'A rate stays in force until a rate with a later date. Setting a rate again for the same date replaces its amount.',
-      'Amounts already earned never change. Use an adjustment to correct one.',
-      'Orders that waited for a rate are calculated within a minute.',
-    ],
-    permission: 'commission.rates',
-    body: z.object({
-      agentId: id.nullable(),
-      productId: id,
-      amountCents: money.min(0).max(MAX_CENTS),
-      effectiveFrom: dateOnly,
-      reason: text(2000).optional(),
-    }),
-    status: 201,
-    response: rateSchema,
-    errors: ['invalid_reference'],
-    example: {
-      body: {
-        agentId: null,
-        productId: '01900000-0000-7000-8000-000000000001',
-        amountCents: 5000,
-        effectiveFrom: '2027-01-01',
-      },
-    },
-  }),
   summary: endpoint({
     method: 'GET',
     path: '/agent-pay',
@@ -114,7 +53,8 @@ export const agentPay = {
     notes: [
       'An order earns in the month it was installed, at the rates in force on the install date.',
       'Includes active agents and every agent with an amount in the month or a balance.',
-      '"waitingOrders" counts installed orders that earn nothing yet because a product has no rate.',
+      'Earned and clawback amounts come from the agent commission lines (GET /commission/lines), plus rows recorded before the commission engine.',
+      '"rateMissingLines" counts agent lines of the month written without a rate; recalculate the month once the rate is set.',
     ],
     permission: 'payouts.view',
     query: z.object({ month }),
@@ -122,7 +62,7 @@ export const agentPay = {
       month,
       items: z.array(z.object({ agent: agentRef, earnedOrders: z.int(), ...balances })),
       totals: z.object(balances),
-      waitingOrders: z.int(),
+      rateMissingLines: z.int(),
     }),
   }),
   statement: endpoint({
@@ -142,7 +82,16 @@ export const agentPay = {
     }),
     response: z.object({
       agent: agentRef,
-      months: z.array(z.object({ month, ...balances })),
+      months: z.array(
+        z.object({
+          month,
+          ...balances,
+          payout: z
+            .object({ paidCents: money, paidOn: dateOnly })
+            .nullable()
+            .describe("The month's agent payout, once marked paid"),
+        }),
+      ),
     }),
     errors: ['not_found'],
   }),
@@ -157,24 +106,6 @@ export const agentPay = {
     query: pageQuery.extend({ month: month.optional() }),
     response: page(entrySchema),
     errors: ['not_found'],
-  }),
-  waiting: endpoint({
-    method: 'GET',
-    path: '/agent-pay/waiting',
-    tag,
-    summary: 'Installed orders that earn nothing yet because a product has no rate',
-    permission: 'payouts.view',
-    query: pageQuery.extend({ agentId: id.optional() }),
-    response: page(
-      z.object({
-        id,
-        orderNumber: z.string().nullable(),
-        customerName: z.string(),
-        installDate: dateOnly,
-        agent: agentRef,
-        missingProducts: z.array(z.object({ id, code: z.string(), name: z.string() })),
-      }),
-    ),
   }),
   recordPayment: endpoint({
     method: 'POST',

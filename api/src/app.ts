@@ -12,7 +12,10 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { collectDefaultMetrics, Histogram, Registry } from 'prom-client';
 import { AgentPayController } from './agent-pay/agent-pay.controller.js';
 import { AgentPayService } from './agent-pay/agent-pay.service.js';
-import { AgentPayPoster } from './agent-pay/poster.js';
+import { CommissionController } from './commission/commission.controller.js';
+import { CommissionService } from './commission/commission.service.js';
+import { CommissionEngine } from './commission/engine.js';
+import { PeriodsService } from './commission/periods.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { SessionService } from './auth/session.service.js';
@@ -71,6 +74,7 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       ImportsController,
       ReportsController,
       AgentPayController,
+      CommissionController,
       ReferenceController,
       OrderStatusesController,
       SavedViewsController,
@@ -91,7 +95,9 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       BulkOrders,
       SavedViews,
       AgentPayService,
-      AgentPayPoster,
+      CommissionEngine,
+      CommissionService,
+      PeriodsService,
       Reconciler,
       ImportProcessor,
       JobsService,

@@ -87,6 +87,24 @@ export function AgentStatementPage({ id }: { id: string }) {
       money('adjustmentCents', 'Adjustments', { showSign: true }),
       money('paidCents', 'Paid'),
       money('closingCents', 'Payable', { strong: true }),
+      {
+        id: 'payout',
+        header: 'Month payout',
+        accessorFn: (row) => row.payout?.paidOn ?? '',
+        cell: ({ row }) =>
+          row.original.payout ? (
+            <span className="whitespace-nowrap">
+              <Money cents={row.original.payout.paidCents} /> paid on{' '}
+              {formatDate(row.original.payout.paidOn)}
+            </span>
+          ) : row.original.earnedCents !== 0 || row.original.clawbackCents !== 0 ? (
+            <span className="text-muted">Not paid</span>
+          ) : (
+            <span className="text-muted" aria-label="Nothing earned this month">
+              —
+            </span>
+          ),
+      },
     ],
     [month],
   );

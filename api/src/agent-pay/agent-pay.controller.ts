@@ -17,16 +17,6 @@ interface Keyed {
 export class AgentPayController {
   constructor(@Inject(AgentPayService) private readonly service: AgentPayService) {}
 
-  @Route(agentPay.rates)
-  rates(@Input() input: Req<'rates'>): Res<'rates'> {
-    return this.service.rates(input);
-  }
-
-  @Route(agentPay.setRate)
-  setRate(@Input() input: Req<'setRate'>, @CurrentActor() actor: Actor): Res<'setRate'> {
-    return this.service.setRate(input, actor);
-  }
-
   @Route(agentPay.summary)
   summary(@Input() input: Req<'summary'>): Res<'summary'> {
     return this.service.summary(input);
@@ -40,11 +30,6 @@ export class AgentPayController {
   @Route(agentPay.entries)
   entries(@Input() input: Req<'entries'>, @CurrentActor() actor: Actor): Res<'entries'> {
     return this.service.entries(input, actor);
-  }
-
-  @Route(agentPay.waiting)
-  waiting(@Input() input: Req<'waiting'>): Res<'waiting'> {
-    return this.service.waiting(input);
   }
 
   @Route(agentPay.recordPayment)

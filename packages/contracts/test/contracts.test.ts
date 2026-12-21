@@ -41,4 +41,8 @@ describe('order input', () => {
     for (const change of bad)
       expect(api.orders.create.body.safeParse({ ...body, ...change }).success).toBe(false);
   });
+  it('names a missing required field plainly', () => {
+    const result = api.orders.create.body.safeParse({ ...body, sourceId: undefined });
+    expect(result.error?.issues).toMatchObject([{ path: ['sourceId'], message: 'Required' }]);
+  });
 });

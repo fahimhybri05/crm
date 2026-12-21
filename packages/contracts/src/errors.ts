@@ -20,6 +20,15 @@ export const ERROR_CODES = {
     409,
     'A request with this Idempotency-Key is still running. Retry shortly.',
   ],
+  commission_month_closed: [
+    409,
+    'The commission month is closed. Changes go to the current open month.',
+  ],
+  commission_month_open: [409, 'Close the commission month first.'],
+  commission_month_paid: [
+    409,
+    'An agent payout of this month is marked paid. Unmark it before reopening the month.',
+  ],
   import_already_uploaded: [409, 'The same file was already imported.'],
   import_not_ready: [409, 'The import is not in a state that allows this action.'],
   import_unconfirmed: [409, 'The import uses business meanings that are not confirmed yet.'],

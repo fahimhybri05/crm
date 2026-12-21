@@ -6,140 +6,6 @@ What each agent earns per product, monthly pay statements, payments and adjustme
 
 Read [the overview](README.md) first: it explains sign-in, errors, paging and headers.
 
-## List the pay rate for each product, with its history
-
-`GET /api/v1/agent-rates`
-
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee.
-
-- Leave out "agentId" for the default rate card. It applies to every agent without a rate of their own for that product.
-- "currentCents" is the rate in force today. "ownRate" is false when the amount comes from the default rate card.
-
-### Query
-
-| Field | Type | Required | Details |
-| --- | --- | --- | --- |
-| `agentId` | UUID | no |  |
-
-### Response 200
-
-| Field | Type | Details |
-| --- | --- | --- |
-| `items` | list of object |  |
-| `items[].product` | object |  |
-| `items[].product.id` | UUID |  |
-| `items[].product.code` | string |  |
-| `items[].product.name` | string |  |
-| `items[].product.active` | boolean |  |
-| `items[].currentCents` | integer or null | null when no rate is in force today |
-| `items[].ownRate` | boolean |  |
-| `items[].history` | list of object | This card only, newest first |
-| `items[].history[].id` | UUID |  |
-| `items[].history[].amountCents` | integer | Whole cents, CAD |
-| `items[].history[].effectiveFrom` | date | Business date, YYYY-MM-DD |
-| `items[].history[].reason` | string or null |  |
-| `items[].history[].createdAt` | timestamp | UTC time, ISO 8601 |
-
-### Errors
-
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
-
-### Example
-
-```bash
-curl -X GET "$API/agent-rates" \
-  -b cookies.txt
-```
-
-Response shape, with example values:
-
-```json
-{
-  "items": [
-    {
-      "product": {
-        "id": "01900000-0000-7000-8000-000000000001",
-        "code": "text",
-        "name": "text",
-        "active": true
-      },
-      "currentCents": 1,
-      "ownRate": true,
-      "history": [
-        {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "amountCents": 1,
-          "effectiveFrom": "2027-01-04",
-          "reason": "text",
-          "createdAt": "2027-01-04T17:30:00.000Z"
-        }
-      ]
-    }
-  ]
-}
-```
-
-## Set what an agent earns for one product from a date
-
-`POST /api/v1/agent-rates`
-
-**Access:** Permission `commission.rates`. Starting roles: Super Admin.
-
-- "agentId": null sets the default rate card.
-- A rate stays in force until a rate with a later date. Setting a rate again for the same date replaces its amount.
-- Amounts already earned never change. Use an adjustment to correct one.
-- Orders that waited for a rate are calculated within a minute.
-
-### Body (JSON)
-
-| Field | Type | Required | Details |
-| --- | --- | --- | --- |
-| `agentId` | UUID or null | yes |  |
-| `productId` | UUID | yes |  |
-| `amountCents` | integer | yes | Whole cents, CAD. minimum 0, maximum 100000000 |
-| `effectiveFrom` | date | yes | Business date, YYYY-MM-DD |
-| `reason` | string | no | at most 2000 characters |
-
-### Response 201
-
-| Field | Type | Details |
-| --- | --- | --- |
-| `id` | UUID |  |
-| `amountCents` | integer | Whole cents, CAD |
-| `effectiveFrom` | date | Business date, YYYY-MM-DD |
-| `reason` | string or null |  |
-| `createdAt` | timestamp | UTC time, ISO 8601 |
-
-### Errors
-
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `invalid_reference` (422), `rate_limited` (429), `internal_error` (500)
-
-### Example
-
-```bash
-curl -X POST "$API/agent-rates" \
-  -b cookies.txt \
-  -H "Content-Type: application/json" \
-  -d '{
-  "agentId": null,
-  "productId": "01900000-0000-7000-8000-000000000001",
-  "amountCents": 5000,
-  "effectiveFrom": "2027-01-01"
-}'
-```
-
-Response shape, with example values:
-
-```json
-{
-  "id": "01900000-0000-7000-8000-000000000001",
-  "amountCents": 1,
-  "effectiveFrom": "2027-01-04",
-  "reason": "text",
-  "createdAt": "2027-01-04T17:30:00.000Z"
-}
-```
-
 ## Each agent's pay for one month
 
 `GET /api/v1/agent-pay`
@@ -148,7 +14,8 @@ Response shape, with example values:
 
 - An order earns in the month it was installed, at the rates in force on the install date.
 - Includes active agents and every agent with an amount in the month or a balance.
-- "waitingOrders" counts installed orders that earn nothing yet because a product has no rate.
+- Earned and clawback amounts come from the agent commission lines (GET /commission/lines), plus rows recorded before the commission engine.
+- "rateMissingLines" counts agent lines of the month written without a rate; recalculate the month once the rate is set.
 
 ### Query
 
@@ -181,7 +48,7 @@ Response shape, with example values:
 | `totals.adjustmentCents` | integer | Signed: positive adds to what the agent is owed |
 | `totals.paidCents` | integer | Paid to the agent this month |
 | `totals.closingCents` | integer | Still owed at the end of the month; negative when overpaid |
-| `waitingOrders` | integer |  |
+| `rateMissingLines` | integer |  |
 
 ### Errors
 
@@ -224,7 +91,7 @@ Response shape, with example values:
     "paidCents": 1,
     "closingCents": 1
   },
-  "waitingOrders": 1
+  "rateMissingLines": 1
 }
 ```
 
@@ -267,6 +134,9 @@ Response shape, with example values:
 | `months[].adjustmentCents` | integer | Signed: positive adds to what the agent is owed |
 | `months[].paidCents` | integer | Paid to the agent this month |
 | `months[].closingCents` | integer | Still owed at the end of the month; negative when overpaid |
+| `months[].payout` | object or null | The month's agent payout, once marked paid |
+| `months[].payout.paidCents` | integer | Whole cents, CAD |
+| `months[].payout.paidOn` | date | Business date, YYYY-MM-DD |
 
 ### Errors
 
@@ -297,7 +167,11 @@ Response shape, with example values:
       "clawbackCents": 1,
       "adjustmentCents": 1,
       "paidCents": 1,
-      "closingCents": 1
+      "closingCents": 1,
+      "payout": {
+        "paidCents": 1,
+        "paidOn": "2027-01-04"
+      }
     }
   ]
 }
@@ -391,80 +265,6 @@ Response shape, with example values:
       ],
       "createdBy": "text",
       "createdAt": "2027-01-04T17:30:00.000Z"
-    }
-  ],
-  "nextCursor": "text"
-}
-```
-
-## Installed orders that earn nothing yet because a product has no rate
-
-`GET /api/v1/agent-pay/waiting`
-
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee.
-
-### Query
-
-| Field | Type | Required | Details |
-| --- | --- | --- | --- |
-| `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
-| `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
-| `agentId` | UUID | no |  |
-
-### Response 200
-
-| Field | Type | Details |
-| --- | --- | --- |
-| `items` | list of object |  |
-| `items[].id` | UUID |  |
-| `items[].orderNumber` | string or null |  |
-| `items[].customerName` | string |  |
-| `items[].installDate` | date | Business date, YYYY-MM-DD |
-| `items[].agent` | object |  |
-| `items[].agent.id` | UUID |  |
-| `items[].agent.code` | string |  |
-| `items[].agent.displayName` | string |  |
-| `items[].agent.active` | boolean |  |
-| `items[].missingProducts` | list of object |  |
-| `items[].missingProducts[].id` | UUID |  |
-| `items[].missingProducts[].code` | string |  |
-| `items[].missingProducts[].name` | string |  |
-| `nextCursor` | string or null | null on the last page |
-
-### Errors
-
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
-
-### Example
-
-```bash
-curl -X GET "$API/agent-pay/waiting" \
-  -b cookies.txt
-```
-
-Response shape, with example values:
-
-```json
-{
-  "items": [
-    {
-      "id": "01900000-0000-7000-8000-000000000001",
-      "orderNumber": "text",
-      "customerName": "text",
-      "installDate": "2027-01-04",
-      "agent": {
-        "id": "01900000-0000-7000-8000-000000000001",
-        "code": "text",
-        "displayName": "text",
-        "active": true
-      },
-      "missingProducts": [
-        {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "code": "text",
-          "name": "text"
-        }
-      ]
     }
   ],
   "nextCursor": "text"

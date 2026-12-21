@@ -27,41 +27,10 @@ export function monthsBetween(from: IsoMonth, to: IsoMonth): IsoMonth[] {
   return months;
 }
 
-export interface AgentRateRow {
-  id: string;
-  /** Null for the default rate card. */
-  agentId: string | null;
-  productId: string;
-  amountCents: bigint;
-  effectiveFrom: IsoDate;
-}
-
 /**
- * The rate for one product on a date: the agent's own rate in force on that date, else the
- * default rate card's, else null. A rate is in force from its effective date until a later one.
+ * One line of an earned amount, kept with ledger rows posted before the commission engine
+ * (ADR 0008) to show how they were calculated.
  */
-export function pickRate(
-  rates: readonly AgentRateRow[],
-  agentId: string,
-  productId: string,
-  on: IsoDate,
-): AgentRateRow | null {
-  const latest = (scope: string | null): AgentRateRow | null =>
-    rates
-      .filter((r) => r.agentId === scope && r.productId === productId && r.effectiveFrom <= on)
-      .reduce<AgentRateRow | null>(
-        (best, rate) => (best && best.effectiveFrom >= rate.effectiveFrom ? best : rate),
-        null,
-      );
-  return latest(agentId) ?? latest(null);
-}
-
-export interface EarnLine {
-  productId: string;
-  quantity: number;
-}
-
-/** One line of an earned amount, kept with the ledger row to show how it was calculated. */
 export interface EarnedLine {
   productId: string;
   quantity: number;
@@ -69,44 +38,6 @@ export interface EarnedLine {
   /** Cents as text, because JSON has no 64-bit integers. */
   rateCents: string;
   amountCents: string;
-}
-
-export type EarnResult =
-  | { ok: true; amountCents: bigint; lines: EarnedLine[] }
-  | { ok: false; missingProductIds: string[] };
-
-/**
- * What an agent earns for an installed order: each line's rate times its quantity, using the
- * rates in force on the install date. If any product has no rate, nothing is earned yet, so an
- * order is never paid short.
- */
-export function earnedForOrder(
-  rates: readonly AgentRateRow[],
-  agentId: string,
-  installDate: IsoDate,
-  lines: readonly EarnLine[],
-): EarnResult {
-  const earned: EarnedLine[] = [];
-  const missing = new Set<string>();
-  let total = 0n;
-  for (const line of lines) {
-    const rate = pickRate(rates, agentId, line.productId, installDate);
-    if (!rate) {
-      missing.add(line.productId);
-      continue;
-    }
-    const amount = rate.amountCents * BigInt(line.quantity);
-    total += amount;
-    earned.push({
-      productId: line.productId,
-      quantity: line.quantity,
-      rateId: rate.id,
-      rateCents: rate.amountCents.toString(),
-      amountCents: amount.toString(),
-    });
-  }
-  if (missing.size > 0) return { ok: false, missingProductIds: [...missing] };
-  return { ok: true, amountCents: total, lines: earned };
 }
 
 export interface PeriodTotal {

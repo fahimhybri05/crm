@@ -1,5 +1,6 @@
 import { agentPay } from './agent-pay.js';
 import { auth, users } from './auth.js';
+import { commission } from './commission.js';
 import type { Endpoint } from './endpoint.js';
 import { exceptions, imports, reports, system } from './operations.js';
 import { orderStatuses } from './order-statuses.js';
@@ -24,6 +25,7 @@ export const api = {
   imports,
   reports,
   agentPay,
+  commission,
   reference,
   policies,
   audit,
