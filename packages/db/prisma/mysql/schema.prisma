@@ -21,6 +21,15 @@ enum ServiceStatus {
   @@map("service_status")
 }
 
+enum StatusTone {
+  neutral
+  good
+  warning
+  critical
+
+  @@map("status_tone")
+}
+
 enum CommissionStatus {
   not_due
   expected
@@ -278,6 +287,52 @@ model AgentAlias {
   @@map("agent_aliases")
 }
 
+/// A configurable order status (spec §5.3). Its stage carries the meaning; the name is only a label.
+model OrderStatus {
+  id          String                  @id @default(uuid(7)) @db.Char(36)
+  code        String                  @unique
+  name        String
+  stage       ServiceStatus
+  /// Set on the one status the system uses for its stage; null on the others.
+  defaultFor  ServiceStatus?          @unique @map("default_for")
+  tone        StatusTone              @default(neutral)
+  sortOrder   Int                     @default(0) @map("sort_order")
+  active      Boolean                 @default(true)
+  orders      Order[]
+  stepsFrom   OrderStatusTransition[] @relation("TransitionFrom")
+  stepsTo     OrderStatusTransition[] @relation("TransitionTo")
+  eventsFrom  ServiceEvent[]          @relation("EventFromStatus")
+  eventsTo    ServiceEvent[]          @relation("EventToStatus")
+  createdAt   DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime                @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?               @map("deleted_at") @db.DateTime(3)
+  createdById String                  @map("created_by") @db.Char(36)
+  version     Int                     @default(1)
+
+  @@index([stage])
+  @@map("order_statuses")
+}
+
+/// A step an order may take between two statuses. Removed steps keep their row with deleted_at set.
+model OrderStatusTransition {
+  id            String      @id @default(uuid(7)) @db.Char(36)
+  fromStatusId  String      @map("from_status_id") @db.Char(36)
+  fromStatus    OrderStatus @relation("TransitionFrom", fields: [fromStatusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  toStatusId    String      @map("to_status_id") @db.Char(36)
+  toStatus      OrderStatus @relation("TransitionTo", fields: [toStatusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  needsOverride Boolean     @default(false) @map("needs_override")
+  sortOrder     Int         @default(0) @map("sort_order")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt     DateTime?   @map("deleted_at") @db.DateTime(3)
+  createdById   String      @map("created_by") @db.Char(36)
+  version       Int         @default(1)
+
+  @@unique([fromStatusId, toStatusId])
+  @@index([toStatusId])
+  @@map("order_status_transitions")
+}
+
 model LeadSource {
   id          String    @id @default(uuid(7)) @db.Char(36)
   code        String    @unique
@@ -411,6 +466,9 @@ model Order {
   installDate        DateTime?        @map("install_date") @db.Date
   /// Projection of the latest service event.
   serviceStatus      ServiceStatus    @default(draft) @map("service_status")
+  /// The configurable status. Null only on orders the status backfill has not reached yet.
+  statusId           String?          @map("status_id") @db.Char(36)
+  status             OrderStatus?     @relation(fields: [statusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Projection of the latest payout event.
   commissionStatus   CommissionStatus @default(not_due) @map("commission_status")
   isRenewal          Boolean          @default(false) @map("is_renewal")
@@ -445,6 +503,7 @@ model Order {
   @@index([saleDate])
   @@index([provider, orderNumber])
   @@index([serviceStatus, installDate])
+  @@index([statusId, installDate])
   @@index([commissionStatus, installDate])
   @@map("orders")
 }
@@ -476,6 +535,10 @@ model ServiceEvent {
   order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   fromStatus     ServiceStatus? @map("from_status")
   toStatus       ServiceStatus  @map("to_status")
+  fromStatusId   String?        @map("from_status_id") @db.Char(36)
+  fromStatusRef  OrderStatus?   @relation("EventFromStatus", fields: [fromStatusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  toStatusId     String?        @map("to_status_id") @db.Char(36)
+  toStatusRef    OrderStatus?   @relation("EventToStatus", fields: [toStatusId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   occurredAt     DateTime       @map("occurred_at") @db.DateTime(3)
   origin         EventOrigin
   forced         Boolean        @default(false)
@@ -488,6 +551,8 @@ model ServiceEvent {
 
   @@index([orderId, occurredAt])
   @@index([policyVersion])
+  @@index([fromStatusId])
+  @@index([toStatusId])
   @@map("service_events")
 }
 

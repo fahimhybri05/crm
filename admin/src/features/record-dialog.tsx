@@ -18,6 +18,7 @@ export function RecordDialog<E extends Endpoint>({
   done,
   save,
   version,
+  refresh = [],
   toRequest,
   children,
 }: {
@@ -31,11 +32,13 @@ export function RecordDialog<E extends Endpoint>({
   /** Text of the save button. */
   save: string;
   version?: number;
+  /** Query groups to refresh after saving, besides the endpoint's own. */
+  refresh?: readonly string[];
   toRequest: (read: (name: string) => string | undefined, form: FormData) => ClientRequestOf<E>;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const action = useAction(endpoint, [endpoint.tag], () => {
+  const action = useAction(endpoint, [endpoint.tag, ...refresh], () => {
     setOpen(false);
     toast.success(done);
   });

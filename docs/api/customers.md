@@ -104,7 +104,12 @@ Response shape, with example values:
 | `orders[].version` | integer | Send this value in If-Match when changing the record |
 | `orders[].saleDate` | date | Business date, YYYY-MM-DD |
 | `orders[].installDate` | date or null | Business date, YYYY-MM-DD |
-| `orders[].serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `orders[].serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `orders[].status` | object |  |
+| `orders[].status.id` | UUID |  |
+| `orders[].status.code` | string |  |
+| `orders[].status.name` | string |  |
+| `orders[].status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `orders[].commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `orders[].isRenewal` | boolean |  |
 | `orders[].provider` | string |  |
@@ -164,6 +169,12 @@ Response shape, with example values:
       "saleDate": "2027-01-04",
       "installDate": "2027-01-04",
       "serviceStatus": "draft",
+      "status": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text",
+        "tone": "neutral"
+      },
       "commissionStatus": "not_due",
       "isRenewal": true,
       "provider": "text",

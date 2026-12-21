@@ -1,12 +1,7 @@
 'use client';
 
 import { api } from '@crm/contracts';
-import {
-  COMMISSION_STATUSES,
-  SERVICE_STATUSES,
-  type CommissionStatus,
-  type ServiceStatus,
-} from '@crm/domain';
+import { COMMISSION_STATUSES, type CommissionStatus } from '@crm/domain';
 import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { COMMISSION_LABELS, serviceLabel } from '@/components/line-status';
@@ -16,7 +11,7 @@ import { ErrorNotice } from '@/components/ui/feedback';
 import { CheckField, SelectField, TextArea, TextField } from '@/components/ui/field';
 import { useAction } from '@/lib/api';
 import { parseCents } from '@/lib/format';
-import { useAssignableOptions, useReferenceOptions } from '@/lib/reference';
+import { useAssignableOptions, useOrderStatuses, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import type { Order } from './order';
 
@@ -60,7 +55,7 @@ const reasonHint = (force: boolean) =>
 export function TransitionDialog({ open, ...props }: DialogProps) {
   return (
     <Dialog
-      title={`Update service for ${props.order.customer.name}`}
+      title={`Change status for ${props.order.customer.name}`}
       open={open}
       onClose={props.onClose}
     >
@@ -71,16 +66,31 @@ export function TransitionDialog({ open, ...props }: DialogProps) {
 
 function TransitionForm({ order, onClose }: FormProps) {
   const { today } = useSession();
-  const { canForce, force, setForce, choices, to, setChosen } = useStatusChoice<ServiceStatus>(
-    order.allowedServiceStatuses,
-    SERVICE_STATUSES,
-    order.serviceStatus,
+  const statuses = useOrderStatuses();
+  // Steps marked as needing override appear only once "allow any status" is on.
+  const normal = order.allowedStatuses
+    .filter((status) => !status.needsOverride)
+    .map((status) => status.id);
+  const active = statuses.items.filter((status) => status.active).map((status) => status.id);
+  const { canForce, force, setForce, choices, to, setChosen } = useStatusChoice<string>(
+    normal,
+    active,
+    order.status.id,
   );
+  const nameOf = (id: string) =>
+    statuses.items.find((status) => status.id === id)?.name ??
+    order.allowedStatuses.find((status) => status.id === id)?.name ??
+    '';
+  const target =
+    statuses.items.find((status) => status.id === to) ??
+    order.allowedStatuses.find((status) => status.id === to);
+  const stage = target?.stage;
+  const isCancel = stage === 'cancelled' || stage === 'disconnected';
   const save = useAction(api.orders.transition, REFRESH, () => {
-    toast.success('Service updated');
+    toast.success('Status updated');
     onClose();
   });
-  const needsInstallDate = to === 'scheduled' || to === 'installed';
+  const needsInstallDate = stage === 'scheduled' || stage === 'installed';
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!to) return;
@@ -89,7 +99,7 @@ function TransitionForm({ order, onClose }: FormProps) {
       request: {
         params: { id: order.id },
         body: {
-          to,
+          toStatusId: to,
           force,
           installDate: needsInstallDate ? read(form, 'installDate') : undefined,
           reason: read(form, 'reason'),
@@ -100,10 +110,15 @@ function TransitionForm({ order, onClose }: FormProps) {
   return (
     <form className="grid gap-4" onSubmit={submit}>
       <SelectField
-        label="New service status"
-        options={choices.map((status) => [status, serviceLabel(status)] as const)}
-        value={to}
-        onChange={(event) => setChosen(event.target.value as ServiceStatus)}
+        label="New status"
+        options={choices.map((id) => [id, nameOf(id)] as const)}
+        value={to ?? ''}
+        onChange={(event) => setChosen(event.target.value)}
+        hint={
+          stage && stage !== order.serviceStatus
+            ? `Service becomes ${serviceLabel(stage).toLowerCase()}.`
+            : undefined
+        }
       />
       {needsInstallDate && (
         <TextField
@@ -111,7 +126,7 @@ function TransitionForm({ order, onClose }: FormProps) {
           name="installDate"
           type="date"
           min={order.saleDate}
-          max={to === 'installed' ? today : undefined}
+          max={stage === 'installed' ? today : undefined}
           defaultValue={order.installDate ?? undefined}
           required
         />
@@ -119,12 +134,8 @@ function TransitionForm({ order, onClose }: FormProps) {
       <TextArea label="Reason" name="reason" required={force} hint={reasonHint(force)} />
       {canForce && <ForceField force={force} setForce={setForce} />}
       <ErrorNotice error={save.error} />
-      <Button
-        type="submit"
-        variant={to === 'cancelled' ? 'danger' : 'primary'}
-        pending={save.isPending}
-      >
-        {to === 'cancelled' ? 'Cancel this order' : 'Update service'}
+      <Button type="submit" variant={isCancel ? 'danger' : 'primary'} pending={save.isPending}>
+        {isCancel && target ? `Set to ${target.name}` : 'Update status'}
       </Button>
     </form>
   );

@@ -24,6 +24,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `installFrom` | date | no | Business date, YYYY-MM-DD |
 | `installTo` | date | no | Business date, YYYY-MM-DD |
 | `serviceStatus` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `statusId` | UUID | no |  |
 | `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | no |  |
@@ -42,7 +43,12 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].version` | integer | Send this value in If-Match when changing the record |
 | `items[].saleDate` | date | Business date, YYYY-MM-DD |
 | `items[].installDate` | date or null | Business date, YYYY-MM-DD |
-| `items[].serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].status` | object |  |
+| `items[].status.id` | UUID |  |
+| `items[].status.code` | string |  |
+| `items[].status.name` | string |  |
+| `items[].status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `items[].commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `items[].isRenewal` | boolean |  |
 | `items[].provider` | string |  |
@@ -93,6 +99,12 @@ Response shape, with example values:
       "saleDate": "2027-01-04",
       "installDate": "2027-01-04",
       "serviceStatus": "draft",
+      "status": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text",
+        "tone": "neutral"
+      },
       "commissionStatus": "not_due",
       "isRenewal": true,
       "provider": "text",
@@ -152,7 +164,12 @@ Response shape, with example values:
 | `version` | integer | Send this value in If-Match when changing the record |
 | `saleDate` | date | Business date, YYYY-MM-DD |
 | `installDate` | date or null | Business date, YYYY-MM-DD |
-| `serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `status` | object |  |
+| `status.id` | UUID |  |
+| `status.code` | string |  |
+| `status.name` | string |  |
+| `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
@@ -191,7 +208,14 @@ Response shape, with example values:
 | `address.city` | string or null |  |
 | `address.province` | string or null |  |
 | `address.postalCode` | string or null | First three characters only |
-| `allowedServiceStatuses` | list of choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedServiceStatuses` | list of choice | Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses` | list of object | The statuses the order can move to, as configured |
+| `allowedStatuses[].id` | UUID |  |
+| `allowedStatuses[].code` | string |  |
+| `allowedStatuses[].name` | string |  |
+| `allowedStatuses[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
@@ -216,6 +240,12 @@ Response shape, with example values:
   "saleDate": "2027-01-04",
   "installDate": "2027-01-04",
   "serviceStatus": "draft",
+  "status": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text",
+    "tone": "neutral"
+  },
   "commissionStatus": "not_due",
   "isRenewal": true,
   "provider": "text",
@@ -266,6 +296,16 @@ Response shape, with example values:
   "allowedServiceStatuses": [
     "draft"
   ],
+  "allowedStatuses": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text",
+      "tone": "neutral",
+      "stage": "draft",
+      "needsOverride": true
+    }
+  ],
   "allowedCommissionStatuses": [
     "not_due"
   ],
@@ -300,6 +340,8 @@ Response shape, with example values:
 | `items[].actor` | string |  |
 | `items[].from` | string or null |  |
 | `items[].to` | string or null |  |
+| `items[].fromName` | string or null | Service events: the status name at the time, when one was recorded |
+| `items[].toName` | string or null |  |
 | `items[].forced` | boolean |  |
 | `items[].origin` | choice | One of: `user`, `system`, `import`, `legacy_import` |
 | `items[].text` | string or null | Reason or note text |
@@ -332,6 +374,8 @@ Response shape, with example values:
       "actor": "text",
       "from": "text",
       "to": "text",
+      "fromName": "text",
+      "toName": "text",
       "forced": true,
       "origin": "user",
       "text": "text",
@@ -405,7 +449,12 @@ Response shape, with example values:
 | `version` | integer | Send this value in If-Match when changing the record |
 | `saleDate` | date | Business date, YYYY-MM-DD |
 | `installDate` | date or null | Business date, YYYY-MM-DD |
-| `serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `status` | object |  |
+| `status.id` | UUID |  |
+| `status.code` | string |  |
+| `status.name` | string |  |
+| `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
@@ -444,7 +493,14 @@ Response shape, with example values:
 | `address.city` | string or null |  |
 | `address.province` | string or null |  |
 | `address.postalCode` | string or null | First three characters only |
-| `allowedServiceStatuses` | list of choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedServiceStatuses` | list of choice | Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses` | list of object | The statuses the order can move to, as configured |
+| `allowedStatuses[].id` | UUID |  |
+| `allowedStatuses[].code` | string |  |
+| `allowedStatuses[].name` | string |  |
+| `allowedStatuses[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
@@ -496,6 +552,12 @@ Response shape, with example values:
   "saleDate": "2027-01-04",
   "installDate": "2027-01-04",
   "serviceStatus": "draft",
+  "status": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text",
+    "tone": "neutral"
+  },
   "commissionStatus": "not_due",
   "isRenewal": true,
   "provider": "text",
@@ -545,6 +607,16 @@ Response shape, with example values:
   },
   "allowedServiceStatuses": [
     "draft"
+  ],
+  "allowedStatuses": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text",
+      "tone": "neutral",
+      "stage": "draft",
+      "needsOverride": true
+    }
   ],
   "allowedCommissionStatuses": [
     "not_due"
@@ -605,7 +677,12 @@ Response shape, with example values:
 | `version` | integer | Send this value in If-Match when changing the record |
 | `saleDate` | date | Business date, YYYY-MM-DD |
 | `installDate` | date or null | Business date, YYYY-MM-DD |
-| `serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `status` | object |  |
+| `status.id` | UUID |  |
+| `status.code` | string |  |
+| `status.name` | string |  |
+| `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
@@ -644,7 +721,14 @@ Response shape, with example values:
 | `address.city` | string or null |  |
 | `address.province` | string or null |  |
 | `address.postalCode` | string or null | First three characters only |
-| `allowedServiceStatuses` | list of choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedServiceStatuses` | list of choice | Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses` | list of object | The statuses the order can move to, as configured |
+| `allowedStatuses[].id` | UUID |  |
+| `allowedStatuses[].code` | string |  |
+| `allowedStatuses[].name` | string |  |
+| `allowedStatuses[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
@@ -674,6 +758,12 @@ Response shape, with example values:
   "saleDate": "2027-01-04",
   "installDate": "2027-01-04",
   "serviceStatus": "draft",
+  "status": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text",
+    "tone": "neutral"
+  },
   "commissionStatus": "not_due",
   "isRenewal": true,
   "provider": "text",
@@ -724,6 +814,16 @@ Response shape, with example values:
   "allowedServiceStatuses": [
     "draft"
   ],
+  "allowedStatuses": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text",
+      "tone": "neutral",
+      "stage": "draft",
+      "needsOverride": true
+    }
+  ],
   "allowedCommissionStatuses": [
     "not_due"
   ],
@@ -732,16 +832,17 @@ Response shape, with example values:
 }
 ```
 
-## Change the service status
+## Change the order status
 
 `POST /api/v1/orders/:id/transitions`
 
 **Access:** Permission `orders.transition`. Starting roles: Super Admin, Admin, Employee.
 
-- Allowed: draft to booked; booked to scheduled or cancelled; scheduled to installed or cancelled; installed to disconnected.
-- "scheduled" and "installed" need an install date, either here or already on the order.
-- Installing makes the commission "expected". Cancelling makes a commission that is not due "void".
-- "force": true allows any other change. It needs the permission "orders.override" and a reason.
+- Send "toStatusId" to move to a configured status (GET /order-statuses lists the steps). "to" names a stage instead, for older clients: the order takes a configured step into that stage, preferring the stage default.
+- Steps between statuses of the same stage change only the status: commission and history of the stage stay as they are.
+- A status on the "scheduled" or "installed" stage needs an install date, either here or already on the order.
+- Reaching "installed" makes the commission "expected". Reaching "cancelled" makes a commission that is not due "void".
+- "force": true allows a step that is not configured, marked as needing override, or to an inactive status. It needs the permission "orders.override" and a reason.
 
 ### Headers
 
@@ -757,7 +858,8 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `to` | choice | yes | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `to` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `toStatusId` | UUID | no |  |
 | `occurredAt` | timestamp | no | Defaults to now; cannot be in the future |
 | `installDate` | date | no | Business date, YYYY-MM-DD |
 | `reason` | string | no | at most 2000 characters |
@@ -771,7 +873,12 @@ Response shape, with example values:
 | `version` | integer | Send this value in If-Match when changing the record |
 | `saleDate` | date | Business date, YYYY-MM-DD |
 | `installDate` | date or null | Business date, YYYY-MM-DD |
-| `serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `status` | object |  |
+| `status.id` | UUID |  |
+| `status.code` | string |  |
+| `status.name` | string |  |
+| `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
@@ -810,14 +917,21 @@ Response shape, with example values:
 | `address.city` | string or null |  |
 | `address.province` | string or null |  |
 | `address.postalCode` | string or null | First three characters only |
-| `allowedServiceStatuses` | list of choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedServiceStatuses` | list of choice | Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses` | list of object | The statuses the order can move to, as configured |
+| `allowedStatuses[].id` | UUID |  |
+| `allowedStatuses[].code` | string |  |
+| `allowedStatuses[].name` | string |  |
+| `allowedStatuses[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
 ### Errors
 
-`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `transition_not_allowed` (422), `override_reason_required` (422), `contact_required` (422), `install_date_required` (422), `version_conflict` (409), `idempotency_key_reused` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `invalid_reference` (422), `transition_not_allowed` (422), `override_reason_required` (422), `contact_required` (422), `install_date_required` (422), `version_conflict` (409), `idempotency_key_reused` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -841,6 +955,12 @@ Response shape, with example values:
   "saleDate": "2027-01-04",
   "installDate": "2027-01-04",
   "serviceStatus": "draft",
+  "status": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text",
+    "tone": "neutral"
+  },
   "commissionStatus": "not_due",
   "isRenewal": true,
   "provider": "text",
@@ -890,6 +1010,16 @@ Response shape, with example values:
   },
   "allowedServiceStatuses": [
     "draft"
+  ],
+  "allowedStatuses": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text",
+      "tone": "neutral",
+      "stage": "draft",
+      "needsOverride": true
+    }
   ],
   "allowedCommissionStatuses": [
     "not_due"

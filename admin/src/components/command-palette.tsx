@@ -29,7 +29,7 @@ import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { Dialog as Radix } from 'radix-ui';
 import { useEffect, useMemo, useState } from 'react';
-import { COMMISSION_LABELS, serviceLabel } from '@/components/line-status';
+import { COMMISSION_LABELS } from '@/components/line-status';
 import { useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { plural } from '@/lib/format';
@@ -275,7 +275,7 @@ export function CommandPalette({
           label: order.customer.name || 'Order',
           detail: [
             order.accountNumber ?? order.orderNumber ?? 'No ref',
-            `${serviceLabel(order.serviceStatus)} / ${COMMISSION_LABELS[order.commissionStatus]}`,
+            `${order.status.name} / ${COMMISSION_LABELS[order.commissionStatus]}`,
           ].join(' · '),
           group: 'Orders',
           href: `/orders/${order.id}`,

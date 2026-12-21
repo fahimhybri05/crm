@@ -1,10 +1,10 @@
 'use client';
 
-import { api, type ResponseOf } from '@crm/contracts';
+import { api } from '@crm/contracts';
 import { ArrowUpRight, CircleAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import { COMMISSION_LABELS, LineStatus, serviceLabel } from '@/components/line-status';
+import { describeHistoryEntry, LineStatus } from '@/components/line-status';
 import { Facts } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Drawer } from '@/components/ui/drawer';
@@ -13,22 +13,6 @@ import { useApi } from '@/lib/api';
 import { formatDate, formatMoney, formatTime, humanize, plural } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { PayoutDialog, TransitionDialog } from './order-dialogs';
-
-type Order = ResponseOf<typeof api.orders.get>;
-type Entry = ResponseOf<typeof api.orders.timeline>['items'][number];
-
-function describeEntry(entry: Entry): string {
-  if (entry.kind === 'note') return 'Note';
-  const isService = entry.kind === 'service';
-  const name = (status: string) =>
-    isService
-      ? serviceLabel(status as Order['serviceStatus'])
-      : COMMISSION_LABELS[status as Order['commissionStatus']];
-  const subject = isService ? 'Service' : 'Commission';
-  return entry.from
-    ? `${subject}: ${name(entry.from)} to ${name(entry.to ?? '')}`
-    : `${subject}: ${name(entry.to ?? '')}`;
-}
 
 /** Slide-over Quick-Look inspector for an order row. */
 export function OrderQuickLook({
@@ -60,7 +44,11 @@ export function OrderQuickLook({
       headerExtra={
         order && (
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <LineStatus service={order.serviceStatus} commission={order.commissionStatus} />
+            <LineStatus
+              service={order.serviceStatus}
+              commission={order.commissionStatus}
+              label={order.status.name}
+            />
             {order.isRenewal && <Tag>Renewal</Tag>}
           </div>
         )
@@ -97,9 +85,9 @@ export function OrderQuickLook({
           {(can('orders.transition') || can('payouts.record')) && (
             <div className="flex flex-wrap gap-2">
               {can('orders.transition') &&
-                (order.allowedServiceStatuses.length > 0 || canForce) && (
+                (order.allowedStatuses.some((status) => !status.needsOverride) || canForce) && (
                   <Button variant="primary" onClick={() => setDialog('service')}>
-                    Update service
+                    Change status
                   </Button>
                 )}
               {can('payouts.record') &&
@@ -163,7 +151,8 @@ export function OrderQuickLook({
                     className="grid gap-0.5 rounded-xl border bg-surface/55 px-3.5 py-2.5 text-sm"
                   >
                     <p className="font-medium">
-                      {describeEntry(entry)} {entry.forced && <Tag tone="warning">Forced</Tag>}
+                      {describeHistoryEntry(entry)}{' '}
+                      {entry.forced && <Tag tone="warning">Forced</Tag>}
                     </p>
                     {(entry.amountCents !== null || entry.reference) && (
                       <p className="text-xs text-muted">

@@ -47,21 +47,30 @@ const common = (details: EventDetails) => ({
   idempotencyKey: details.idempotencyKey ?? null,
 });
 
-/** The only way to change a service status: history entry and current status move together. */
+/**
+ * The only way to change an order's status: history entry, status and stage move together. The
+ * stage (`service_status`) stays the projection that commission and reconciliation read.
+ */
 export async function setService(
   tx: Prisma.TransactionClient,
-  order: Versioned & { serviceStatus: ServiceStatus },
-  to: ServiceStatus,
+  order: Versioned & { serviceStatus: ServiceStatus; statusId: string | null },
+  to: { id: string; stage: ServiceStatus },
   details: EventDetails,
   data: Prisma.OrderUncheckedUpdateManyInput = {},
 ): Promise<number> {
-  const version = await updateOrder(tx, order, { ...data, serviceStatus: to });
+  const version = await updateOrder(tx, order, {
+    ...data,
+    serviceStatus: to.stage,
+    statusId: to.id,
+  });
   await tx.serviceEvent.create({
     data: {
       ...common(details),
       orderId: order.id,
       fromStatus: order.serviceStatus,
-      toStatus: to,
+      toStatus: to.stage,
+      fromStatusId: order.statusId,
+      toStatusId: to.id,
     },
   });
   return version;

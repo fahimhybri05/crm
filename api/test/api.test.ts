@@ -524,6 +524,310 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     );
   });
 
+  describe('order statuses', () => {
+    const statusList = () => owner.ok(api.orderStatuses.list);
+    const byCode = async (code: string) => {
+      const found = (await statusList()).items.find((status) => status.code === code);
+      if (!found) throw new Error(`No status ${code}`);
+      return found;
+    };
+
+    it('starts with one status per stage and shows it on orders', async () => {
+      const { items } = await statusList();
+      expect(items.map((status) => status.code)).toEqual(
+        expect.arrayContaining([
+          'draft',
+          'booked',
+          'scheduled',
+          'installed',
+          'cancelled',
+          'disconnected',
+        ]),
+      );
+      const installed = await byCode('installed');
+      expect(installed).toMatchObject({
+        stage: 'installed',
+        isDefault: true,
+        isInstalled: true,
+        isCancelled: false,
+        isOpen: false,
+      });
+      expect(installed.next).toEqual([
+        expect.objectContaining({ statusId: (await byCode('disconnected')).id }),
+        { statusId: (await byCode('scheduled')).id, needsOverride: true },
+      ]);
+      const order = await createOrder();
+      expect(order.status).toMatchObject({ code: 'booked', name: 'Booked' });
+      expect(order.allowedStatuses.map((status) => status.code)).toEqual([
+        'scheduled',
+        'cancelled',
+      ]);
+    });
+
+    it('moves between statuses of one stage without touching commission', async () => {
+      const scheduled = await byCode('scheduled');
+      const installed = await byCode('installed');
+      const cancelled = await byCode('cancelled');
+      const created = await owner.ok(api.orderStatuses.create, {
+        body: { code: `tech_late_${provider}`, name: 'Tech rescheduled', stage: 'scheduled' },
+      });
+      expect(created).toMatchObject({ isOpen: true, isDefault: false, next: [] });
+      await owner.ok(
+        api.orderStatuses.update,
+        {
+          params: { id: scheduled.id },
+          body: {
+            next: [...scheduled.next, { statusId: created.id, needsOverride: false }],
+          },
+        },
+        { version: scheduled.version },
+      );
+      const late = await owner.ok(
+        api.orderStatuses.update,
+        {
+          params: { id: created.id },
+          body: {
+            next: [
+              { statusId: installed.id, needsOverride: false },
+              { statusId: cancelled.id, needsOverride: false },
+            ],
+          },
+        },
+        { version: created.version },
+      );
+      expect(late.next).toHaveLength(2);
+
+      const { id } = await createOrder();
+      await move(id, 'scheduled', { installDate: today });
+      const params = { id };
+      const moved = await owner.ok(api.orders.transition, {
+        params,
+        body: { toStatusId: created.id },
+      });
+      expect(moved).toMatchObject({
+        serviceStatus: 'scheduled',
+        commissionStatus: 'not_due',
+        status: { id: created.id, name: 'Tech rescheduled' },
+      });
+      const done = await owner.ok(api.orders.transition, {
+        params,
+        body: { toStatusId: installed.id },
+      });
+      expect(done).toMatchObject({ serviceStatus: 'installed', commissionStatus: 'expected' });
+
+      const { items } = await owner.ok(api.orders.timeline, { params });
+      expect(
+        items.filter((item) => item.kind === 'service').map((item) => [item.from, item.toName]),
+      ).toEqual([
+        ['scheduled', 'Installed'],
+        ['scheduled', 'Tech rescheduled'],
+        ['booked', 'Scheduled'],
+        [null, 'Booked'],
+      ]);
+      const listed = await owner.ok(api.orders.list, { query: { statusId: installed.id } });
+      expect(listed.items.some((order) => order.id === id)).toBe(true);
+      const csv = await owner.raw(toHttpRequest(api.reports.exportOrders, { query: {} } as never));
+      expect(String(csv.body).split('\n')[0]).toContain('Status');
+      const changed = await byCode('scheduled');
+      await owner.ok(
+        api.orderStatuses.update,
+        { params: { id: scheduled.id }, body: { next: scheduled.next } },
+        { version: changed.version },
+      );
+    });
+
+    it('refuses steps and changes that would break the line', async () => {
+      const draft = await byCode('draft');
+      const installed = await byCode('installed');
+      const booked = await byCode('booked');
+      const backwards = await owner.fails(
+        api.orderStatuses.update,
+        {
+          params: { id: installed.id },
+          body: { next: [{ statusId: draft.id, needsOverride: false }] },
+        },
+        { version: installed.version },
+      );
+      expect(backwards.code).toBe('step_needs_override');
+      const itself = await owner.fails(
+        api.orderStatuses.update,
+        {
+          params: { id: draft.id },
+          body: { next: [{ statusId: draft.id, needsOverride: false }] },
+        },
+        { version: draft.version },
+      );
+      expect(itself.code).toBe('validation_failed');
+      const off = await owner.fails(
+        api.orderStatuses.update,
+        { params: { id: booked.id }, body: { active: false } },
+        { version: booked.version },
+      );
+      expect(off.code).toBe('status_is_default');
+      const stale = await owner.fails(
+        api.orderStatuses.update,
+        { params: { id: booked.id }, body: { name: 'Sold' } },
+        { version: booked.version - 1 },
+      );
+      expect(stale.code).toBe('version_conflict');
+
+      const { id } = await createOrder();
+      const skip = await owner.fails(api.orders.transition, {
+        params: { id },
+        body: { toStatusId: installed.id },
+      });
+      expect(skip.code).toBe('transition_not_allowed');
+      const unknown = await owner.fails(api.orders.transition, {
+        params: { id },
+        body: { toStatusId: missingId },
+      });
+      expect(unknown.code).toBe('invalid_reference');
+      const both = await owner.fails(api.orders.transition, {
+        params: { id },
+        body: { to: 'cancelled', toStatusId: installed.id },
+      });
+      expect(both.code).toBe('validation_failed');
+    });
+
+    it('re-opens an install only with override and a reason', async () => {
+      const scheduled = await byCode('scheduled');
+      const order = await install();
+      const params = { id: order.id };
+      const plain = await owner.fails(api.orders.transition, {
+        params,
+        body: { toStatusId: scheduled.id },
+      });
+      expect(plain.code).toBe('transition_not_allowed');
+      const reopened = await owner.ok(api.orders.transition, {
+        params,
+        body: { toStatusId: scheduled.id, force: true, reason: 'The install failed on site' },
+      });
+      expect(reopened).toMatchObject({ serviceStatus: 'scheduled', status: { code: 'scheduled' } });
+    });
+
+    it('lands stage-only requests on the stage default', async () => {
+      const original = await byCode('cancelled');
+      const replacement = await owner.ok(api.orderStatuses.create, {
+        body: { code: `lost_${provider}`, name: 'Lost', stage: 'cancelled', tone: 'critical' },
+      });
+      await owner.ok(
+        api.orderStatuses.update,
+        { params: { id: replacement.id }, body: { isDefault: true } },
+        { version: replacement.version },
+      );
+      expect((await byCode('cancelled')).isDefault).toBe(false);
+      // No step leads to the new default yet, so the configured step to "Cancelled" is taken.
+      const first = await createOrder();
+      expect((await move(first.id, 'cancelled')).status.code).toBe('cancelled');
+      const booked = await byCode('booked');
+      await owner.ok(
+        api.orderStatuses.update,
+        {
+          params: { id: booked.id },
+          body: { next: [...booked.next, { statusId: replacement.id, needsOverride: false }] },
+        },
+        { version: booked.version },
+      );
+      const second = await createOrder();
+      expect((await move(second.id, 'cancelled')).status.code).toBe(`lost_${provider}`);
+
+      const back = await byCode('cancelled');
+      await owner.ok(
+        api.orderStatuses.update,
+        { params: { id: original.id }, body: { isDefault: true } },
+        { version: back.version },
+      );
+      expect((await byCode(`lost_${provider}`)).isDefault).toBe(false);
+      const restored = await byCode('booked');
+      await owner.ok(
+        api.orderStatuses.update,
+        { params: { id: restored.id }, body: { next: booked.next } },
+        { version: restored.version },
+      );
+    });
+
+    it('repeats a status change once for the same key', async () => {
+      const cancelled = await byCode('cancelled');
+      const { id } = await createOrder();
+      const options = { idempotencyKey: `status-${provider}` };
+      const request = { params: { id }, body: { toStatusId: cancelled.id } };
+      await owner.ok(api.orders.transition, request, options);
+      await owner.ok(api.orders.transition, request, options);
+      const other = { params: { id }, body: { toStatusId: (await byCode('booked')).id } };
+      expect((await owner.fails(api.orders.transition, other, options)).code).toBe(
+        'idempotency_key_reused',
+      );
+    });
+
+    it('forces a step to a hidden status', async () => {
+      const hidden = await owner.ok(api.orderStatuses.create, {
+        body: { code: `old_cancel_${provider}`, name: 'Old cancel', stage: 'cancelled' },
+      });
+      await owner.ok(
+        api.orderStatuses.update,
+        { params: { id: hidden.id }, body: { active: false } },
+        { version: hidden.version },
+      );
+      const { id } = await createOrder();
+      const plain = await owner.fails(api.orders.transition, {
+        params: { id },
+        body: { toStatusId: hidden.id },
+      });
+      expect(plain.code).toBe('transition_not_allowed');
+      const forced = await owner.ok(api.orders.transition, {
+        params: { id },
+        body: { toStatusId: hidden.id, force: true, reason: 'Closing with the old label' },
+      });
+      expect(forced).toMatchObject({ serviceStatus: 'cancelled', commissionStatus: 'void' });
+    });
+
+    it('trusts the stage when a status disagrees with it', async () => {
+      const booked = await byCode('booked');
+      const installed = await byCode('installed');
+      const { id } = await createOrder();
+      await move(id, 'scheduled', { installDate: today });
+      // As an older release would leave it: the stage moved, the status did not.
+      await world.app.prisma.order.update({ where: { id }, data: { statusId: booked.id } });
+      const read = await owner.ok(api.orders.get, { params: { id } });
+      expect(read.status.code).toBe('scheduled');
+      const done = await owner.ok(api.orders.transition, {
+        params: { id },
+        body: { toStatusId: installed.id },
+      });
+      expect(done).toMatchObject({ serviceStatus: 'installed', commissionStatus: 'expected' });
+      await world.app.prisma.order.update({ where: { id }, data: { statusId: booked.id } });
+      await world.runJobs();
+      const stored = await world.app.prisma.order.findUniqueOrThrow({ where: { id } });
+      expect(stored.statusId).toBe(installed.id);
+    });
+
+    it('gives orders saved before statuses existed their stage default', async () => {
+      const order = await install();
+      await world.app.prisma.order.update({ where: { id: order.id }, data: { statusId: null } });
+      const before = await owner.ok(api.orders.get, { params: { id: order.id } });
+      expect(before.status).toMatchObject({ id: (await byCode('installed')).id });
+      expect(before.allowedStatuses.map((status) => status.code)).toContain('disconnected');
+      await world.runJobs();
+      const after = await owner.ok(api.orders.get, { params: { id: order.id } });
+      expect(after.status).toMatchObject({ id: (await byCode('installed')).id });
+    });
+
+    it('lets only reference managers change statuses', async () => {
+      const problem = await dataEntry.fails(api.orderStatuses.create, {
+        body: { code: 'nope', name: 'Nope', stage: 'draft' },
+      });
+      expect(problem.code).toBe('forbidden');
+      const draft = await byCode('draft');
+      const edit = await dataEntry.fails(
+        api.orderStatuses.update,
+        { params: { id: draft.id }, body: { name: 'Nope' } },
+        { version: draft.version },
+      );
+      expect(edit.code).toBe('forbidden');
+      expect((await dataEntry.ok(api.orderStatuses.list)).items.length).toBeGreaterThan(5);
+    });
+  });
+
   describe('ownership scope', () => {
     let agentA = '';
     let agentB = '';
@@ -1062,6 +1366,38 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       await owner.fails(api.orders.get, { params: { id: before.id } });
       const repeated = await upload(row({ account, order: '0099999999999' }));
       expect(repeated.counts.create).toBe(1);
+    });
+
+    it('restores the exact status when an import is undone', async () => {
+      const account = nextAccount();
+      const recent = { name: 'Rhea Restore', sale: addDays(today, -9), order: '' };
+      const first = await commit(
+        (await upload(row({ ...recent, account, status: 'Scheduled', install: '', payout: '' })))
+          .id,
+      );
+      const imported = await orderOf(first.id);
+      const custom = await owner.ok(api.orderStatuses.create, {
+        body: {
+          code: `waiting_${provider}`,
+          name: 'Waiting on customer',
+          stage: imported.serviceStatus,
+        },
+      });
+      // Set directly, as a user change would block the rollback.
+      await world.app.prisma.order.update({
+        where: { id: imported.id },
+        data: { statusId: custom.id },
+      });
+      const second = await upload(
+        row({ ...recent, account, install: addDays(today, -2), payout: 'PENDING' }),
+      );
+      await commit(second.id);
+      expect((await orderOf(second.id)).serviceStatus).toBe('installed');
+      await owner.ok(api.imports.rollback, { params: { id: second.id } });
+      expect(await owner.ok(api.orders.get, { params: { id: imported.id } })).toMatchObject({
+        serviceStatus: imported.serviceStatus,
+        status: { id: custom.id },
+      });
     });
 
     it('keeps two rows on one account as two orders and flags them', async () => {

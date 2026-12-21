@@ -14,6 +14,7 @@ import {
   summarizeOrder,
   type OrderDetail,
 } from './order-view.js';
+import { loadStatusBook } from './status-book.js';
 
 type ListQuery = RequestOf<typeof api.orders.list>['query'];
 export type OrderFilters = Omit<ListQuery, 'cursor' | 'limit' | 'sort'>;
@@ -28,6 +29,7 @@ function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
   return {
     deletedAt: null,
     serviceStatus: filters.serviceStatus,
+    statusId: filters.statusId,
     commissionStatus: filters.commissionStatus,
     agentId: filters.agentId,
     sourceId: filters.sourceId,
@@ -55,13 +57,21 @@ export class OrderReader {
     const { cursor, limit, sort, ...filters } = query;
     const field = sort.endsWith('saleDate') ? 'saleDate' : 'createdAt';
     const direction = sort.startsWith('-') ? 'desc' : 'asc';
-    const rows = await this.prisma.order.findMany({
-      where: { AND: [orderWhere(filters, actor), cursor ? after(cursor, field, direction) : {}] },
-      orderBy: [{ [field]: direction }, { id: direction }],
-      take: limit + 1,
-      include: orderInclude,
-    });
-    return toPage(rows, limit, summarizeOrder, (row) => row[field].toISOString());
+    const [statuses, rows] = await Promise.all([
+      loadStatusBook(this.prisma),
+      this.prisma.order.findMany({
+        where: { AND: [orderWhere(filters, actor), cursor ? after(cursor, field, direction) : {}] },
+        orderBy: [{ [field]: direction }, { id: direction }],
+        take: limit + 1,
+        include: orderInclude,
+      }),
+    ]);
+    return toPage(
+      rows,
+      limit,
+      (row) => summarizeOrder(row, statuses),
+      (row) => row[field].toISOString(),
+    );
   }
 
   /** Pass scopedOrders(actor) for a user's read, or {} after a change the user was allowed. */
@@ -75,14 +85,19 @@ export class OrderReader {
       include: orderInclude,
     });
     if (!order) throw new ApiError('not_found');
-    return detailOrder(order);
+    return detailOrder(order, await loadStatusBook(tx));
   }
 
   async timeline(orderId: string, actor: Actor): Promise<Timeline> {
     const order = await this.prisma.order.findFirst({
       where: { AND: [scopedOrders(actor), { id: orderId, deletedAt: null }] },
       select: {
-        serviceEvents: true,
+        serviceEvents: {
+          include: {
+            fromStatusRef: { select: { name: true } },
+            toStatusRef: { select: { name: true } },
+          },
+        },
         // Provider payments are the dealer's commission.
         payoutEvents: can(actor, 'commission.view_dealer'),
         notes: { where: { deletedAt: null } },
@@ -103,6 +118,8 @@ export class OrderReader {
     const empty = {
       from: null,
       to: null,
+      fromName: null,
+      toName: null,
       forced: false,
       amountCents: null,
       payPeriod: null,
@@ -119,6 +136,8 @@ export class OrderReader {
         actor: names.get(e.createdById) ?? '',
         from: e.fromStatus,
         to: e.toStatus,
+        fromName: e.fromStatusRef?.name ?? null,
+        toName: e.toStatusRef?.name ?? null,
         forced: e.forced,
         origin: e.origin,
         text: e.reason,
@@ -131,6 +150,8 @@ export class OrderReader {
         actor: names.get(e.createdById) ?? '',
         from: e.fromStatus,
         to: e.toStatus,
+        fromName: null,
+        toName: null,
         forced: e.forced,
         origin: e.origin,
         text: e.reason,

@@ -47,7 +47,12 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `version` | integer | Send this value in If-Match when changing the record |
 | `saleDate` | date | Business date, YYYY-MM-DD |
 | `installDate` | date or null | Business date, YYYY-MM-DD |
-| `serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `status` | object |  |
+| `status.id` | UUID |  |
+| `status.code` | string |  |
+| `status.name` | string |  |
+| `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
 | `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `isRenewal` | boolean |  |
 | `provider` | string |  |
@@ -86,7 +91,14 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `address.city` | string or null |  |
 | `address.province` | string or null |  |
 | `address.postalCode` | string or null | First three characters only |
-| `allowedServiceStatuses` | list of choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedServiceStatuses` | list of choice | Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses` | list of object | The statuses the order can move to, as configured |
+| `allowedStatuses[].id` | UUID |  |
+| `allowedStatuses[].code` | string |  |
+| `allowedStatuses[].name` | string |  |
+| `allowedStatuses[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
@@ -118,6 +130,12 @@ Response shape, with example values:
   "saleDate": "2027-01-04",
   "installDate": "2027-01-04",
   "serviceStatus": "draft",
+  "status": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text",
+    "tone": "neutral"
+  },
   "commissionStatus": "not_due",
   "isRenewal": true,
   "provider": "text",
@@ -167,6 +185,16 @@ Response shape, with example values:
   },
   "allowedServiceStatuses": [
     "draft"
+  ],
+  "allowedStatuses": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text",
+      "tone": "neutral",
+      "stage": "draft",
+      "needsOverride": true
+    }
   ],
   "allowedCommissionStatuses": [
     "not_due"

@@ -23,7 +23,13 @@ export const rowResultSchema = z.object({
   action: z.enum(['create', 'update', 'unchanged']),
   orderId: z.string().optional(),
   before: z
-    .object({ service: z.string(), commission: z.string(), filled: z.array(z.string()) })
+    .object({
+      service: z.string(),
+      /** Absent in results saved before configurable statuses. */
+      statusId: z.string().optional(),
+      commission: z.string(),
+      filled: z.array(z.string()),
+    })
     .optional(),
 });
 export type RowResult = z.infer<typeof rowResultSchema>;

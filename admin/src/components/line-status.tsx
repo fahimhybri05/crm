@@ -60,9 +60,12 @@ function Track({ line, color }: { line: Line; color: string }) {
 export function LineStatus({
   service,
   commission,
+  label,
 }: {
   service: ServiceStatus;
   commission: CommissionStatus;
+  /** The configured status name; the track still shows the stage. */
+  label?: string;
 }) {
   const isBroken = COMMISSION[commission].includes('broken');
   return (
@@ -70,8 +73,8 @@ export function LineStatus({
       <span className="flex items-center gap-2">
         <Track line={SERVICE[service]} color="bg-service" />
         <span>
-          <span className="sr-only">Service: </span>
-          {serviceLabel(service)}
+          <span className="sr-only">Status: </span>
+          {label ?? serviceLabel(service)}
         </span>
       </span>
       <span className="flex items-center gap-2">
@@ -83,4 +86,27 @@ export function LineStatus({
       </span>
     </span>
   );
+}
+
+type HistoryEntry = {
+  kind: 'service' | 'payout' | 'note';
+  from: string | null;
+  to: string | null;
+  fromName: string | null;
+  toName: string | null;
+};
+
+/** One line for an entry of an order's history. Service steps use the status names of the time. */
+export function describeHistoryEntry(entry: HistoryEntry): string {
+  if (entry.kind === 'note') return 'Note';
+  if (entry.kind === 'service') {
+    const name = (stage: string | null, recorded: string | null) =>
+      recorded ?? (stage ? serviceLabel(stage as ServiceStatus) : '');
+    const to = name(entry.to, entry.toName);
+    return entry.from ? `Status: ${name(entry.from, entry.fromName)} to ${to}` : `Status: ${to}`;
+  }
+  const name = (status: string | null) => COMMISSION_LABELS[status as CommissionStatus] ?? '';
+  return entry.from
+    ? `Commission: ${name(entry.from)} to ${name(entry.to)}`
+    : `Commission: ${name(entry.to)}`;
 }

@@ -6,6 +6,255 @@ Agents, portal logins, lead sources and products.
 
 Read [the overview](README.md) first: it explains sign-in, errors, paging and headers.
 
+## List order statuses and the steps between them
+
+`GET /api/v1/order-statuses`
+
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
+
+- Sorted by sortOrder. Inactive statuses are listed so that old orders can show them.
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].id` | UUID |  |
+| `items[].version` | integer | Send this value in If-Match when changing the record |
+| `items[].code` | string |  |
+| `items[].name` | string |  |
+| `items[].stage` | choice | Fixed when the status is added; decides what the status means. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `items[].sortOrder` | integer |  |
+| `items[].active` | boolean |  |
+| `items[].isDefault` | boolean | The status the system uses for its stage, for example in imports |
+| `items[].isInstalled` | boolean | Earns commission |
+| `items[].isCancelled` | boolean | Ended without service, or disconnected after install |
+| `items[].isOpen` | boolean | Waiting for an install |
+| `items[].next` | list of object | The statuses an order can move to from this one |
+| `items[].next[].statusId` | UUID |  |
+| `items[].next[].needsOverride` | boolean | The step needs the permission "orders.override" and a reason |
+
+### Errors
+
+`not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/order-statuses" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "version": 1,
+      "code": "text",
+      "name": "text",
+      "stage": "draft",
+      "tone": "neutral",
+      "sortOrder": 1,
+      "active": true,
+      "isDefault": true,
+      "isInstalled": true,
+      "isCancelled": true,
+      "isOpen": true,
+      "next": [
+        {
+          "statusId": "01900000-0000-7000-8000-000000000001",
+          "needsOverride": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+## Add an order status
+
+`POST /api/v1/order-statuses`
+
+**Access:** Permission `reference.manage`. Starting roles: Super Admin, Admin.
+
+- The stage cannot be changed later, because orders and their history depend on it.
+- A new status has no steps. Add them with PATCH on this status and on the statuses that lead to it.
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `code` | string | yes | Letters, digits and underscores; cannot be changed later |
+| `name` | string | yes | at most 100 characters |
+| `stage` | choice | yes | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `tone` | choice | no | One of: `neutral`, `good`, `warning`, `critical`. Default: `neutral` |
+| `sortOrder` | integer | no | minimum 0, maximum 10000 |
+
+### Response 201
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `id` | UUID |  |
+| `version` | integer | Send this value in If-Match when changing the record |
+| `code` | string |  |
+| `name` | string |  |
+| `stage` | choice | Fixed when the status is added; decides what the status means. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `sortOrder` | integer |  |
+| `active` | boolean |  |
+| `isDefault` | boolean | The status the system uses for its stage, for example in imports |
+| `isInstalled` | boolean | Earns commission |
+| `isCancelled` | boolean | Ended without service, or disconnected after install |
+| `isOpen` | boolean | Waiting for an install |
+| `next` | list of object | The statuses an order can move to from this one |
+| `next[].statusId` | UUID |  |
+| `next[].needsOverride` | boolean | The step needs the permission "orders.override" and a reason |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `already_exists` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/order-statuses" \
+  -b cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{
+  "code": "tech_rescheduled",
+  "name": "Tech rescheduled",
+  "stage": "scheduled"
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "id": "01900000-0000-7000-8000-000000000001",
+  "version": 1,
+  "code": "text",
+  "name": "text",
+  "stage": "draft",
+  "tone": "neutral",
+  "sortOrder": 1,
+  "active": true,
+  "isDefault": true,
+  "isInstalled": true,
+  "isCancelled": true,
+  "isOpen": true,
+  "next": [
+    {
+      "statusId": "01900000-0000-7000-8000-000000000001",
+      "needsOverride": true
+    }
+  ]
+}
+```
+
+## Change an order status and the steps out of it
+
+`PATCH /api/v1/order-statuses/:id`
+
+**Access:** Permission `reference.manage`. Starting roles: Super Admin, Admin.
+
+- "next" replaces every step out of this status. A step that goes against the stage line (for example from installed back to scheduled) must set "needsOverride".
+- "isDefault": true makes this status the one the system uses for its stage. The previous default stays, as a normal status.
+- The default status of a stage cannot be made inactive.
+
+### Headers
+
+- `If-Match` (required): the `version` you last read, for example `"3"`.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `name` | string | no | at most 100 characters |
+| `tone` | choice | no | One of: `neutral`, `good`, `warning`, `critical` |
+| `sortOrder` | integer | no | minimum 0, maximum 10000 |
+| `active` | boolean | no |  |
+| `isDefault` | boolean | no | One of: `true` |
+| `next` | list of object | no | at most 50 items |
+| `next[].statusId` | UUID | yes |  |
+| `next[].needsOverride` | boolean | yes | The step needs the permission "orders.override" and a reason |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `id` | UUID |  |
+| `version` | integer | Send this value in If-Match when changing the record |
+| `code` | string |  |
+| `name` | string |  |
+| `stage` | choice | Fixed when the status is added; decides what the status means. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `sortOrder` | integer |  |
+| `active` | boolean |  |
+| `isDefault` | boolean | The status the system uses for its stage, for example in imports |
+| `isInstalled` | boolean | Earns commission |
+| `isCancelled` | boolean | Ended without service, or disconnected after install |
+| `isOpen` | boolean | Waiting for an install |
+| `next` | list of object | The statuses an order can move to from this one |
+| `next[].statusId` | UUID |  |
+| `next[].needsOverride` | boolean | The step needs the permission "orders.override" and a reason |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `status_is_default` (422), `step_needs_override` (422), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X PATCH "$API/order-statuses/01900000-0000-7000-8000-000000000001" \
+  -b cookies.txt \
+  -H 'If-Match: "1"' \
+  -H "Content-Type: application/json" \
+  -d '{
+  "next": [
+    {
+      "statusId": "01934f6a-0000-7000-8000-000000000004",
+      "needsOverride": false
+    }
+  ]
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "id": "01900000-0000-7000-8000-000000000001",
+  "version": 1,
+  "code": "text",
+  "name": "text",
+  "stage": "draft",
+  "tone": "neutral",
+  "sortOrder": 1,
+  "active": true,
+  "isDefault": true,
+  "isInstalled": true,
+  "isCancelled": true,
+  "isOpen": true,
+  "next": [
+    {
+      "statusId": "01900000-0000-7000-8000-000000000001",
+      "needsOverride": true
+    }
+  ]
+}
+```
+
 ## List agents with their aliases
 
 `GET /api/v1/agents`

@@ -1,6 +1,6 @@
 'use client';
 
-import { api } from '@crm/contracts';
+import { api, type ResponseOf } from '@crm/contracts';
 import { useMemo } from 'react';
 import type { Option } from '@/components/ui/field';
 import { useApi } from './api';
@@ -35,4 +35,16 @@ export function useAssignableOptions(enabled: boolean): Option[] {
     () => (people.data?.items ?? []).map((person) => [person.id, person.name] as const),
     [people.data],
   );
+}
+
+export type OrderStatusItem = ResponseOf<typeof api.orderStatuses.list>['items'][number];
+
+/** Configured order statuses, in their set order, with choices for selects. */
+export function useOrderStatuses() {
+  const { data } = useApi(api.orderStatuses.list, {}, RARELY_CHANGES);
+  return useMemo(() => {
+    const items: OrderStatusItem[] = data?.items ?? [];
+    const options: Option[] = items.map((status) => [status.id, status.name] as const);
+    return { items, options };
+  }, [data]);
 }

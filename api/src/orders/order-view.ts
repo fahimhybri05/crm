@@ -2,6 +2,7 @@ import type { api, ResponseOf } from '@crm/contracts';
 import type { Prisma } from '@crm/db';
 import { COMMISSION_TRANSITIONS, SERVICE_TRANSITIONS } from '@crm/domain';
 import { customerName, maskEmail, maskPhone, toIsoDate } from '../common/format.js';
+import type { StatusBook } from './status-book.js';
 
 export type OrderSummary = ResponseOf<typeof api.orders.list>['items'][number];
 export type OrderDetail = ResponseOf<typeof api.orders.get>;
@@ -27,12 +28,13 @@ export const orderInclude = {
 } satisfies Prisma.OrderInclude;
 export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 
-export const summarizeOrder = (order: OrderRow): OrderSummary => ({
+export const summarizeOrder = (order: OrderRow, statuses: StatusBook): OrderSummary => ({
   id: order.id,
   version: order.version,
   saleDate: toIsoDate(order.saleDate),
   installDate: order.installDate && toIsoDate(order.installDate),
   serviceStatus: order.serviceStatus,
+  status: statuses.ref(order),
   commissionStatus: order.commissionStatus,
   isRenewal: order.isRenewal,
   provider: order.provider,
@@ -54,8 +56,8 @@ export const summarizeOrder = (order: OrderRow): OrderSummary => ({
   },
 });
 
-export const detailOrder = (order: OrderRow): OrderDetail => ({
-  ...summarizeOrder(order),
+export const detailOrder = (order: OrderRow, statuses: StatusBook): OrderDetail => ({
+  ...summarizeOrder(order, statuses),
   refFlag: order.refFlag,
   attributionRule: order.attributionRule,
   portalLogin: order.portalLogin,
@@ -68,6 +70,7 @@ export const detailOrder = (order: OrderRow): OrderDetail => ({
     postalCode: order.serviceAddress.postalCode?.slice(0, 3) ?? null,
   },
   allowedServiceStatuses: [...SERVICE_TRANSITIONS[order.serviceStatus]],
+  allowedStatuses: statuses.allowedFrom(order),
   allowedCommissionStatuses: [...COMMISSION_TRANSITIONS[order.commissionStatus]],
   createdAt: order.createdAt.toISOString(),
   updatedAt: order.updatedAt.toISOString(),

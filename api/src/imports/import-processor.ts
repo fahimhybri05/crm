@@ -18,6 +18,7 @@ import { PolicyService, type Today } from '../common/policy.service.js';
 import { PRISMA } from '../common/tokens.js';
 import { buildSearchText } from '../orders/order-view.js';
 import { Reconciler } from '../orders/reconciler.js';
+import { loadStatusBook, type StatusBook } from '../orders/status-book.js';
 import { setCommission, setService, updateOrder } from '../orders/status-writer.js';
 import { readMapping, type ImportStats, type RowResult } from './import-view.js';
 
@@ -30,6 +31,7 @@ const matchSelect = {
   id: true,
   version: true,
   serviceStatus: true,
+  statusId: true,
   commissionStatus: true,
   installDate: true,
   orderNumber: true,
@@ -167,10 +169,14 @@ export class ImportProcessor {
       // Rows, orders and progress are saved together, so a restart continues exactly here.
       await this.prisma.$transaction(
         async (tx) => {
+          const statuses = await loadStatusBook(tx);
           for (const row of rows) {
             const plan = this.plan(row, mapping, references, context.policy);
             if (!plan.order) continue;
-            const result = await this.commitRow(tx, item, row, plan.order, plan.issues, context);
+            const result = await this.commitRow(tx, item, row, plan.order, plan.issues, {
+              ...context,
+              statuses,
+            });
             await tx.importRow.update({
               where: { id: row.id },
               data: { status: 'committed', result: json(result), version: { increment: 1 } },
@@ -216,12 +222,12 @@ export class ImportProcessor {
     row: ImportRow,
     planned: PlannedOrder,
     issues: readonly ImportIssue[],
-    context: Today,
+    context: Today & { statuses: StatusBook },
   ): Promise<RowResult> {
     const match = await this.findMatch(tx, planned, item.id);
     const result = match
-      ? await this.updateMatch(tx, match, planned, context.policy)
-      : await this.createOrder(tx, row, planned, context.policy);
+      ? await this.updateMatch(tx, match, planned, context.policy, context.statuses)
+      : await this.createOrder(tx, row, planned, context.policy, context.statuses);
     const { orderId } = result;
     if (!orderId || result.action === 'unchanged') return result;
     await this.reconciler.checkOrder(tx, orderId, context.policy, context.today);
@@ -260,6 +266,7 @@ export class ImportProcessor {
     row: ImportRow,
     planned: PlannedOrder,
     policy: ActivePolicy,
+    statuses: StatusBook,
   ): Promise<RowResult> {
     const createdById = SYSTEM_ACTOR.userId;
     const customer = await this.resolveCustomer(tx, planned);
@@ -277,6 +284,7 @@ export class ImportProcessor {
     const accountId = planned.account && (await this.resolveAccount(tx, planned.account));
     const sharesAccount =
       accountId !== null && (await tx.order.count({ where: { accountId, deletedAt: null } })) > 0;
+    const initial = statuses.defaultFor(planned.service);
     const event = {
       origin: 'legacy_import' as const,
       policyVersion: policy.version,
@@ -294,6 +302,7 @@ export class ImportProcessor {
         saleDate: toDate(planned.saleDate),
         installDate: planned.installDate && toDate(planned.installDate),
         serviceStatus: planned.service,
+        statusId: initial.id,
         commissionStatus: planned.commission,
         isRenewal: planned.isRenewal,
         refFlag: planned.refFlag,
@@ -316,6 +325,7 @@ export class ImportProcessor {
           create: {
             ...event,
             toStatus: planned.service,
+            toStatusId: initial.id,
             occurredAt: toDate(
               planned.service === 'installed' && planned.installDate
                 ? planned.installDate
@@ -346,6 +356,7 @@ export class ImportProcessor {
     order: Match,
     planned: PlannedOrder,
     policy: ActivePolicy,
+    statuses: StatusBook,
   ): Promise<RowResult> {
     const action = actionFor(order, planned);
     if (action === 'unchanged') return { action, orderId: order.id };
@@ -393,10 +404,20 @@ export class ImportProcessor {
       reason: 'Updated from an imported file',
     };
     const servicePath = catchUpPath(SERVICE_TRANSITIONS, order.serviceStatus, planned.service);
+    const before = statuses.current(order);
     let { serviceStatus, commissionStatus } = order;
+    let statusId: string = before.id;
+    // A file names stages only, so each step lands on the stage's default status.
     for (const to of servicePath ?? []) {
-      version = await setService(tx, { id: order.id, version, serviceStatus }, to, details);
+      const status = statuses.defaultFor(to);
+      version = await setService(
+        tx,
+        { id: order.id, version, serviceStatus, statusId },
+        status,
+        details,
+      );
       serviceStatus = to;
+      statusId = status.id;
     }
     const commissionPath = catchUpPath(
       COMMISSION_TRANSITIONS,
@@ -429,7 +450,12 @@ export class ImportProcessor {
     return {
       action,
       orderId: order.id,
-      before: { service: order.serviceStatus, commission: order.commissionStatus, filled },
+      before: {
+        service: order.serviceStatus,
+        statusId: before.id,
+        commission: order.commissionStatus,
+        filled,
+      },
     };
   }
 

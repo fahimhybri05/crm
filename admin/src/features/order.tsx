@@ -5,7 +5,7 @@ import { Link2, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { COMMISSION_LABELS, LineStatus, serviceLabel } from '@/components/line-status';
+import { describeHistoryEntry, LineStatus } from '@/components/line-status';
 import { Facts, Page, Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { ErrorNotice, Loading, Notice, Tag } from '@/components/ui/feedback';
@@ -54,14 +54,19 @@ function OrderView({ order }: { order: Order }) {
         className="flex flex-wrap items-center gap-x-8 gap-y-4 rounded-lg border bg-surface px-5 py-4"
       >
         <div className="text-lg">
-          <LineStatus service={order.serviceStatus} commission={order.commissionStatus} />
+          <LineStatus
+            service={order.serviceStatus}
+            commission={order.commissionStatus}
+            label={order.status.name}
+          />
         </div>
         <div className="flex flex-wrap gap-2">
-          {can('orders.transition') && (order.allowedServiceStatuses.length > 0 || canForce) && (
-            <Button variant="primary" onClick={() => setDialog('service')}>
-              Update service
-            </Button>
-          )}
+          {can('orders.transition') &&
+            (order.allowedStatuses.some((status) => !status.needsOverride) || canForce) && (
+              <Button variant="primary" onClick={() => setDialog('service')}>
+                Change status
+              </Button>
+            )}
           {can('payouts.record') && (order.allowedCommissionStatuses.length > 0 || canForce) && (
             <Button onClick={() => setDialog('commission')}>Update commission</Button>
           )}
@@ -167,21 +172,6 @@ function OrderExceptions({ order }: { order: Order }) {
   );
 }
 
-type Entry = ResponseOf<typeof api.orders.timeline>['items'][number];
-
-function describeEntry(entry: Entry): string {
-  if (entry.kind === 'note') return 'Note';
-  const isService = entry.kind === 'service';
-  const name = (status: string) =>
-    isService
-      ? serviceLabel(status as Order['serviceStatus'])
-      : COMMISSION_LABELS[status as Order['commissionStatus']];
-  const subject = isService ? 'Service' : 'Commission';
-  return entry.from
-    ? `${subject}: ${name(entry.from)} to ${name(entry.to ?? '')}`
-    : `${subject}: ${name(entry.to ?? '')}`;
-}
-
 const DOTS = { service: 'bg-service', payout: 'bg-commission', note: 'bg-muted' } as const;
 
 function History({ orderId }: { orderId: string }) {
@@ -230,7 +220,7 @@ function History({ orderId }: { orderId: string }) {
               aria-hidden
             />
             <p className="font-medium">
-              {describeEntry(entry)} {entry.forced && <Tag tone="warning">Forced</Tag>}
+              {describeHistoryEntry(entry)} {entry.forced && <Tag tone="warning">Forced</Tag>}
             </p>
             {(entry.amountCents !== null || entry.payPeriod || entry.reference) && (
               <p>

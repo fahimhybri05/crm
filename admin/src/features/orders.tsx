@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Empty } from '@/components/ui/feedback';
 import { SelectField, TextField, type Option } from '@/components/ui/field';
 import { usePaginatedApi } from '@/lib/api';
-import { useAssignableOptions, useReferenceOptions } from '@/lib/reference';
+import { useAssignableOptions, useOrderStatuses, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import { useDebouncedValue } from '@/lib/use-debounce';
 import { useFilters } from '@/lib/use-filters';
@@ -26,6 +26,7 @@ import {
 
 const FILTER_PARAMS = [
   'serviceStatus',
+  'statusId',
   'commissionStatus',
   'agentId',
   'assignedEmployeeId',
@@ -81,6 +82,7 @@ export function OrdersPage() {
 
   const filterKey = JSON.stringify({ ...filters, sort, limit });
   const { agents, sources, products } = useReferenceOptions();
+  const statuses = useOrderStatuses();
   const assigns = can('orders.assign');
   const people = useAssignableOptions(assigns);
   const paged = usePaginatedApi(
@@ -154,6 +156,16 @@ export function OrdersPage() {
             label: 'Service',
             value: lookupLabel(ORDER_SERVICE_OPTIONS, values.serviceStatus),
             onClear: () => set({ serviceStatus: '' }),
+          },
+        ]
+      : []),
+    ...(values.statusId
+      ? [
+          {
+            key: 'statusId',
+            label: 'Status',
+            value: lookupLabel(statuses.options, values.statusId),
+            onClear: () => set({ statusId: '' }),
           },
         ]
       : []),
@@ -335,6 +347,13 @@ export function OrdersPage() {
                     options={ORDER_SERVICE_OPTIONS}
                     value={values.serviceStatus ?? ''}
                     onChange={(event) => set({ serviceStatus: event.target.value })}
+                  />
+                  <SelectField
+                    label="Status"
+                    empty="Any status"
+                    options={statuses.options}
+                    value={values.statusId ?? ''}
+                    onChange={(event) => set({ statusId: event.target.value })}
                   />
                   <SelectField
                     label="Commission"

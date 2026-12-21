@@ -16,6 +16,7 @@ import {
   version,
 } from './common.js';
 import { endpoint } from './endpoint.js';
+import { orderStatusRef } from './order-statuses.js';
 
 export const customerType = z.enum(['person', 'business']);
 const phone = z.string().trim().max(40).describe('Canadian or international; stored as E.164');
@@ -55,7 +56,8 @@ const orderSummary = z.object({
   version,
   saleDate: dateOnly,
   installDate: dateOnly.nullable(),
-  serviceStatus,
+  serviceStatus: serviceStatus.describe("The stage of the order's status"),
+  status: orderStatusRef,
   commissionStatus,
   isRenewal: z.boolean(),
   provider: z.string(),
@@ -89,7 +91,14 @@ const orderDetail = orderSummary.extend({
       postalCode: z.string().nullable().describe('First three characters only'),
     })
     .nullable(),
-  allowedServiceStatuses: z.array(serviceStatus),
+  allowedServiceStatuses: z
+    .array(serviceStatus)
+    .describe(
+      'Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps',
+    ),
+  allowedStatuses: z
+    .array(orderStatusRef.extend({ id, stage: serviceStatus, needsOverride: z.boolean() }))
+    .describe('The statuses the order can move to, as configured'),
   allowedCommissionStatuses: z.array(commissionStatus),
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -108,6 +117,7 @@ export const orderFilters = z.object({
   installFrom: dateOnly.optional(),
   installTo: dateOnly.optional(),
   serviceStatus: serviceStatus.optional(),
+  statusId: id.optional(),
   commissionStatus: commissionStatus.optional(),
   agentId: id.optional(),
   sourceId: id.optional(),
@@ -160,6 +170,11 @@ export const orders = {
           actor: z.string(),
           from: z.string().nullable(),
           to: z.string().nullable(),
+          fromName: z
+            .string()
+            .nullable()
+            .describe('Service events: the status name at the time, when one was recorded'),
+          toName: z.string().nullable(),
           forced: z.boolean(),
           origin: z.enum(['user', 'system', 'import', 'legacy_import']),
           text: z.string().nullable().describe('Reason or note text'),
@@ -302,26 +317,34 @@ export const orders = {
     method: 'POST',
     path: '/orders/:id/transitions',
     tag: 'orders',
-    summary: 'Change the service status',
+    summary: 'Change the order status',
     notes: [
-      'Allowed: draft to booked; booked to scheduled or cancelled; scheduled to installed or cancelled; installed to disconnected.',
-      '"scheduled" and "installed" need an install date, either here or already on the order.',
-      'Installing makes the commission "expected". Cancelling makes a commission that is not due "void".',
-      '"force": true allows any other change. It needs the permission "orders.override" and a reason.',
+      'Send "toStatusId" to move to a configured status (GET /order-statuses lists the steps). "to" names a stage instead, for older clients: the order takes a configured step into that stage, preferring the stage default.',
+      'Steps between statuses of the same stage change only the status: commission and history of the stage stay as they are.',
+      'A status on the "scheduled" or "installed" stage needs an install date, either here or already on the order.',
+      'Reaching "installed" makes the commission "expected". Reaching "cancelled" makes a commission that is not due "void".',
+      '"force": true allows a step that is not configured, marked as needing override, or to an inactive status. It needs the permission "orders.override" and a reason.',
     ],
     permission: 'orders.transition',
     params: idParams,
     idempotent: true,
-    body: z.object({
-      to: serviceStatus,
-      occurredAt: timestamp.optional().describe('Defaults to now; cannot be in the future'),
-      installDate: dateOnly.optional(),
-      reason: text(2000).optional(),
-      force: z.boolean().default(false),
-    }),
+    body: z
+      .object({
+        to: serviceStatus.optional(),
+        toStatusId: id.optional(),
+        occurredAt: timestamp.optional().describe('Defaults to now; cannot be in the future'),
+        installDate: dateOnly.optional(),
+        reason: text(2000).optional(),
+        force: z.boolean().default(false),
+      })
+      .refine((body) => (body.to === undefined) !== (body.toStatusId === undefined), {
+        message: 'Send either "to" or "toStatusId"',
+        path: ['toStatusId'],
+      }),
     response: orderDetail,
     errors: [
       'not_found',
+      'invalid_reference',
       'transition_not_allowed',
       'override_reason_required',
       'contact_required',

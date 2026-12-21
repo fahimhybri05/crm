@@ -16,6 +16,7 @@ import { decodeCursor, encodeCursor, afterId, toPage } from '../common/paging.js
 import { PolicyService } from '../common/policy.service.js';
 import { CurrentActor, Input, Route, type UploadedFile } from '../common/route.js';
 import { PRISMA } from '../common/tokens.js';
+import { loadStatusBook, type StatusBook } from '../orders/status-book.js';
 import { setCommission, setService, updateOrder } from '../orders/status-writer.js';
 import {
   readMapping,
@@ -218,9 +219,12 @@ export class ImportsController {
         if (laterChange) throw new ApiError('import_changed_since');
         await this.removeOrders(tx, created);
         const { policy } = await this.policies.current(tx);
+        const statuses = await loadStatusBook(tx);
         // Newest first, in case two rows updated the same order.
         for (const result of results.reverse()) {
-          if (result.action === 'update') await this.restore(tx, result, policy.version);
+          if (result.action === 'update') {
+            await this.restore(tx, result, policy.version, statuses);
+          }
         }
         await audit(tx, actor, 'import.rolled_back', 'import', item.id, {
           orders: created.length + updated.length,
@@ -254,6 +258,7 @@ export class ImportsController {
     tx: Prisma.TransactionClient,
     result: ReturnType<typeof rowResultSchema.parse>,
     policyVersion: number,
+    statuses: StatusBook,
   ): Promise<void> {
     const { orderId, before } = result;
     if (!orderId || !before) return;
@@ -268,8 +273,12 @@ export class ImportsController {
     };
     let { version } = order;
     const service = before.service as ServiceStatus;
-    if (service !== order.serviceStatus) {
-      version = await setService(tx, order, service, details);
+    // The status the order had, when it still exists on the same stage; else the stage default.
+    const recorded = before.statusId ? statuses.get(before.statusId) : undefined;
+    const status = recorded?.stage === service ? recorded : statuses.defaultFor(service);
+    const current = statuses.current(order);
+    if (status.id !== current.id) {
+      version = await setService(tx, { ...order, statusId: current.id }, status, details);
     }
     const commission = before.commission as CommissionStatus;
     if (commission !== order.commissionStatus) {

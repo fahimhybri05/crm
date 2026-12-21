@@ -120,13 +120,16 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
     {
       id: 'status',
       header: 'Service and commission',
-      accessorFn: (order) =>
-        `${serviceLabel(order.serviceStatus)} / ${COMMISSION_LABELS[order.commissionStatus]}`,
+      accessorFn: (order) => `${order.status.name} / ${COMMISSION_LABELS[order.commissionStatus]}`,
       meta: statusHeaderFilter
         ? { headerFilter: statusHeaderFilter }
         : { filterVariant: 'multiSelect' },
       cell: ({ row: { original: order } }) => (
-        <LineStatus service={order.serviceStatus} commission={order.commissionStatus} />
+        <LineStatus
+          service={order.serviceStatus}
+          commission={order.commissionStatus}
+          label={order.status.name}
+        />
       ),
     },
     {

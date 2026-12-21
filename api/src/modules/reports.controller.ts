@@ -14,6 +14,7 @@ import { scopedOrders } from '../common/scope.js';
 import { PRISMA } from '../common/tokens.js';
 import { orderWhere } from '../orders/order-reader.js';
 import { orderInclude, summarizeOrder, type OrderSummary } from '../orders/order-view.js';
+import { loadStatusBook } from '../orders/status-book.js';
 
 const { reports } = api;
 type Range = RequestOf<typeof reports.summary>['query'];
@@ -60,6 +61,7 @@ const EXPORT_COLUMNS: Readonly<Record<string, (order: OrderSummary) => unknown>>
   Products: (o) => o.products.map((product) => product.name).join(', '),
   Agent: (o) => o.agent.code,
   Source: (o) => o.source.name,
+  Status: (o) => o.status.name,
   'Service status': (o) => o.serviceStatus,
   'Commission status': (o) => o.commissionStatus,
   Renewal: (o) => (o.isRenewal ? 'yes' : 'no'),
@@ -291,6 +293,7 @@ export class ReportsController {
     const parts = [stringify([Object.keys(EXPORT_COLUMNS)], { bom: true })];
     let total = 0;
     let after: string | undefined;
+    const statuses = await loadStatusBook(this.prisma);
     while (total < EXPORT_LIMIT) {
       const orders = await this.prisma.order.findMany({
         where: { AND: [orderWhere(query, actor), after ? { id: { gt: after } } : {}] },
@@ -298,7 +301,7 @@ export class ReportsController {
         take: EXPORT_CHUNK,
         include: orderInclude,
       });
-      const rows = orders.map(summarizeOrder);
+      const rows = orders.map((order) => summarizeOrder(order, statuses));
       parts.push(
         stringify(rows.map((o) => Object.values(EXPORT_COLUMNS).map((read) => safeCell(read(o))))),
       );

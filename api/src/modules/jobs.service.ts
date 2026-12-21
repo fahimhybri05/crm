@@ -8,6 +8,7 @@ import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { ImportProcessor } from '../imports/import-processor.js';
 import { Reconciler } from '../orders/reconciler.js';
+import { backfillOrderStatuses } from '../orders/status-book.js';
 
 const LOCK_MS = 30 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -34,10 +35,24 @@ export class JobsService {
     });
     await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
     while (await this.imports.runNext());
+    await this.fillOrderStatuses();
     // After imports, so that installs from an import earn in the same pass.
     const posted = await this.agentPay.sweep();
     if (posted.earned + posted.reversed > 0) {
       this.logger.log(`Agent pay: ${posted.earned} earned, ${posted.reversed} taken back`);
+    }
+  }
+
+  /** Capped per pass and never fatal: a failure is logged and retried on the next pass. */
+  private async fillOrderStatuses(): Promise<void> {
+    try {
+      const changed = await backfillOrderStatuses(this.prisma);
+      if (changed > 0) this.logger.log(`Gave ${changed} orders the default status of their stage`);
+    } catch (error) {
+      this.logger.error(
+        'Could not give orders their default status',
+        error instanceof Error ? error.stack : error,
+      );
     }
   }
 

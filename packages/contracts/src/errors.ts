@@ -30,6 +30,11 @@ export const ERROR_CODES = {
   contact_required: [422, 'A booked order needs more contact details.'],
   install_date_required: [422, 'This status needs an install date.'],
   invalid_reference: [422, 'A linked record does not exist or is inactive.'],
+  status_is_default: [422, 'The default status of a stage must stay active.'],
+  step_needs_override: [
+    422,
+    'A step against the stage line must be marked as needing an override.',
+  ],
   invalid_file: [422, 'The file is not a readable CSV export.'],
   rate_limited: [429, 'There were too many requests. Wait and try again.'],
   internal_error: [

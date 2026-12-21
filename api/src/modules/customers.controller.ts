@@ -11,6 +11,7 @@ import { CurrentActor, Input, Route } from '../common/route.js';
 import { scopedCustomers, scopedOrders } from '../common/scope.js';
 import { PRISMA } from '../common/tokens.js';
 import { buildSearchText, orderInclude, summarizeOrder } from '../orders/order-view.js';
+import { loadStatusBook } from '../orders/status-book.js';
 import { toPhone } from '../orders/order-writer.js';
 
 const { customers } = api;
@@ -87,7 +88,11 @@ export class CustomersController {
       },
     });
     if (!customer) throw new ApiError('not_found');
-    return { ...view(customer), orders: customer.orders.map(summarizeOrder) };
+    const statuses = await loadStatusBook(this.prisma);
+    return {
+      ...view(customer),
+      orders: customer.orders.map((order) => summarizeOrder(order, statuses)),
+    };
   }
 
   @Route(customers.reveal)

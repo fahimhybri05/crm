@@ -103,9 +103,9 @@ pnpm build
 
 Service status and commission status are separate. Never merge them into one field.
 
-- **Service:** `draft → booked → scheduled → installed → disconnected`. `booked | scheduled → cancelled`.
+- **Service:** `draft → booked → scheduled → installed → disconnected`. `booked | scheduled → cancelled`. These are the fixed **stages**. The order statuses the business sees are configurable (`order_statuses`, ADR 0006). Each one sits on a stage, and only the stage carries meaning. Code reads the stage (`orders.service_status`) or `statusFlags`, never a status name.
 - **Commission:** `not_due → expected` (on install) `→ paid → clawed_back`. Also `expected → missing` (30 days unpaid) `→ disputed → paid`, and `not_due → void` (order cancelled).
-- Only the transitions above are allowed. State changes go through `POST /orders/:id/transitions {to, occurredAt, reason}`, never a PATCH of the status field.
+- Only the transitions above are allowed between stages. The steps between statuses are configured in `order_status_transitions`, and a step against the stage line must need an override. State changes go through `POST /orders/:id/transitions {toStatusId, occurredAt, reason}`, never a PATCH of the status field.
 - A forced transition needs the `orders.override` permission and a reason, and is written to the audit log.
 - Each transition writes a `service_events` / `payout_events` row in the same transaction. The `orders.*_status` columns are a projection of the latest event.
 

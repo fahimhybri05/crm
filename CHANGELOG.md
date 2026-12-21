@@ -2,6 +2,29 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.11.0] - 2026-12-21
+
+### Added
+
+- Configurable order statuses (spec `docs/NEW_PLAN.MD` §5.3, ADR 0006). Each status has a name, a colour, a position and a stage: one of draft, booked, scheduled, installed, cancelled or disconnected. The stage decides what the status means for commission, checks and agent pay, so names can change freely. A stage can hold several statuses, for example "Scheduled" and "Tech rescheduled".
+- Configurable steps between statuses. A step against the stage line, such as re-opening an install, needs `orders.override` and a reason. The defaults match the old line, plus re-opening an install with override.
+- `api`: `GET`, `POST /order-statuses` and `PATCH /order-statuses/:id` (with `If-Match`). Orders show `status` and `allowedStatuses`, `/orders` filters by `statusId`, and `POST /orders/:id/transitions` takes `toStatusId`. History entries carry the status names of the time, and the orders CSV has a Status column.
+- `admin`: an Order statuses page under Administration to add statuses, edit names, colours, positions and defaults, and set the steps. Orders show the status name, the "Change status" button (formerly "Update service") lists the configured steps, and the orders list filters by status.
+- Worker: gives orders saved before this release the default status of their stage, in batches of 500 and at most 10,000 orders a pass. It also repairs an order whose status sits on another stage, as an older release still running during a deploy could leave it. A failure is logged and retried on the next pass, without holding up imports or agent pay.
+- Database: a default status must sit on its own stage and stay active (CHECK `order_statuses_default_check`).
+
+### Changed
+
+- A step between two statuses of one stage changes only the status: the service stage and commission stay as they were.
+- `POST /orders/:id/transitions` with `to` (a stage) still works, for older clients. It takes a configured step into that stage, preferring the stage default.
+- Imports and new orders use the default status of the stage they set. Undoing an import restores the exact status the order had.
+- The stage is the truth: an order whose status sits on another stage shows, and moves from, its stage's default status. A step stored outside the stage line still needs an override.
+- Two admins making different statuses the default of one stage at the same moment get `version_conflict` instead of `already_exists`.
+
+### Upgrade
+
+- Run `pnpm db:deploy` for migrations `20261221062350_configurable_statuses` and `20261221090000_order_status_checks`. It adds tables and nullable columns, and the six default statuses with their steps. Then restart the worker: it fills `orders.status_id` within a few seconds. Until then, orders show their stage's default status.
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

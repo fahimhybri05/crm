@@ -1,4 +1,9 @@
-import { DEFAULT_ROLES, INITIAL_POLICY } from '@crm/domain';
+import {
+  DEFAULT_ORDER_STATUSES,
+  DEFAULT_ROLES,
+  DEFAULT_STATUS_STEPS,
+  INITIAL_POLICY,
+} from '@crm/domain';
 import type { PrismaClient } from './client.js';
 
 export const SYSTEM_USER_ID = '00000000-0000-7000-8000-000000000001';
@@ -127,6 +132,38 @@ export async function seed(prisma: PrismaClient): Promise<void> {
         skipDuplicates: true,
       });
     }
+    await tx.orderStatus.createMany({
+      data: DEFAULT_ORDER_STATUSES.map((status, index) => ({
+        ...status,
+        defaultFor: status.stage,
+        sortOrder: (index + 1) * 10,
+        createdById,
+      })),
+      skipDuplicates: true,
+    });
+    const statuses = await tx.orderStatus.findMany({
+      where: { code: { in: DEFAULT_ORDER_STATUSES.map((status) => status.code) } },
+      select: { id: true, code: true },
+    });
+    const idOf = new Map(statuses.map((status) => [status.code, status.id]));
+    await tx.orderStatusTransition.createMany({
+      data: DEFAULT_STATUS_STEPS.flatMap((step, index) => {
+        const fromStatusId = idOf.get(step.from);
+        const toStatusId = idOf.get(step.to);
+        return fromStatusId && toStatusId
+          ? [
+              {
+                fromStatusId,
+                toStatusId,
+                needsOverride: step.needsOverride,
+                sortOrder: index * 10,
+                createdById,
+              },
+            ]
+          : [];
+      }),
+      skipDuplicates: true,
+    });
     for (const { permissions, ...role } of DEFAULT_ROLES) {
       const existing = await tx.role.findUnique({ where: { code: role.code } });
       if (existing) continue;

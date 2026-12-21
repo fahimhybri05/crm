@@ -7,7 +7,7 @@ import {
   missingBookingContact,
   normalizePhone,
   transitionCommission,
-  transitionService,
+  transitionStatus,
   type BusinessPolicy,
   type Override,
   type Result,
@@ -26,6 +26,7 @@ import { claimAccount } from './accounts.js';
 import { buildSearchText, type OrderDetail } from './order-view.js';
 import { OrderReader } from './order-reader.js';
 import { Reconciler } from './reconciler.js';
+import { loadStatusBook, targetStatus } from './status-book.js';
 import { setCommission, setService, updateOrder } from './status-writer.js';
 
 type CreateInput = RequestOf<typeof api.orders.create>['body'];
@@ -116,6 +117,7 @@ export class OrderWriter {
           select: { id: true },
         }));
       const orderNumber = input.orderNumber ? toOrderNumber(input.orderNumber) : null;
+      const initial = (await loadStatusBook(tx)).defaultFor(input.status);
       const order = await tx.order.create({
         data: {
           customerId: customer.id,
@@ -131,6 +133,7 @@ export class OrderWriter {
           saleDate: toDate(input.saleDate),
           installDate: input.installDate ? toDate(input.installDate) : null,
           serviceStatus: input.status,
+          statusId: initial.id,
           attributionRule: input.attributionRule,
           portalLogin: input.portalLogin ?? null,
           searchText: buildSearchText({
@@ -151,6 +154,7 @@ export class OrderWriter {
           serviceEvents: {
             create: {
               toStatus: input.status,
+              toStatusId: initial.id,
               occurredAt: new Date(),
               origin: 'user',
               policyVersion: policy.version,
@@ -274,9 +278,10 @@ export class OrderWriter {
       async () => {
         const event = await this.prisma.serviceEvent.findUnique({ where: { idempotencyKey } });
         if (!event) return null;
-        if (event.orderId !== id || event.toStatus !== input.to) {
-          throw new ApiError('idempotency_key_reused');
-        }
+        const sameTarget = input.toStatusId
+          ? event.toStatusId === input.toStatusId
+          : event.toStatus === input.to;
+        if (event.orderId !== id || !sameTarget) throw new ApiError('idempotency_key_reused');
         return this.reader.get(id, scopedOrders(actor));
       },
       () =>
@@ -286,19 +291,25 @@ export class OrderWriter {
             include: { customer: true },
           });
           if (!order) throw new ApiError('not_found');
-          const { forced } = accept(
-            transitionService(order.serviceStatus, input.to, this.override(input, actor)),
+          const book = await loadStatusBook(tx);
+          const from = book.current(order);
+          const to = targetStatus(book, from, input);
+          const { forced, changesStage } = accept(
+            transitionStatus(from, to, book.edges, this.override(input, actor)),
           );
-          if (input.to === 'booked') this.requireContact(order.customer, policy.config);
+          const stage = to.stage;
+          if (changesStage && stage === 'booked') {
+            this.requireContact(order.customer, policy.config);
+          }
           const installDate =
             input.installDate ?? (order.installDate && toIsoDate(order.installDate));
-          if (['scheduled', 'installed'].includes(input.to) && !installDate) {
+          if (['scheduled', 'installed'].includes(stage) && !installDate) {
             throw new ApiError('install_date_required');
           }
           if (installDate && installDate < toIsoDate(order.saleDate)) {
             throw invalid('installDate', 'The install date cannot be before the sale date');
           }
-          if (input.to === 'installed' && installDate && installDate > today) {
+          if (stage === 'installed' && installDate && installDate > today) {
             throw invalid('installDate', 'An installed order cannot have a future install date');
           }
           const details = {
@@ -310,22 +321,27 @@ export class OrderWriter {
           };
           const version = await setService(
             tx,
-            order,
-            input.to,
+            { ...order, statusId: from.id },
+            to,
             { ...details, forced, idempotencyKey },
             { installDate: installDate ? toDate(installDate) : null },
           );
-          const commission = commissionAfterService(input.to, order.commissionStatus);
+          // A step within a stage changes only the label; commission follows stages only.
+          const commission = changesStage
+            ? commissionAfterService(stage, order.commissionStatus)
+            : order.commissionStatus;
           if (commission !== order.commissionStatus) {
             await setCommission(tx, { ...order, version }, commission, {
               ...details,
               origin: 'system',
-              reason: `The order is ${input.to}`,
+              reason: `The order is ${stage}`,
             });
           }
           await audit(tx, actor, forced ? 'order.status_forced' : 'order.status', 'order', id, {
             from: order.serviceStatus,
-            to: input.to,
+            to: stage,
+            fromStatus: from.name,
+            toStatus: to.name,
             ...(input.reason && { reason: input.reason }),
           });
           await this.reconciler.checkOrder(tx, id, policy, today);

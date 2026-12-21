@@ -11,6 +11,7 @@ import {
   HandCoins,
   ListOrdered,
   LogOut,
+  ListChecks,
   Menu,
   Moon,
   Package,
@@ -68,6 +69,12 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
     items: [
       { href: '/team', label: 'Agents and sources', icon: Users, permission: 'reference.manage' },
       { href: '/products', label: 'Products', icon: Package, permission: 'reference.manage' },
+      {
+        href: '/statuses',
+        label: 'Order statuses',
+        icon: ListChecks,
+        permission: 'reference.manage',
+      },
       { href: '/rules', label: 'Business rules', icon: Settings2, permission: 'policies.manage' },
       { href: '/users', label: 'Users', icon: UserCog, permission: 'users.manage' },
       { href: '/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },

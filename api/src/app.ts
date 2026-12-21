@@ -29,6 +29,7 @@ import { CustomersController } from './modules/customers.controller.js';
 import { ExceptionsController } from './modules/exceptions.controller.js';
 import { GovernanceController } from './modules/governance.controller.js';
 import { JobsService } from './modules/jobs.service.js';
+import { OrderStatusesController } from './modules/order-statuses.controller.js';
 import { ReferenceController } from './modules/reference.controller.js';
 import { ReportsController } from './modules/reports.controller.js';
 import { SystemController } from './modules/system.controller.js';
@@ -68,6 +69,7 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       ReportsController,
       AgentPayController,
       ReferenceController,
+      OrderStatusesController,
       GovernanceController,
     ],
     providers: [

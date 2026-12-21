@@ -319,6 +319,7 @@ Response shape, with example values:
 | `installFrom` | date | no | Business date, YYYY-MM-DD |
 | `installTo` | date | no | Business date, YYYY-MM-DD |
 | `serviceStatus` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `statusId` | UUID | no |  |
 | `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | no |  |

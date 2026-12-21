@@ -73,6 +73,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `contact_required` | 422 | A booked order needs more contact details. |
 | `install_date_required` | 422 | This status needs an install date. |
 | `invalid_reference` | 422 | A linked record does not exist or is inactive. |
+| `status_is_default` | 422 | The default status of a stage must stay active. |
+| `step_needs_override` | 422 | A step against the stage line must be marked as needing an override. |
 | `invalid_file` | 422 | The file is not a readable CSV export. |
 | `rate_limited` | 429 | There were too many requests. Wait and try again. |
 | `internal_error` | 500 | Something failed on the server. Use the request ID to find the log entry. |
@@ -111,7 +113,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/orders/:id/timeline` | [Read an order’s history, newest first](orders.md#read-an-orders-history-newest-first) | `orders.view` |
 | POST | `/orders` | [Create an order](orders.md#create-an-order) | `orders.create` |
 | PATCH | `/orders/:id` | [Change an order’s details](orders.md#change-an-orders-details) | `orders.edit` |
-| POST | `/orders/:id/transitions` | [Change the service status](orders.md#change-the-service-status) | `orders.transition` |
+| POST | `/orders/:id/transitions` | [Change the order status](orders.md#change-the-order-status) | `orders.transition` |
 | POST | `/orders/:id/notes` | [Add a note to an order](orders.md#add-a-note-to-an-order) | `orders.view` |
 
 ### [Payouts](payouts.md)
@@ -119,6 +121,25 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | Method | Path | Purpose | Permission |
 | --- | --- | --- | --- |
 | POST | `/orders/:id/payout-events` | [Change the commission status](payouts.md#change-the-commission-status) | `payouts.record` |
+
+### [Reference data](reference.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/order-statuses` | [List order statuses and the steps between them](reference.md#list-order-statuses-and-the-steps-between-them) | `orders.view` |
+| POST | `/order-statuses` | [Add an order status](reference.md#add-an-order-status) | `reference.manage` |
+| PATCH | `/order-statuses/:id` | [Change an order status and the steps out of it](reference.md#change-an-order-status-and-the-steps-out-of-it) | `reference.manage` |
+| GET | `/agents` | [List agents with their aliases](reference.md#list-agents-with-their-aliases) | `orders.view` |
+| POST | `/agents` | [Add an agent](reference.md#add-an-agent) | `reference.manage` |
+| PATCH | `/agents/:id` | [Change an agent](reference.md#change-an-agent) | `reference.manage` |
+| POST | `/agents/:id/aliases` | [Map a portal login or folder name to an agent](reference.md#map-a-portal-login-or-folder-name-to-an-agent) | `reference.manage` |
+| GET | `/lead-sources` | [List lead sources](reference.md#list-lead-sources) | `orders.view` |
+| POST | `/lead-sources` | [Add a lead source](reference.md#add-a-lead-source) | `reference.manage` |
+| PATCH | `/lead-sources/:id` | [Change a lead source](reference.md#change-a-lead-source) | `reference.manage` |
+| GET | `/products` | [List products with their import aliases](reference.md#list-products-with-their-import-aliases) | `orders.view` |
+| POST | `/products` | [Add a product](reference.md#add-a-product) | `reference.manage` |
+| PATCH | `/products/:id` | [Change a product](reference.md#change-a-product) | `reference.manage` |
+| POST | `/products/:id/aliases` | [Add a spelling that imports should recognise](reference.md#add-a-spelling-that-imports-should-recognise) | `reference.manage` |
 
 ### [Customers](customers.md)
 
@@ -173,22 +194,6 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/agent-pay/agents/:id/payments` | [Record a payment made to an agent](agent-pay.md#record-a-payment-made-to-an-agent) | `commission.pay` |
 | POST | `/agent-pay/agents/:id/adjustments` | [Correct an agent's balance](agent-pay.md#correct-an-agents-balance) | `commission.pay` |
 | GET | `/agent-pay.csv` | [Download one month's agent pay as CSV](agent-pay.md#download-one-months-agent-pay-as-csv) | `payouts.view` |
-
-### [Reference data](reference.md)
-
-| Method | Path | Purpose | Permission |
-| --- | --- | --- | --- |
-| GET | `/agents` | [List agents with their aliases](reference.md#list-agents-with-their-aliases) | `orders.view` |
-| POST | `/agents` | [Add an agent](reference.md#add-an-agent) | `reference.manage` |
-| PATCH | `/agents/:id` | [Change an agent](reference.md#change-an-agent) | `reference.manage` |
-| POST | `/agents/:id/aliases` | [Map a portal login or folder name to an agent](reference.md#map-a-portal-login-or-folder-name-to-an-agent) | `reference.manage` |
-| GET | `/lead-sources` | [List lead sources](reference.md#list-lead-sources) | `orders.view` |
-| POST | `/lead-sources` | [Add a lead source](reference.md#add-a-lead-source) | `reference.manage` |
-| PATCH | `/lead-sources/:id` | [Change a lead source](reference.md#change-a-lead-source) | `reference.manage` |
-| GET | `/products` | [List products with their import aliases](reference.md#list-products-with-their-import-aliases) | `orders.view` |
-| POST | `/products` | [Add a product](reference.md#add-a-product) | `reference.manage` |
-| PATCH | `/products/:id` | [Change a product](reference.md#change-a-product) | `reference.manage` |
-| POST | `/products/:id/aliases` | [Add a spelling that imports should recognise](reference.md#add-a-spelling-that-imports-should-recognise) | `reference.manage` |
 
 ### [Business policies](policies.md)
 
