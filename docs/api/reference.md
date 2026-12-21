@@ -10,7 +10,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 `GET /api/v1/agents`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 ### Response 200
 
@@ -259,7 +259,7 @@ Response shape, with example values:
 
 `GET /api/v1/lead-sources`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 ### Response 200
 
@@ -408,7 +408,7 @@ Response shape, with example values:
 
 `GET /api/v1/products`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 ### Response 200
 

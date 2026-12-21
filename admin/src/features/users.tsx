@@ -10,13 +10,15 @@ import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Notice, Tag } from '@/components/ui/feedback';
-import { CheckField, TextField } from '@/components/ui/field';
+import { CheckField, SelectField, TextField } from '@/components/ui/field';
 import { useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
 import { RecordDialog } from './record-dialog';
 
 type User = ResponseOf<typeof api.users.list>['items'][number];
+type Access = User['access'];
+type AccessKey = keyof Access;
 
 const FILTERS = ['active', 'limit'] as const;
 const VALID_LIMITS = new Set([25, 50, 100, 200]);
@@ -40,6 +42,81 @@ function RoleChoices({ selected = [] }: { selected?: string[] }) {
   );
 }
 
+const INHERIT = 'As the roles give';
+const SCOPE_OPTIONS = [
+  ['all', 'Every order'],
+  ['assigned', 'Orders assigned to them'],
+  ['own', 'Their agent’s orders'],
+] as const;
+const ALLOW_OPTIONS = [
+  ['true', 'Allowed'],
+  ['false', 'Not allowed'],
+] as const;
+const TOGGLES = [
+  ['canViewCommission', 'See commission amounts'],
+  ['canChangeStatus', 'Change service status'],
+  ['canExport', 'Export reports'],
+] as const satisfies readonly (readonly [Exclude<AccessKey, 'orderScope'>, string])[];
+
+const toFormValue = (value: string | boolean | null) => (value === null ? '' : String(value));
+
+/** Reads the access settings from the form, keeping only those that differ from `current`. */
+function readAccess(form: FormData, current: Access | null): Partial<Access> {
+  const changed: Partial<Access> = {};
+  const scope = String(form.get('orderScope') ?? '');
+  const orderScope = SCOPE_OPTIONS.find(([value]) => value === scope)?.[0] ?? null;
+  if (!current || orderScope !== current.orderScope) changed.orderScope = orderScope;
+  for (const [key] of TOGGLES) {
+    const raw = String(form.get(key) ?? '');
+    const value = raw === '' ? null : raw === 'true';
+    if (!current || value !== current[key]) changed[key] = value;
+  }
+  return changed;
+}
+
+const readAgent = (form: FormData): string | null => String(form.get('agentId') ?? '') || null;
+
+/** Which agent a login belongs to, and the user's own access settings. */
+function AccessFields({ user }: { user?: User }) {
+  const agents = useApi(api.reference.agents, {}, RARELY_CHANGES);
+  const options = (agents.data?.items ?? []).map(
+    (agent) => [agent.id, `${agent.code} · ${agent.displayName}`] as const,
+  );
+  return (
+    <fieldset className="grid gap-3">
+      <legend className="mb-1 font-medium">Access</legend>
+      <SelectField
+        label="Agent"
+        name="agentId"
+        hint="Link an agent’s login so their orders are theirs. One login per agent."
+        empty="Not an agent"
+        options={options}
+        defaultValue={user?.agent?.id ?? ''}
+      />
+      <SelectField
+        label="Orders they see"
+        name="orderScope"
+        empty={INHERIT}
+        options={SCOPE_OPTIONS}
+        defaultValue={toFormValue(user?.access.orderScope ?? null)}
+      />
+      {TOGGLES.map(([key, label]) => (
+        <SelectField
+          key={key}
+          label={label}
+          name={key}
+          empty={INHERIT}
+          options={ALLOW_OPTIONS}
+          defaultValue={toFormValue(user?.access[key] ?? null)}
+        />
+      ))}
+      <p className="text-xs text-muted">
+        A setting can only take away what the roles allow. Saving a change signs the user out.
+      </p>
+    </fieldset>
+  );
+}
+
 function Actions({ user }: { user: User }) {
   const { user: me } = useSession();
   const isMe = user.id === me.id;
@@ -53,16 +130,22 @@ function Actions({ user }: { user: User }) {
         done="User saved"
         save="Save changes"
         version={user.version}
-        toRequest={(read, form) => ({
-          params: { id: user.id },
-          body: {
-            displayName: read('displayName'),
-            ...(!isMe && {
-              roles: form.getAll('roles').map(String),
-              active: form.has('active'),
-            }),
-          },
-        })}
+        toRequest={(read, form) => {
+          const agentId = readAgent(form);
+          const access = readAccess(form, user.access);
+          return {
+            params: { id: user.id },
+            body: {
+              displayName: read('displayName'),
+              ...(!isMe && {
+                roles: form.getAll('roles').map(String),
+                active: form.has('active'),
+                ...(agentId !== (user.agent?.id ?? null) && { agentId }),
+                ...(Object.keys(access).length > 0 && { access }),
+              }),
+            },
+          };
+        }}
       >
         <TextField label="Name" name="displayName" defaultValue={user.displayName} required />
         {isMe ? (
@@ -70,6 +153,7 @@ function Actions({ user }: { user: User }) {
         ) : (
           <>
             <RoleChoices selected={user.roles} />
+            <AccessFields user={user} />
             <CheckField label="Can sign in" name="active" defaultChecked={user.active} />
           </>
         )}
@@ -151,6 +235,11 @@ function AddUser() {
           email: String(form.get('email')),
           displayName: String(form.get('displayName')),
           roles: form.getAll('roles').map(String),
+          agentId: readAgent(form),
+          // Only settings that differ from the roles are stored.
+          access: Object.fromEntries(
+            Object.entries(readAccess(form, null)).filter(([, value]) => value !== null),
+          ),
         },
       },
     });
@@ -168,6 +257,7 @@ function AddUser() {
             <TextField label="Name" name="displayName" required />
             <TextField label="Email" name="email" type="email" required />
             <RoleChoices />
+            <AccessFields />
             <ErrorNotice error={create.error} />
             <Button type="submit" variant="primary" pending={create.isPending}>
               Add user
@@ -242,6 +332,18 @@ export function UsersPage() {
         accessorFn: (user) => user.roles.map((code) => roleMap.get(code) ?? code).join(', '),
         meta: { filterVariant: 'text' },
         cell: ({ row }) => row.original.roles.map((code) => roleMap.get(code) ?? code).join(', '),
+      },
+      {
+        id: 'agent',
+        header: 'Agent',
+        accessorFn: (user) => user.agent?.code ?? '',
+        meta: { filterVariant: 'text' },
+        cell: ({ row }) =>
+          row.original.agent ? (
+            <span title={row.original.agent.name}>{row.original.agent.code}</span>
+          ) : (
+            <span className="text-muted">—</span>
+          ),
       },
       {
         id: 'twoFactor',

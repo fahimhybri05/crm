@@ -286,7 +286,11 @@ export const reports = {
         installRate: rate,
         paidRate: rate,
         medianDaysToInstall: z.number().nullable(),
-        paidAmountCents: cents.describe('Sum of known paid amounts'),
+        paidAmountCents: cents
+          .nullable()
+          .describe(
+            'Sum of known paid amounts; null without the permission "commission.view_dealer"',
+          ),
         paidWithoutAmount: z.int().describe('Paid orders whose amount is unknown'),
       });
       return z.object({ current: figures, previous: figures });

@@ -2,6 +2,7 @@ import { api, type RequestOf, type ResponseOf } from '@crm/contracts';
 import { Controller, Inject } from '@nestjs/common';
 import type { Actor } from '../common/actor.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
+import { scopedOrders } from '../common/scope.js';
 import { OrderReader } from './order-reader.js';
 import type { OrderDetail } from './order-view.js';
 import { OrderWriter } from './order-writer.js';
@@ -19,13 +20,19 @@ export class OrdersController {
   ) {}
 
   @Route(orders.list)
-  list(@Input() { query }: RequestOf<typeof orders.list>): Promise<ResponseOf<typeof orders.list>> {
-    return this.reader.list(query);
+  list(
+    @Input() { query }: RequestOf<typeof orders.list>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orders.list>> {
+    return this.reader.list(query, actor);
   }
 
   @Route(orders.get)
-  get(@Input() { params }: RequestOf<typeof orders.get>): Promise<OrderDetail> {
-    return this.reader.get(params.id);
+  get(
+    @Input() { params }: RequestOf<typeof orders.get>,
+    @CurrentActor() actor: Actor,
+  ): Promise<OrderDetail> {
+    return this.reader.get(params.id, scopedOrders(actor));
   }
 
   @Route(orders.timeline)

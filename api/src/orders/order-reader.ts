@@ -5,6 +5,7 @@ import { can, type Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
 import { toDate } from '../common/format.js';
 import { decodeCursor, toPage } from '../common/paging.js';
+import { scopedOrders } from '../common/scope.js';
 import { PRISMA } from '../common/tokens.js';
 import {
   detailOrder,
@@ -18,7 +19,11 @@ type ListQuery = RequestOf<typeof api.orders.list>['query'];
 export type OrderFilters = Omit<ListQuery, 'cursor' | 'limit' | 'sort'>;
 type Timeline = ResponseOf<typeof api.orders.timeline>;
 
-export function orderWhere(filters: OrderFilters): Prisma.OrderWhereInput {
+export const orderWhere = (filters: OrderFilters, actor: Actor): Prisma.OrderWhereInput => ({
+  AND: [scopedOrders(actor), filterWhere(filters)],
+});
+
+function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
   const { saleFrom, saleTo, installFrom, installTo } = filters;
   return {
     deletedAt: null,
@@ -26,6 +31,7 @@ export function orderWhere(filters: OrderFilters): Prisma.OrderWhereInput {
     commissionStatus: filters.commissionStatus,
     agentId: filters.agentId,
     sourceId: filters.sourceId,
+    assignedEmployeeId: filters.assignedEmployeeId,
     saleDate: { gte: saleFrom && toDate(saleFrom), lte: saleTo && toDate(saleTo) },
     ...((installFrom ?? installTo) && {
       installDate: { gte: installFrom && toDate(installFrom), lte: installTo && toDate(installTo) },
@@ -45,12 +51,12 @@ export function orderWhere(filters: OrderFilters): Prisma.OrderWhereInput {
 export class OrderReader {
   constructor(@Inject(PRISMA) private readonly prisma: PrismaClient) {}
 
-  async list(query: ListQuery): Promise<ResponseOf<typeof api.orders.list>> {
+  async list(query: ListQuery, actor: Actor): Promise<ResponseOf<typeof api.orders.list>> {
     const { cursor, limit, sort, ...filters } = query;
     const field = sort.endsWith('saleDate') ? 'saleDate' : 'createdAt';
     const direction = sort.startsWith('-') ? 'desc' : 'asc';
     const rows = await this.prisma.order.findMany({
-      where: { AND: [orderWhere(filters), cursor ? after(cursor, field, direction) : {}] },
+      where: { AND: [orderWhere(filters, actor), cursor ? after(cursor, field, direction) : {}] },
       orderBy: [{ [field]: direction }, { id: direction }],
       take: limit + 1,
       include: orderInclude,
@@ -58,9 +64,14 @@ export class OrderReader {
     return toPage(rows, limit, summarizeOrder, (row) => row[field].toISOString());
   }
 
-  async get(id: string, tx: Prisma.TransactionClient = this.prisma): Promise<OrderDetail> {
+  /** Pass scopedOrders(actor) for a user's read, or {} after a change the user was allowed. */
+  async get(
+    id: string,
+    scope: Prisma.OrderWhereInput,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<OrderDetail> {
     const order = await tx.order.findFirst({
-      where: { id, deletedAt: null },
+      where: { AND: [scope, { id, deletedAt: null }] },
       include: orderInclude,
     });
     if (!order) throw new ApiError('not_found');
@@ -69,10 +80,11 @@ export class OrderReader {
 
   async timeline(orderId: string, actor: Actor): Promise<Timeline> {
     const order = await this.prisma.order.findFirst({
-      where: { id: orderId, deletedAt: null },
+      where: { AND: [scopedOrders(actor), { id: orderId, deletedAt: null }] },
       select: {
         serviceEvents: true,
-        payoutEvents: can(actor, 'payouts.view'),
+        // Provider payments are the dealer's commission.
+        payoutEvents: can(actor, 'commission.view_dealer'),
         notes: { where: { deletedAt: null } },
       },
     });

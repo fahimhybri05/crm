@@ -97,8 +97,9 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | --- | --- | --- | --- |
 | GET | `/users` | [List users](users.md#list-users) | `users.manage` |
 | POST | `/users` | [Create a user](users.md#create-a-user) | `users.manage` |
-| PATCH | `/users/:id` | [Change a user’s name, roles or active state](users.md#change-a-users-name-roles-or-active-state) | `users.manage` |
+| PATCH | `/users/:id` | [Change a user’s name, roles, agent, access or active state](users.md#change-a-users-name-roles-agent-access-or-active-state) | `users.manage` |
 | POST | `/users/:id/reset-access` | [Reset a user’s password and two-factor](users.md#reset-a-users-password-and-two-factor) | `users.manage` |
+| GET | `/users/assignable` | [List the people an order can be assigned to](users.md#list-the-people-an-order-can-be-assigned-to) | `orders.assign` |
 | GET | `/roles` | [List roles and their permissions](users.md#list-roles-and-their-permissions) | `users.manage` |
 
 ### [Orders](orders.md)
@@ -166,12 +167,12 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/agent-rates` | [List the pay rate for each product, with its history](agent-pay.md#list-the-pay-rate-for-each-product-with-its-history) | `payouts.view` |
 | POST | `/agent-rates` | [Set what an agent earns for one product from a date](agent-pay.md#set-what-an-agent-earns-for-one-product-from-a-date) | `commission.rates` |
 | GET | `/agent-pay` | [Each agent's pay for one month](agent-pay.md#each-agents-pay-for-one-month) | `payouts.view` |
-| GET | `/agent-pay/agents/:id` | [One agent's pay month by month](agent-pay.md#one-agents-pay-month-by-month) | `payouts.view` |
-| GET | `/agent-pay/agents/:id/entries` | [An agent's pay entries, newest first](agent-pay.md#an-agents-pay-entries-newest-first) | `payouts.view` |
+| GET | `/agent-pay/agents/:id` | [One agent's pay month by month](agent-pay.md#one-agents-pay-month-by-month) | `commission.view_own` |
+| GET | `/agent-pay/agents/:id/entries` | [An agent's pay entries, newest first](agent-pay.md#an-agents-pay-entries-newest-first) | `commission.view_own` |
 | GET | `/agent-pay/waiting` | [Installed orders that earn nothing yet because a product has no rate](agent-pay.md#installed-orders-that-earn-nothing-yet-because-a-product-has-no-rate) | `payouts.view` |
 | POST | `/agent-pay/agents/:id/payments` | [Record a payment made to an agent](agent-pay.md#record-a-payment-made-to-an-agent) | `commission.pay` |
 | POST | `/agent-pay/agents/:id/adjustments` | [Correct an agent's balance](agent-pay.md#correct-an-agents-balance) | `commission.pay` |
-| GET | `/agent-pay.csv` | [Download one month's agent pay as CSV](agent-pay.md#download-one-months-agent-pay-as-csv) | `reports.export` |
+| GET | `/agent-pay.csv` | [Download one month's agent pay as CSV](agent-pay.md#download-one-months-agent-pay-as-csv) | `payouts.view` |
 
 ### [Reference data](reference.md)
 

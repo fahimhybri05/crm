@@ -71,6 +71,9 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `products[].code` | string |  |
 | `products[].name` | string |  |
 | `openExceptions` | integer |  |
+| `assignedEmployee` | object or null | The employee who follows the order up |
+| `assignedEmployee.id` | UUID |  |
+| `assignedEmployee.name` | string |  |
 | `refFlag` | boolean or null |  |
 | `attributionRule` | choice | One of: `folder`, `oasys_login`, `manual` |
 | `portalLogin` | string or null |  |
@@ -144,6 +147,10 @@ Response shape, with example values:
     }
   ],
   "openExceptions": 1,
+  "assignedEmployee": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text"
+  },
   "refFlag": true,
   "attributionRule": "folder",
   "portalLogin": "text",

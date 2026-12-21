@@ -48,7 +48,13 @@ export class AuthService {
     const matches = await verify(user?.passwordHash ?? (await this.unknownUserHash), password);
     const locked = user?.lockedUntil && user.lockedUntil > new Date();
     if (!user?.passwordHash || locked) throw new ApiError('invalid_credentials');
-    const actor: Actor = { userId: user.id, permissions: new Set(), ip };
+    const actor: Actor = {
+      userId: user.id,
+      permissions: new Set(),
+      agentId: null,
+      scope: { kind: 'own', agentId: null },
+      ip,
+    };
     if (!matches) {
       await this.recordFailure(actor);
       throw new ApiError('invalid_credentials');

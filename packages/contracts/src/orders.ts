@@ -67,6 +67,10 @@ const orderSummary = z.object({
   source: named,
   products: z.array(named),
   openExceptions: z.int(),
+  assignedEmployee: z
+    .object({ id, name: z.string() })
+    .nullable()
+    .describe('The employee who follows the order up'),
 });
 const orderDetail = orderSummary.extend({
   refFlag: z.boolean().nullable(),
@@ -107,6 +111,7 @@ export const orderFilters = z.object({
   commissionStatus: commissionStatus.optional(),
   agentId: id.optional(),
   sourceId: id.optional(),
+  assignedEmployeeId: id.optional(),
   productId: id.optional(),
   province: province.optional(),
   hasExceptions: queryFlag.optional(),
@@ -177,6 +182,8 @@ export const orders = {
       'A booked order needs the contact details set in the current policy. A draft does not.',
       'A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise.',
       'If "portalLogin" belongs to another agent, the order is saved and an exception asks an admin to decide the credit.',
+      'A user whose login belongs to an agent always creates orders for that agent and may leave out "agentId".',
+      '"assignedEmployeeId" needs the permission "orders.assign". A user who sees only assigned orders is assigned the new order.',
     ],
     permission: 'orders.create',
     idempotent: true,
@@ -190,8 +197,9 @@ export const orders = {
         orderNumber: text(50).nullish(),
         saleDate: dateOnly,
         installDate: dateOnly.nullish(),
-        agentId: id,
+        agentId: id.optional(),
         sourceId: id,
+        assignedEmployeeId: id.nullish(),
         attributionRule: z
           .enum(['folder', 'oasys_login'])
           .default('folder')
@@ -230,6 +238,7 @@ export const orders = {
       'duplicate_account',
       'invalid_reference',
       'idempotency_key_reused',
+      'forbidden',
     ],
     example: {
       body: {
@@ -264,6 +273,7 @@ export const orders = {
       'Statuses cannot be changed here. Use the transition and payout endpoints.',
       'Changing the agent sets the attribution rule to "manual" and clears the agent-credit exception.',
       'Send "confirmAgent": true to keep the current agent and clear that exception.',
+      'Changing "agentId" or sending "confirmAgent" needs the permission "orders.reassign_agent", and "assignedEmployeeId" needs "orders.assign".',
     ],
     permission: 'orders.edit',
     params: idParams,
@@ -277,6 +287,7 @@ export const orders = {
         agentId: id,
         confirmAgent: z.literal(true),
         sourceId: id,
+        assignedEmployeeId: id.nullable(),
         isRenewal: z.boolean(),
         relatedOrderId: id.nullable(),
         linkType: z.enum(['renewal', 'add_on']).nullable(),
@@ -284,7 +295,7 @@ export const orders = {
       })
       .partial(),
     response: orderDetail,
-    errors: ['not_found', 'duplicate_account', 'invalid_reference'],
+    errors: ['not_found', 'duplicate_account', 'invalid_reference', 'forbidden'],
     example: { body: { installDate: '2027-01-12' } },
   }),
   transition: endpoint({

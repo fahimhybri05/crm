@@ -17,6 +17,7 @@ export const orderInclude = {
   agent: { select: { id: true, code: true, displayName: true } },
   source: { select: { id: true, code: true, name: true } },
   serviceAddress: { select: { city: true, province: true, postalCode: true } },
+  assignedEmployee: { select: { id: true, displayName: true } },
   lines: {
     where: { deletedAt: null },
     orderBy: { id: 'asc' },
@@ -47,6 +48,10 @@ export const summarizeOrder = (order: OrderRow): OrderSummary => ({
   source: order.source,
   products: order.lines.map((line) => line.product),
   openExceptions: order._count.exceptions,
+  assignedEmployee: order.assignedEmployee && {
+    id: order.assignedEmployee.id,
+    name: order.assignedEmployee.displayName,
+  },
 });
 
 export const detailOrder = (order: OrderRow): OrderDetail => ({

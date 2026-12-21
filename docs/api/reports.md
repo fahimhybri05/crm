@@ -10,7 +10,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 `GET /api/v1/reports/summary`
 
-**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 - Dates select orders by sale date, and each order counts with its current status.
 - "installed" includes orders disconnected later. "paidRate" divides paid orders by installed orders.
@@ -39,7 +39,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `current.installRate` | number or null | 0 to 1; null when there is nothing to divide by |
 | `current.paidRate` | number or null | 0 to 1; null when there is nothing to divide by |
 | `current.medianDaysToInstall` | number or null |  |
-| `current.paidAmountCents` | integer | Sum of known paid amounts |
+| `current.paidAmountCents` | integer or null | Sum of known paid amounts; null without the permission "commission.view_dealer" |
 | `current.paidWithoutAmount` | integer | Paid orders whose amount is unknown |
 | `previous` | object |  |
 | `previous.orders` | integer |  |
@@ -51,7 +51,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `previous.installRate` | number or null | 0 to 1; null when there is nothing to divide by |
 | `previous.paidRate` | number or null | 0 to 1; null when there is nothing to divide by |
 | `previous.medianDaysToInstall` | number or null |  |
-| `previous.paidAmountCents` | integer | Sum of known paid amounts |
+| `previous.paidAmountCents` | integer or null | Sum of known paid amounts; null without the permission "commission.view_dealer" |
 | `previous.paidWithoutAmount` | integer | Paid orders whose amount is unknown |
 
 ### Errors
@@ -102,7 +102,7 @@ Response shape, with example values:
 
 `GET /api/v1/reports/daily`
 
-**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 ### Query
 
@@ -151,7 +151,7 @@ Response shape, with example values:
 
 `GET /api/v1/reports/missing-aging`
 
-**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 - Covers all orders, whatever their sale date.
 
@@ -193,7 +193,7 @@ Response shape, with example values:
 
 `GET /api/v1/reports/breakdown`
 
-**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 - An order with several products counts once for each product.
 
@@ -253,7 +253,7 @@ Response shape, with example values:
 
 `GET /api/v1/reports/status-counts`
 
-**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 ### Query
 
@@ -302,7 +302,7 @@ Response shape, with example values:
 
 `GET /api/v1/reports/orders.csv`
 
-**Access:** Permission `reports.export`. Starting roles: Super Admin, Admin, Finance.
+**Access:** Permission `reports.export`. Starting roles: Super Admin, Admin, Finance, Employee, Agent.
 
 **Limit:** 10 requests a minute for each address.
 
@@ -322,6 +322,7 @@ Response shape, with example values:
 | `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | no |  |
+| `assignedEmployeeId` | UUID | no |  |
 | `productId` | UUID | no |  |
 | `province` | choice | no | One of: `AB`, `BC`, `MB`, `NB`, `NL`, `NS`, `NT`, `NU`, `ON`, `PE`, `QC`, `SK`, `YT` |
 | `hasExceptions` | choice | no | One of: `true`, `false` |

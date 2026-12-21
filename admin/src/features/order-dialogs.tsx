@@ -16,7 +16,7 @@ import { ErrorNotice } from '@/components/ui/feedback';
 import { CheckField, SelectField, TextArea, TextField } from '@/components/ui/field';
 import { useAction } from '@/lib/api';
 import { parseCents } from '@/lib/format';
-import { useReferenceOptions } from '@/lib/reference';
+import { useAssignableOptions, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import type { Order } from './order';
 
@@ -224,7 +224,11 @@ export function EditOrderDialog({ open, ...props }: DialogProps) {
 }
 
 function EditForm({ order, onClose }: FormProps) {
+  const { can } = useSession();
+  const canReassign = can('orders.reassign_agent');
+  const canAssign = can('orders.assign');
   const { agents, sources } = useReferenceOptions();
+  const people = useAssignableOptions(canAssign);
   const save = useAction(api.orders.update, REFRESH, () => {
     toast.success('Order saved');
     onClose();
@@ -237,8 +241,9 @@ function EditForm({ order, onClose }: FormProps) {
       installDate: order.installDate,
       accountNumber: order.accountNumber,
       orderNumber: order.orderNumber,
-      agentId: order.agent.id,
+      ...(canReassign && { agentId: order.agent.id }),
       sourceId: order.source.id,
+      ...(canAssign && { assignedEmployeeId: order.assignedEmployee?.id ?? null }),
     };
     // Only changed fields are sent, because naming an agent also settles the credit question.
     const body = Object.fromEntries(
@@ -274,13 +279,17 @@ function EditForm({ order, onClose }: FormProps) {
         defaultValue={order.accountNumber ?? ''}
       />
       <TextField label="Order number" name="orderNumber" defaultValue={order.orderNumber ?? ''} />
-      <SelectField
-        key={`agent-${agents.length}`}
-        label="Agent"
-        name="agentId"
-        options={agents}
-        defaultValue={order.agent.id}
-      />
+      {canReassign ? (
+        <SelectField
+          key={`agent-${agents.length}`}
+          label="Agent"
+          name="agentId"
+          options={agents}
+          defaultValue={order.agent.id}
+        />
+      ) : (
+        <TextField label="Agent" value={order.agent.name} readOnly disabled />
+      )}
       <SelectField
         key={`source-${sources.length}`}
         label="Source"
@@ -288,6 +297,16 @@ function EditForm({ order, onClose }: FormProps) {
         options={sources}
         defaultValue={order.source.id}
       />
+      {canAssign && (
+        <SelectField
+          key={`assignee-${people.length}`}
+          label="Assigned to"
+          name="assignedEmployeeId"
+          empty="No one"
+          options={people}
+          defaultValue={order.assignedEmployee?.id ?? ''}
+        />
+      )}
       <div className="grid gap-4 sm:col-span-2">
         <ErrorNotice error={save.error} />
         <Button type="submit" variant="primary" pending={save.isPending}>

@@ -2,6 +2,36 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.10.0] - 2026-12-21
+
+### Added
+
+- Agent and Employee roles (spec `docs/NEW_PLAN.MD` §3, ADR 0005). Each role has an order scope: every order, orders assigned to the user, or the orders of the agent linked to the login. Agents create orders only for themselves, cannot change status or reassign an order, see their own pay statement, and never see the dealer's commission. Employees see commission amounts only when their setting allows it.
+- Per-user access settings (`user_access`): order scope, see commission amounts, change service status, export reports. Each one can only take away what the roles give.
+- One login per agent (`users.agent_id`) and an assigned employee per order (`orders.assigned_employee_id`).
+- Permissions `orders.assign`, `orders.reassign_agent`, `commission.view_own` and `commission.view_dealer`. Existing roles keep what they could do.
+- `api`: `GET /users/assignable`. `/auth/session` returns `agentId` and `orderScope`. Users take `agentId` and `access`, roles show their scope, orders take and show `assignedEmployeeId`, and `/orders` filters by it.
+- `admin`: agent link and access settings on Users (with an Agent column), "Assigned to" on new orders, order details and the edit dialog, and a "My pay" link for agents.
+- `admin`: an "Assigned to" column and filter on the orders list, for users with `orders.assign`.
+
+### Changed
+
+- Every read of orders, customers, exceptions, notes, reports, exports and agent statements is limited to the user's scope. A record outside it answers 404, and totals count only what the user may see.
+- Order details and timelines show provider payments only with `commission.view_dealer`, and `/reports/summary` returns `paidAmountCents` as `null` without it. The dashboard hides that figure then.
+- `/agent-pay/agents/:id` and its entries need `commission.view_own` instead of `payouts.view`. An agent's login can read only its own agent.
+- `/agents` shows an agent's login only its own agent.
+- A user who sees only some orders loses permissions that act on every order or agent: imports, audit log, users, business rules, reading agent pay, recording provider payments, rates and agent payments.
+- `/agent-pay.csv` needs `payouts.view` as well as `reports.export`.
+- Sending `confirmAgent` on an order needs `orders.reassign_agent`, so only an admin settles an agent-credit question.
+- Orders and exceptions can be assigned only to people who can see them.
+- Changing a user's agent or access settings ends their sessions, as a role change already did.
+- `admin`: agent, source, product and assignee choices are built once per data change, so list columns no longer rebuild on every render.
+
+### Upgrade
+
+- Run `pnpm db:deploy` for migration `20261221055331_roles_and_scope`. It only adds columns, a table and permissions. Then run `pnpm db:seed`, which adds the Agent and Employee roles.
+- Link the Super Admin's login to agent `KM` on the Users page if that agent should be credited to them.
+
 ## [0.9.1] - 2026-12-17
 
 ### Changed

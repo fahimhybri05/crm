@@ -380,12 +380,18 @@ function Figures({ query }: { query: SummaryQueryState }) {
     );
   }
   const { current, previous } = data;
+  const paidAmount = current.paidAmountCents;
   const attentionCount = current.missing + current.clawedBack;
 
   return (
     <div className={cn('grid gap-2', isPlaceholderData && 'opacity-70 transition-opacity')}>
       {error && <ErrorNotice error={error} onRetry={() => void refetch()} />}
-      <dl className="glass-panel grid grid-cols-2 gap-px overflow-hidden rounded-[22px] bg-line/70 md:grid-cols-3 xl:grid-cols-6">
+      <dl
+        className={cn(
+          'glass-panel grid grid-cols-2 gap-px overflow-hidden rounded-[22px] bg-line/70',
+          paidAmount === null ? 'md:grid-cols-5' : 'md:grid-cols-3 xl:grid-cols-6',
+        )}
+      >
         <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
             <span className="size-2 rounded-full bg-service" aria-hidden />
@@ -424,23 +430,29 @@ function Figures({ query }: { query: SummaryQueryState }) {
           </dd>
         </div>
 
-        <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
-          <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
-            <span className="size-2 rounded-full bg-good" aria-hidden />
-            Known amount paid
-          </dt>
-          <dd className="flex flex-wrap items-baseline gap-2 text-xl font-semibold tracking-tight tabular-nums">
-            <span>{formatMoney(current.paidAmountCents)}</span>
-            <DeltaBadge current={current.paidAmountCents} previous={previous.paidAmountCents} />
-          </dd>
-          <dd
-            className={cn('text-xs', current.paidWithoutAmount > 0 ? 'text-warning' : 'text-muted')}
-          >
-            {current.paidWithoutAmount > 0
-              ? `${plural(current.paidWithoutAmount, 'paid order has', 'paid orders have')} no amount`
-              : 'All paid orders have an amount'}
-          </dd>
-        </div>
+        {/* The amount is the dealer's commission; it is null for people who may not see it. */}
+        {paidAmount !== null && (
+          <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
+            <dt className="flex items-center gap-1.5 text-xs font-medium text-muted">
+              <span className="size-2 rounded-full bg-good" aria-hidden />
+              Known amount paid
+            </dt>
+            <dd className="flex flex-wrap items-baseline gap-2 text-xl font-semibold tracking-tight tabular-nums">
+              <span>{formatMoney(paidAmount)}</span>
+              <DeltaBadge current={paidAmount} previous={previous.paidAmountCents ?? 0} />
+            </dd>
+            <dd
+              className={cn(
+                'text-xs',
+                current.paidWithoutAmount > 0 ? 'text-warning' : 'text-muted',
+              )}
+            >
+              {current.paidWithoutAmount > 0
+                ? `${plural(current.paidWithoutAmount, 'paid order has', 'paid orders have')} no amount`
+                : 'All paid orders have an amount'}
+            </dd>
+          </div>
+        )}
 
         <div className="grid content-start gap-1 bg-surface/75 px-4 py-3.5 md:px-5 md:py-4">
           <dt className="text-xs font-medium text-muted">Missing &amp; clawed back</dt>

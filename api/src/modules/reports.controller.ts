@@ -4,12 +4,13 @@ import { daysBetween } from '@crm/domain';
 import { Controller, Inject, Res } from '@nestjs/common';
 import { stringify } from 'csv-stringify/sync';
 import type { FastifyReply } from 'fastify';
-import type { Actor } from '../common/actor.js';
+import { can, type Actor } from '../common/actor.js';
 import { audit } from '../common/audit.js';
 import { safeCell } from '../common/csv.js';
 import { addDays, toDate, toIsoDate } from '../common/format.js';
 import { PolicyService } from '../common/policy.service.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
+import { scopedOrders } from '../common/scope.js';
 import { PRISMA } from '../common/tokens.js';
 import { orderWhere } from '../orders/order-reader.js';
 import { orderInclude, summarizeOrder, type OrderSummary } from '../orders/order-view.js';
@@ -26,12 +27,17 @@ const isInstalled = (s: Status) => ['installed', 'disconnected'].includes(s.serv
 const isMissing = (s: Status) => ['missing', 'disputed'].includes(s.commissionStatus);
 const ratio = (part: number, whole: number) => (whole === 0 ? null : part / whole);
 
-const inRange = ({ from, to, agentId, sourceId }: Range): Prisma.OrderWhereInput => ({
-  deletedAt: null,
-  serviceStatus: { not: 'draft' },
-  saleDate: { gte: toDate(from), lte: toDate(to) },
-  agentId,
-  sourceId,
+const inRange = ({ from, to, agentId, sourceId }: Range, actor: Actor): Prisma.OrderWhereInput => ({
+  AND: [
+    scopedOrders(actor),
+    {
+      deletedAt: null,
+      serviceStatus: { not: 'draft' },
+      saleDate: { gte: toDate(from), lte: toDate(to) },
+      agentId,
+      sourceId,
+    },
+  ],
 });
 
 function median(values: number[]): number | null {
@@ -70,18 +76,24 @@ export class ReportsController {
   @Route(reports.summary)
   async summary(
     @Input() { query }: RequestOf<typeof reports.summary>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof reports.summary>> {
     const days = daysBetween(query.from, query.to) + 1;
+    const previousRange = {
+      ...query,
+      from: addDays(query.from, -days),
+      to: addDays(query.from, -1),
+    };
     const [current, previous] = await Promise.all([
-      this.figures(query),
-      this.figures({ ...query, from: addDays(query.from, -days), to: addDays(query.from, -1) }),
+      this.figures(query, actor),
+      this.figures(previousRange, actor),
     ]);
     return { current, previous };
   }
 
-  private async figures(range: Range): Promise<Figures> {
-    const where = inRange(range);
-    const paidOrder = { ...where, commissionStatus: 'paid' as const };
+  private async figures(range: Range, actor: Actor): Promise<Figures> {
+    const where = inRange(range, actor);
+    const paidOrder = { AND: [where, { commissionStatus: 'paid' as const }] };
     const paidEvent = { toStatus: 'paid' as const, order: paidOrder };
     const [statuses, dates, amount, paidWithAmount] = await Promise.all([
       this.countStatuses(where),
@@ -95,8 +107,10 @@ export class ReportsController {
       this.prisma.payoutEvent.aggregate({ where: paidEvent, _sum: { amountCents: true } }),
       this.prisma.order.count({
         where: {
-          ...paidOrder,
-          payoutEvents: { some: { toStatus: 'paid', amountCents: { not: null } } },
+          AND: [
+            paidOrder,
+            { payoutEvents: { some: { toStatus: 'paid', amountCents: { not: null } } } },
+          ],
         },
       }),
     ]);
@@ -119,7 +133,10 @@ export class ReportsController {
           installDate ? [daysBetween(toIsoDate(saleDate), toIsoDate(installDate))] : [],
         ),
       ),
-      paidAmountCents: Number(amount._sum.amountCents ?? 0),
+      // Provider payments are the dealer's commission.
+      paidAmountCents: can(actor, 'commission.view_dealer')
+        ? Number(amount._sum.amountCents ?? 0)
+        : null,
       paidWithoutAmount: paid - paidWithAmount,
     };
   }
@@ -127,8 +144,9 @@ export class ReportsController {
   @Route(reports.statusCounts)
   async statusCounts(
     @Input() { query }: RequestOf<typeof reports.statusCounts>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof reports.statusCounts>> {
-    return { items: await this.countStatuses(inRange(query)) };
+    return { items: await this.countStatuses(inRange(query, actor)) };
   }
 
   private async countStatuses(where: Prisma.OrderWhereInput) {
@@ -143,22 +161,28 @@ export class ReportsController {
   @Route(reports.daily)
   async daily(
     @Input() { query }: RequestOf<typeof reports.daily>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof reports.daily>> {
     const { from, to } = query;
     const [sold, installed] = await Promise.all([
       this.prisma.order.groupBy({
         by: ['saleDate'],
-        where: inRange(query),
+        where: inRange(query, actor),
         _count: { _all: true },
       }),
       this.prisma.order.groupBy({
         by: ['installDate'],
         where: {
-          deletedAt: null,
-          serviceStatus: { in: ['installed', 'disconnected'] },
-          installDate: { gte: toDate(from), lte: toDate(to) },
-          agentId: query.agentId,
-          sourceId: query.sourceId,
+          AND: [
+            scopedOrders(actor),
+            {
+              deletedAt: null,
+              serviceStatus: { in: ['installed', 'disconnected'] },
+              installDate: { gte: toDate(from), lte: toDate(to) },
+              agentId: query.agentId,
+              sourceId: query.sourceId,
+            },
+          ],
         },
         _count: { _all: true },
       }),
@@ -177,11 +201,18 @@ export class ReportsController {
   }
 
   @Route(reports.missingAging)
-  async missingAging(): Promise<ResponseOf<typeof reports.missingAging>> {
+  async missingAging(
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof reports.missingAging>> {
     const { today } = await this.policies.current(this.prisma);
     const groups = await this.prisma.order.groupBy({
       by: ['installDate', 'commissionStatus'],
-      where: { deletedAt: null, commissionStatus: { in: ['missing', 'disputed'] } },
+      where: {
+        AND: [
+          scopedOrders(actor),
+          { deletedAt: null, commissionStatus: { in: ['missing', 'disputed'] } },
+        ],
+      },
       _count: { _all: true },
     });
     const buckets = (['0-30', '31-60', '61-90', '90+', 'no_install_date'] as const).map(
@@ -199,6 +230,7 @@ export class ReportsController {
   @Route(reports.breakdown)
   async breakdown(
     @Input() { query }: RequestOf<typeof reports.breakdown>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof reports.breakdown>> {
     const { by, ...range } = query;
     const rows = new Map<string, ResponseOf<typeof reports.breakdown>['items'][number]>();
@@ -222,7 +254,7 @@ export class ReportsController {
     };
     if (by === 'product') {
       const lines = await this.prisma.orderLine.findMany({
-        where: { deletedAt: null, order: inRange(range) },
+        where: { deletedAt: null, order: inRange(range, actor) },
         select: {
           product: { select: { name: true } },
           order: { select: { serviceStatus: true, commissionStatus: true } },
@@ -232,7 +264,7 @@ export class ReportsController {
     } else {
       const groups = await this.prisma.order.groupBy({
         by: ['agentId', 'sourceId', 'serviceStatus', 'commissionStatus'],
-        where: inRange(range),
+        where: inRange(range, actor),
         _count: { _all: true },
       });
       const names = new Map(
@@ -261,7 +293,7 @@ export class ReportsController {
     let after: string | undefined;
     while (total < EXPORT_LIMIT) {
       const orders = await this.prisma.order.findMany({
-        where: { AND: [orderWhere(query), after ? { id: { gt: after } } : {}] },
+        where: { AND: [orderWhere(query, actor), after ? { id: { gt: after } } : {}] },
         orderBy: { id: 'asc' },
         take: EXPORT_CHUNK,
         include: orderInclude,

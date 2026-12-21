@@ -104,12 +104,23 @@ export class Client {
 const withKey = (endpoint: Endpoint, options: ClientOptions): ClientOptions =>
   endpoint.idempotent ? { idempotencyKey: randomUUID(), ...options } : options;
 
+/** Extra settings for a test user. */
+export interface UserSetup {
+  agentId?: string;
+  access?: {
+    orderScope?: 'all' | 'assigned' | 'own';
+    canViewCommission?: boolean;
+    canChangeStatus?: boolean;
+    canExport?: boolean;
+  };
+}
+
 export interface World {
   app: App;
   client(): Client;
   /** Signs in as a new user with this role, completing two-factor when the role needs it. */
-  as(role: string): Promise<Client>;
-  createUser(role: string): Promise<{ id: string; email: string }>;
+  as(role: string, setup?: UserSetup): Promise<Client>;
+  createUser(role: string, setup?: UserSetup): Promise<{ id: string; email: string }>;
   runJobs(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -135,15 +146,19 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
   await seed(prisma);
   const passwordHash = await hashPassword(PASSWORD);
 
-  const createUser = async (roleCode: string) => {
+  const createUser = async (roleCode: string, setup: UserSetup = {}) => {
     const role = await prisma.role.findUniqueOrThrow({ where: { code: roleCode } });
     return prisma.user.create({
       data: {
         email: `${roleCode}-${randomUUID().slice(0, 8)}@example.com`,
         displayName: `Test ${roleCode}`,
         passwordHash,
+        agentId: setup.agentId ?? null,
         createdById: SYSTEM_USER_ID,
         roles: { create: { roleId: role.id } },
+        ...(setup.access && {
+          access: { create: { ...setup.access, createdById: SYSTEM_USER_ID } },
+        }),
       },
     });
   };
@@ -151,8 +166,8 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
     app,
     client: () => new Client(app),
     createUser,
-    as: async (role) => {
-      const { email } = await createUser(role);
+    as: async (role, setup) => {
+      const { email } = await createUser(role, setup);
       const client = new Client(app);
       const session = await client.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
       if (session.next === 'set_up_two_factor') {

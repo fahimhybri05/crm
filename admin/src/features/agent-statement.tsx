@@ -65,6 +65,8 @@ export function AgentStatementPage({ id }: { id: string }) {
   });
   const agent = query.data?.agent;
   const selected = query.data?.months.at(-1);
+  // An agent reads only their own statement and has no list of agents to go back to.
+  const seesAllAgents = can('payouts.view');
 
   const columns = useMemo<ColumnDef<MonthRow>[]>(
     () => [
@@ -91,7 +93,10 @@ export function AgentStatementPage({ id }: { id: string }) {
 
   if (query.error) {
     return (
-      <Page title="Agent pay" back={{ href: '/agent-pay', label: 'Agent pay' }}>
+      <Page
+        title="Agent pay"
+        back={seesAllAgents ? { href: '/agent-pay', label: 'Agent pay' } : undefined}
+      >
         <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
       </Page>
     );
@@ -107,7 +112,7 @@ export function AgentStatementPage({ id }: { id: string }) {
         </span>
       }
       about={`Pay for the ${MONTHS_SHOWN} months up to ${formatMonth(month)}. Each month starts with what was still owed at the end of the month before.`}
-      back={{ href: `/agent-pay?month=${month}`, label: 'Agent pay' }}
+      back={seesAllAgents ? { href: `/agent-pay?month=${month}`, label: 'Agent pay' } : undefined}
       actions={
         can('commission.pay') && (
           <>

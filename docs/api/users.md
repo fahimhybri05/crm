@@ -31,6 +31,15 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].displayName` | string |  |
 | `items[].active` | boolean |  |
 | `items[].roles` | list of string |  |
+| `items[].agent` | object or null | The agent this login belongs to |
+| `items[].agent.id` | UUID |  |
+| `items[].agent.code` | string |  |
+| `items[].agent.name` | string |  |
+| `items[].access` | object | The user’s own settings; null keeps what the roles give. A setting can take a permission away but never adds one |
+| `items[].access.orderScope` | choice or null | One of: `all`, `assigned`, `own` |
+| `items[].access.canViewCommission` | boolean or null |  |
+| `items[].access.canChangeStatus` | boolean or null |  |
+| `items[].access.canExport` | boolean or null |  |
 | `items[].twoFactorEnabled` | boolean |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `nextCursor` | string or null | null on the last page |
@@ -60,6 +69,17 @@ Response shape, with example values:
       "roles": [
         "text"
       ],
+      "agent": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "access": {
+        "orderScope": "all",
+        "canViewCommission": true,
+        "canChangeStatus": true,
+        "canExport": true
+      },
       "twoFactorEnabled": true,
       "createdAt": "2027-01-04T17:30:00.000Z"
     }
@@ -81,6 +101,12 @@ Response shape, with example values:
 | `email` | string | yes | at most 191 characters, email address |
 | `displayName` | string | yes | at most 191 characters |
 | `roles` | list of string | yes | Role codes from GET /roles. at least 1 items |
+| `agentId` | UUID or null | no | Agent from GET /agents; one login per agent |
+| `access` | object | no |  |
+| `access.orderScope` | choice or null | no | One of: `all`, `assigned`, `own` |
+| `access.canViewCommission` | boolean or null | no |  |
+| `access.canChangeStatus` | boolean or null | no |  |
+| `access.canExport` | boolean or null | no |  |
 
 ### Response 201
 
@@ -93,6 +119,15 @@ Response shape, with example values:
 | `user.displayName` | string |  |
 | `user.active` | boolean |  |
 | `user.roles` | list of string |  |
+| `user.agent` | object or null | The agent this login belongs to |
+| `user.agent.id` | UUID |  |
+| `user.agent.code` | string |  |
+| `user.agent.name` | string |  |
+| `user.access` | object | The user’s own settings; null keeps what the roles give. A setting can take a permission away but never adds one |
+| `user.access.orderScope` | choice or null | One of: `all`, `assigned`, `own` |
+| `user.access.canViewCommission` | boolean or null |  |
+| `user.access.canChangeStatus` | boolean or null |  |
+| `user.access.canExport` | boolean or null |  |
 | `user.twoFactorEnabled` | boolean |  |
 | `user.createdAt` | timestamp | UTC time, ISO 8601 |
 | `temporaryPassword` | string | Shown only once. The user must change it |
@@ -129,6 +164,17 @@ Response shape, with example values:
     "roles": [
       "text"
     ],
+    "agent": {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text"
+    },
+    "access": {
+      "orderScope": "all",
+      "canViewCommission": true,
+      "canChangeStatus": true,
+      "canExport": true
+    },
     "twoFactorEnabled": true,
     "createdAt": "2027-01-04T17:30:00.000Z"
   },
@@ -136,14 +182,14 @@ Response shape, with example values:
 }
 ```
 
-## Change a user’s name, roles or active state
+## Change a user’s name, roles, agent, access or active state
 
 `PATCH /api/v1/users/:id`
 
 **Access:** Permission `users.manage`. Starting roles: Super Admin.
 
-- Deactivating a user or changing roles ends their sessions.
-- You cannot deactivate yourself or change your own roles.
+- Deactivating a user, or changing roles, agent or access, ends their sessions.
+- You cannot deactivate yourself or change your own roles, agent or access.
 
 ### Headers
 
@@ -162,6 +208,12 @@ Response shape, with example values:
 | `displayName` | string | no | at most 191 characters |
 | `roles` | list of string | no | Role codes from GET /roles. at least 1 items |
 | `active` | boolean | no |  |
+| `agentId` | UUID or null | no | Agent from GET /agents; one login per agent |
+| `access` | object | no |  |
+| `access.orderScope` | choice or null | no | One of: `all`, `assigned`, `own` |
+| `access.canViewCommission` | boolean or null | no |  |
+| `access.canChangeStatus` | boolean or null | no |  |
+| `access.canExport` | boolean or null | no |  |
 
 ### Response 200
 
@@ -173,12 +225,21 @@ Response shape, with example values:
 | `displayName` | string |  |
 | `active` | boolean |  |
 | `roles` | list of string |  |
+| `agent` | object or null | The agent this login belongs to |
+| `agent.id` | UUID |  |
+| `agent.code` | string |  |
+| `agent.name` | string |  |
+| `access` | object | The user’s own settings; null keeps what the roles give. A setting can take a permission away but never adds one |
+| `access.orderScope` | choice or null | One of: `all`, `assigned`, `own` |
+| `access.canViewCommission` | boolean or null |  |
+| `access.canChangeStatus` | boolean or null |  |
+| `access.canExport` | boolean or null |  |
 | `twoFactorEnabled` | boolean |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `already_exists` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -200,6 +261,17 @@ Response shape, with example values:
   "roles": [
     "text"
   ],
+  "agent": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text"
+  },
+  "access": {
+    "orderScope": "all",
+    "canViewCommission": true,
+    "canChangeStatus": true,
+    "canExport": true
+  },
   "twoFactorEnabled": true,
   "createdAt": "2027-01-04T17:30:00.000Z"
 }
@@ -244,6 +316,46 @@ Response shape, with example values:
 }
 ```
 
+## List the people an order can be assigned to
+
+`GET /api/v1/users/assignable`
+
+**Access:** Permission `orders.assign`. Starting roles: Super Admin, Admin, Employee.
+
+- Active users who can see assigned orders, sorted by name. Only names are returned.
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].id` | UUID |  |
+| `items[].name` | string |  |
+
+### Errors
+
+`not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/users/assignable" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "name": "text"
+    }
+  ]
+}
+```
+
 ## List roles and their permissions
 
 `GET /api/v1/roles`
@@ -258,6 +370,8 @@ Response shape, with example values:
 | `items[].code` | string |  |
 | `items[].name` | string |  |
 | `items[].requiresTwoFactor` | boolean |  |
+| `items[].orderScope` | choice | One of: `all`, `assigned`, `own` |
+| `items[].showsCommission` | boolean |  |
 | `items[].permissions` | list of string |  |
 
 ### Errors
@@ -280,6 +394,8 @@ Response shape, with example values:
       "code": "text",
       "name": "text",
       "requiresTwoFactor": true,
+      "orderScope": "all",
+      "showsCommission": true,
       "permissions": [
         "text"
       ]

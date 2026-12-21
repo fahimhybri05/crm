@@ -5,6 +5,7 @@ import type { Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
 import { audit } from '../common/audit.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
+import { scopedAgents } from '../common/scope.js';
 import { PRISMA } from '../common/tokens.js';
 
 const { reference } = api;
@@ -31,9 +32,10 @@ export class ReferenceController {
   constructor(@Inject(PRISMA) private readonly prisma: PrismaClient) {}
 
   @Route(reference.agents)
-  async agents(): Promise<ResponseOf<typeof reference.agents>> {
+  async agents(@CurrentActor() actor: Actor): Promise<ResponseOf<typeof reference.agents>> {
     const items = await this.prisma.agent.findMany({
-      where: live,
+      // An agent login sees only its own agent, so other agents' names stay private.
+      where: { AND: [scopedAgents(actor), live] },
       orderBy: { code: 'asc' },
       include: aliases,
     });

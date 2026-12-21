@@ -10,7 +10,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 `GET /api/v1/orders`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 ### Query
 
@@ -27,6 +27,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
 | `agentId` | UUID | no |  |
 | `sourceId` | UUID | no |  |
+| `assignedEmployeeId` | UUID | no |  |
 | `productId` | UUID | no |  |
 | `province` | choice | no | One of: `AB`, `BC`, `MB`, `NB`, `NL`, `NS`, `NT`, `NU`, `ON`, `PE`, `QC`, `SK`, `YT` |
 | `hasExceptions` | choice | no | One of: `true`, `false` |
@@ -65,6 +66,9 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].products[].code` | string |  |
 | `items[].products[].name` | string |  |
 | `items[].openExceptions` | integer |  |
+| `items[].assignedEmployee` | object or null | The employee who follows the order up |
+| `items[].assignedEmployee.id` | UUID |  |
+| `items[].assignedEmployee.name` | string |  |
 | `nextCursor` | string or null | null on the last page |
 
 ### Errors
@@ -117,7 +121,11 @@ Response shape, with example values:
           "name": "text"
         }
       ],
-      "openExceptions": 1
+      "openExceptions": 1,
+      "assignedEmployee": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      }
     }
   ],
   "nextCursor": "text"
@@ -128,7 +136,7 @@ Response shape, with example values:
 
 `GET /api/v1/orders/:id`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 ### Path
 
@@ -168,6 +176,9 @@ Response shape, with example values:
 | `products[].code` | string |  |
 | `products[].name` | string |  |
 | `openExceptions` | integer |  |
+| `assignedEmployee` | object or null | The employee who follows the order up |
+| `assignedEmployee.id` | UUID |  |
+| `assignedEmployee.name` | string |  |
 | `refFlag` | boolean or null |  |
 | `attributionRule` | choice | One of: `folder`, `oasys_login`, `manual` |
 | `portalLogin` | string or null |  |
@@ -234,6 +245,10 @@ Response shape, with example values:
     }
   ],
   "openExceptions": 1,
+  "assignedEmployee": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text"
+  },
   "refFlag": true,
   "attributionRule": "folder",
   "portalLogin": "text",
@@ -263,7 +278,7 @@ Response shape, with example values:
 
 `GET /api/v1/orders/:id/timeline`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 - Payout entries and amounts appear only with the permission "payouts.view".
 
@@ -333,12 +348,14 @@ Response shape, with example values:
 
 `POST /api/v1/orders`
 
-**Access:** Permission `orders.create`. Starting roles: Super Admin, Admin, Data Entry.
+**Access:** Permission `orders.create`. Starting roles: Super Admin, Admin, Data Entry, Employee, Agent.
 
 - Send either "customerId" or "customer".
 - A booked order needs the contact details set in the current policy. A draft does not.
 - A second order on the same account must set "relatedOrderId" and "linkType", unless the policy allows otherwise.
 - If "portalLogin" belongs to another agent, the order is saved and an exception asks an admin to decide the credit.
+- A user whose login belongs to an agent always creates orders for that agent and may leave out "agentId".
+- "assignedEmployeeId" needs the permission "orders.assign". A user who sees only assigned orders is assigned the new order.
 
 ### Headers
 
@@ -367,8 +384,9 @@ Response shape, with example values:
 | `orderNumber` | string or null | no | at most 50 characters |
 | `saleDate` | date | yes | Business date, YYYY-MM-DD |
 | `installDate` | date or null | no | Business date, YYYY-MM-DD |
-| `agentId` | UUID | yes |  |
+| `agentId` | UUID | no |  |
 | `sourceId` | UUID | yes |  |
+| `assignedEmployeeId` | UUID or null | no |  |
 | `attributionRule` | choice | no | How the agent was found. It becomes "manual" when an admin decides. One of: `folder`, `oasys_login`. Default: `folder` |
 | `portalLogin` | string or null | no | at most 191 characters |
 | `relatedOrderId` | UUID or null | no |  |
@@ -411,6 +429,9 @@ Response shape, with example values:
 | `products[].code` | string |  |
 | `products[].name` | string |  |
 | `openExceptions` | integer |  |
+| `assignedEmployee` | object or null | The employee who follows the order up |
+| `assignedEmployee.id` | UUID |  |
+| `assignedEmployee.name` | string |  |
 | `refFlag` | boolean or null |  |
 | `attributionRule` | choice | One of: `folder`, `oasys_login`, `manual` |
 | `portalLogin` | string or null |  |
@@ -504,6 +525,10 @@ Response shape, with example values:
     }
   ],
   "openExceptions": 1,
+  "assignedEmployee": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text"
+  },
   "refFlag": true,
   "attributionRule": "folder",
   "portalLogin": "text",
@@ -533,11 +558,12 @@ Response shape, with example values:
 
 `PATCH /api/v1/orders/:id`
 
-**Access:** Permission `orders.edit`. Starting roles: Super Admin, Admin.
+**Access:** Permission `orders.edit`. Starting roles: Super Admin, Admin, Employee, Agent.
 
 - Statuses cannot be changed here. Use the transition and payout endpoints.
 - Changing the agent sets the attribution rule to "manual" and clears the agent-credit exception.
 - Send "confirmAgent": true to keep the current agent and clear that exception.
+- Changing "agentId" or sending "confirmAgent" needs the permission "orders.reassign_agent", and "assignedEmployeeId" needs "orders.assign".
 
 ### Headers
 
@@ -560,6 +586,7 @@ Response shape, with example values:
 | `agentId` | UUID | no |  |
 | `confirmAgent` | boolean | no | One of: `true` |
 | `sourceId` | UUID | no |  |
+| `assignedEmployeeId` | UUID or null | no |  |
 | `isRenewal` | boolean | no |  |
 | `relatedOrderId` | UUID or null | no |  |
 | `linkType` | choice or null | no | One of: `renewal`, `add_on` |
@@ -602,6 +629,9 @@ Response shape, with example values:
 | `products[].code` | string |  |
 | `products[].name` | string |  |
 | `openExceptions` | integer |  |
+| `assignedEmployee` | object or null | The employee who follows the order up |
+| `assignedEmployee.id` | UUID |  |
+| `assignedEmployee.name` | string |  |
 | `refFlag` | boolean or null |  |
 | `attributionRule` | choice | One of: `folder`, `oasys_login`, `manual` |
 | `portalLogin` | string or null |  |
@@ -673,6 +703,10 @@ Response shape, with example values:
     }
   ],
   "openExceptions": 1,
+  "assignedEmployee": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text"
+  },
   "refFlag": true,
   "attributionRule": "folder",
   "portalLogin": "text",
@@ -702,7 +736,7 @@ Response shape, with example values:
 
 `POST /api/v1/orders/:id/transitions`
 
-**Access:** Permission `orders.transition`. Starting roles: Super Admin, Admin.
+**Access:** Permission `orders.transition`. Starting roles: Super Admin, Admin, Employee.
 
 - Allowed: draft to booked; booked to scheduled or cancelled; scheduled to installed or cancelled; installed to disconnected.
 - "scheduled" and "installed" need an install date, either here or already on the order.
@@ -761,6 +795,9 @@ Response shape, with example values:
 | `products[].code` | string |  |
 | `products[].name` | string |  |
 | `openExceptions` | integer |  |
+| `assignedEmployee` | object or null | The employee who follows the order up |
+| `assignedEmployee.id` | UUID |  |
+| `assignedEmployee.name` | string |  |
 | `refFlag` | boolean or null |  |
 | `attributionRule` | choice | One of: `folder`, `oasys_login`, `manual` |
 | `portalLogin` | string or null |  |
@@ -833,6 +870,10 @@ Response shape, with example values:
     }
   ],
   "openExceptions": 1,
+  "assignedEmployee": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text"
+  },
   "refFlag": true,
   "attributionRule": "folder",
   "portalLogin": "text",
@@ -862,7 +903,7 @@ Response shape, with example values:
 
 `POST /api/v1/orders/:id/notes`
 
-**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 - Text that looks like a customer’s sign-in details is refused.
 

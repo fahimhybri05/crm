@@ -10,7 +10,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 `GET /api/v1/customers`
 
-**Access:** Permission `customers.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `customers.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 - Phone and email are partly hidden for everyone in lists.
 
@@ -77,7 +77,7 @@ Response shape, with example values:
 
 `GET /api/v1/customers/:id`
 
-**Access:** Permission `customers.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `customers.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 ### Path
 
@@ -128,6 +128,9 @@ Response shape, with example values:
 | `orders[].products[].code` | string |  |
 | `orders[].products[].name` | string |  |
 | `orders[].openExceptions` | integer |  |
+| `orders[].assignedEmployee` | object or null | The employee who follows the order up |
+| `orders[].assignedEmployee.id` | UUID |  |
+| `orders[].assignedEmployee.name` | string |  |
 
 ### Errors
 
@@ -189,7 +192,11 @@ Response shape, with example values:
           "name": "text"
         }
       ],
-      "openExceptions": 1
+      "openExceptions": 1,
+      "assignedEmployee": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      }
     }
   ]
 }
@@ -199,7 +206,7 @@ Response shape, with example values:
 
 `POST /api/v1/customers/:id/reveal`
 
-**Access:** Permission `customers.unmask`. Starting roles: Super Admin, Admin.
+**Access:** Permission `customers.unmask`. Starting roles: Super Admin, Admin, Employee, Agent.
 
 - Every call is written to the audit log.
 
@@ -249,7 +256,7 @@ Response shape, with example values:
 
 `PATCH /api/v1/customers/:id`
 
-**Access:** Permission `customers.edit`. Starting roles: Super Admin, Admin.
+**Access:** Permission `customers.edit`. Starting roles: Super Admin, Admin, Employee, Agent.
 
 ### Headers
 

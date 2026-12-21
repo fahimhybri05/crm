@@ -80,6 +80,7 @@ function OrderView({ order }: { order: Order }) {
                 ['Provider', humanize(order.provider)],
                 ['Order number', order.orderNumber],
                 ['Agent', order.agent.name],
+                ['Assigned to', order.assignedEmployee?.name ?? null],
                 ['Credit rule', humanize(order.attributionRule)],
                 ['Portal login', order.portalLogin],
                 ['Source', order.source.name],
@@ -144,7 +145,7 @@ function OrderExceptions({ order }: { order: Order }) {
         <Notice key={exception.id}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="max-w-prose">{exception.message}</p>
-            {exception.ruleCode === 'R8' && can('orders.edit') && (
+            {exception.ruleCode === 'R8' && can('orders.reassign_agent') && (
               <Button
                 pending={update.isPending}
                 onClick={() =>

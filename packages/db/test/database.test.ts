@@ -103,7 +103,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       await prisma.agent.update({ where: { code: 'KM' }, data: { displayName: 'Renamed' } });
       await seed(prisma);
       expect(await prisma.productAlias.count()).toBe(before);
-      expect(await prisma.role.count()).toBe(5);
+      expect(await prisma.role.count()).toBe(7);
       expect(await prisma.agent.findUnique({ where: { code: 'KM' } })).toMatchObject({
         displayName: 'Renamed',
       });

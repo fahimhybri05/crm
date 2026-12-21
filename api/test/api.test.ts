@@ -225,7 +225,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       const client = world.client();
       await client.fails(api.auth.signIn, { body: { email, password: PASSWORD } });
       await client.ok(api.auth.signIn, { body: { email, password: temporaryPassword } });
-      expect((await owner.ok(api.users.roles)).items).toHaveLength(5);
+      expect((await owner.ok(api.users.roles)).items).toHaveLength(7);
     });
   });
 
@@ -522,6 +522,262 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     expect((await get('Bearer metrics-token-for-tests')).body).toContain(
       'http_request_duration_seconds',
     );
+  });
+
+  describe('ownership scope', () => {
+    let agentA = '';
+    let agentB = '';
+    let agentClient: Client;
+    let orderOfB = '';
+    let customerOfB = '';
+
+    beforeAll(async () => {
+      const suffix = provider === 'mysql' ? 'M' : 'P';
+      const addAgent = async (code: string) =>
+        (
+          await owner.ok(api.reference.createAgent, {
+            body: { code: `${code}${suffix}`, displayName: `Scope ${code}` },
+          })
+        ).id;
+      agentA = await addAgent('SCOPEA');
+      agentB = await addAgent('SCOPEB');
+      agentClient = await world.as('agent', { agentId: agentA });
+      const order = await createOrder({ agentId: agentB });
+      orderOfB = order.id;
+      customerOfB = order.customer.id;
+    });
+
+    it('keeps an agent to their own orders everywhere', async () => {
+      const me = await agentClient.ok(api.auth.me);
+      expect(me).toMatchObject({ agentId: agentA, orderScope: 'own' });
+
+      const own = await agentClient.ok(api.orders.create, {
+        body: orderBody({ agentId: undefined }),
+      });
+      expect(own.agent.id).toBe(agentA);
+      const forOther = await agentClient.fails(api.orders.create, {
+        body: orderBody({ agentId: agentB }),
+      });
+      expect(forOther.code).toBe('forbidden');
+
+      const { items } = await agentClient.ok(api.orders.list, { query: { limit: 200 } });
+      expect(items.map((item) => item.id)).toEqual([own.id]);
+
+      const params = { id: orderOfB };
+      for (const problem of [
+        await agentClient.fails(api.orders.get, { params }),
+        await agentClient.fails(api.orders.timeline, { params }),
+        await agentClient.fails(api.orders.addNote, { params, body: { body: 'Hello' } }),
+        await agentClient.fails(api.orders.update, { params, body: {} }, { version: 1 }),
+        await agentClient.fails(api.customers.get, { params: { id: customerOfB } }),
+        await agentClient.fails(api.customers.reveal, { params: { id: customerOfB } }),
+        await agentClient.fails(api.agentPay.statement, {
+          params: { id: agentB },
+          query: { from: today.slice(0, 7), to: today.slice(0, 7) },
+        }),
+      ]) {
+        expect(problem.code).toBe('not_found');
+      }
+      const customers = await agentClient.ok(api.customers.list, { query: { limit: 200 } });
+      expect(customers.items.map((customer) => customer.id)).toEqual([own.customer.id]);
+      expect(customers.items[0]?.orderCount).toBe(1);
+
+      const agents = await agentClient.ok(api.reference.agents);
+      expect(agents.items.map((agent) => agent.id)).toEqual([agentA]);
+      await agentClient.ok(api.agentPay.statement, {
+        params: { id: agentA },
+        query: { from: today.slice(0, 7), to: today.slice(0, 7) },
+      });
+
+      const query = { from: addDays(today, -60), to: today };
+      const { current } = await agentClient.ok(api.reports.summary, { query });
+      expect(current.orders).toBe(1);
+      expect(current.paidAmountCents).toBeNull();
+      const breakdown = await agentClient.ok(api.reports.breakdown, {
+        query: { ...query, by: 'agent' },
+      });
+      expect(breakdown.items.map((row) => row.name)).toEqual(['Scope SCOPEA']);
+      const csv = await agentClient.ok(api.reports.exportOrders, { query: {} });
+      expect(csv).toContain(own.id);
+      expect(csv).not.toContain(orderOfB);
+    });
+
+    it('shows an agent login without an agent no order at all', async () => {
+      const unlinked = await world.as('agent');
+      expect((await unlinked.ok(api.orders.list)).items).toEqual([]);
+      expect((await unlinked.fails(api.orders.get, { params: { id: orderOfB } })).code).toBe(
+        'not_found',
+      );
+      expect((await unlinked.ok(api.reference.agents)).items).toEqual([]);
+      const created = await unlinked.fails(api.orders.create, {
+        body: orderBody({ agentId: undefined }),
+      });
+      expect(created.code).toBe('forbidden');
+    });
+
+    it('refuses an agent status changes and reassignment', async () => {
+      const own = await agentClient.ok(api.orders.create, {
+        body: orderBody({ agentId: undefined }),
+      });
+      const transition = await agentClient.raw({
+        method: 'POST',
+        url: `/orders/${own.id}/transitions`,
+        headers: { 'content-type': 'application/json', 'idempotency-key': `scope-${own.id}` },
+        body: JSON.stringify({ to: 'scheduled', installDate: today }),
+      });
+      expect(transition.status).toBe(403);
+      const reassign = await agentClient.fails(
+        api.orders.update,
+        { params: { id: own.id }, body: { agentId: agentB } },
+        { version: own.version },
+      );
+      expect(reassign.code).toBe('forbidden');
+      const confirm = await agentClient.fails(
+        api.orders.update,
+        { params: { id: own.id }, body: { confirmAgent: true } },
+        { version: own.version },
+      );
+      expect(confirm.code).toBe('forbidden');
+      const payCsv = await agentClient.raw({
+        method: 'GET',
+        url: `/agent-pay.csv?month=${today.slice(0, 7)}`,
+      });
+      expect(payCsv.status).toBe(403);
+      const edited = await agentClient.ok(
+        api.orders.update,
+        { params: { id: own.id }, body: { installDate: addDays(today, 3) } },
+        { version: own.version },
+      );
+      expect(edited.installDate).toBe(addDays(today, 3));
+    });
+
+    it('shows an assigned employee only the orders assigned to them', async () => {
+      const employee = await world.createUser('employee', { access: { orderScope: 'assigned' } });
+      const client = world.client();
+      await client.ok(api.auth.signIn, { body: { email: employee.email, password: PASSWORD } });
+      const assigned = await createOrder({ assignedEmployeeId: employee.id });
+      expect(assigned.assignedEmployee?.id).toBe(employee.id);
+      const own = await client.ok(api.orders.create, { body: orderBody() });
+      expect(own.assignedEmployee?.id).toBe(employee.id);
+
+      const { items } = await client.ok(api.orders.list, { query: { limit: 200 } });
+      expect(items.map((item) => item.id).sort()).toEqual([assigned.id, own.id].sort());
+      expect((await client.fails(api.orders.get, { params: { id: orderOfB } })).code).toBe(
+        'not_found',
+      );
+      const moved = await client.ok(api.orders.transition, {
+        params: { id: assigned.id },
+        body: { to: 'scheduled', installDate: today },
+      });
+      expect(moved.serviceStatus).toBe('scheduled');
+      const { permissions } = await client.ok(api.auth.me);
+      expect(permissions).not.toContain('imports.upload');
+      const people = await client.ok(api.users.assignable);
+      const ids = people.items.map((person) => person.id);
+      expect(ids).toContain(employee.id);
+      const agentC = await owner.ok(api.reference.createAgent, {
+        body: { code: `SCOPEC${provider === 'mysql' ? 'M' : 'P'}`, displayName: 'Scope SCOPEC' },
+      });
+      const agentLogin = await world.createUser('agent', { agentId: agentC.id });
+      expect(ids).not.toContain(agentLogin.id);
+      const toAgent = await owner.fails(api.orders.create, {
+        body: orderBody({ assignedEmployeeId: agentLogin.id }),
+      });
+      expect(toAgent.code).toBe('invalid_reference');
+      expect((await agentClient.fails(api.users.assignable)).code).toBe('forbidden');
+    });
+
+    it('keeps agent pay to the linked agent when the scope is narrowed', async () => {
+      const client = await world.as('employee', {
+        access: { orderScope: 'assigned', canViewCommission: true },
+      });
+      const { permissions } = await client.ok(api.auth.me);
+      expect(permissions).toContain('commission.view_own');
+      expect(permissions).not.toContain('payouts.view');
+      const month = today.slice(0, 7);
+      const statement = await client.fails(api.agentPay.statement, {
+        params: { id: agentA },
+        query: { from: month, to: month },
+      });
+      expect(statement.code).toBe('not_found');
+      await client.fails(api.agentPay.summary, { query: { month } });
+    });
+
+    it('hides commission from an employee unless their setting shows it', async () => {
+      const query = { from: addDays(today, -60), to: today };
+      const hidden = await world.as('employee');
+      const me = await hidden.ok(api.auth.me);
+      expect(me.permissions).not.toContain('payouts.view');
+      expect(me.orderScope).toBe('all');
+      await hidden.fails(api.agentPay.summary, { query: { month: today.slice(0, 7) } });
+      expect((await hidden.ok(api.reports.summary, { query })).current.paidAmountCents).toBeNull();
+
+      const shown = await world.as('employee', { access: { canViewCommission: true } });
+      const { permissions } = await shown.ok(api.auth.me);
+      expect(permissions).toContain('commission.view_own');
+      expect(permissions).not.toContain('commission.view_dealer');
+      await shown.ok(api.agentPay.summary, { query: { month: today.slice(0, 7) } });
+      expect((await shown.ok(api.reports.summary, { query })).current.paidAmountCents).toBeNull();
+    });
+
+    it('links one login to an agent and keeps history after deactivation', async () => {
+      const { user, temporaryPassword } = await owner.ok(api.users.create, {
+        body: {
+          email: `agent-b-${provider}@example.com`,
+          displayName: 'Agent B',
+          roles: ['agent'],
+          agentId: agentB,
+          access: { canExport: false },
+        },
+      });
+      expect(user.agent?.id).toBe(agentB);
+      expect(user.access).toEqual({
+        orderScope: null,
+        canViewCommission: null,
+        canChangeStatus: null,
+        canExport: false,
+      });
+      const second = await owner.fails(api.users.create, {
+        body: {
+          email: `agent-b2-${provider}@example.com`,
+          displayName: 'Agent B again',
+          roles: ['agent'],
+          agentId: agentB,
+        },
+      });
+      expect(second.code).toBe('already_exists');
+      const roles = await owner.ok(api.users.roles);
+      expect(roles.items.find((role) => role.code === 'agent')).toMatchObject({
+        orderScope: 'own',
+        showsCommission: true,
+      });
+
+      const client = world.client();
+      await client.ok(api.auth.signIn, {
+        body: { email: user.email, password: temporaryPassword },
+      });
+      await client.ok(api.auth.changePassword, {
+        body: { currentPassword: temporaryPassword, newPassword: PASSWORD },
+      });
+      const { permissions } = await client.ok(api.auth.me);
+      expect(permissions).not.toContain('reports.export');
+      expect((await client.ok(api.orders.get, { params: { id: orderOfB } })).id).toBe(orderOfB);
+
+      const listed = await owner.ok(api.users.list, { query: { limit: 200 } });
+      const current = listed.items.find((item) => item.id === user.id);
+      await owner.ok(
+        api.users.update,
+        { params: { id: user.id }, body: { active: false } },
+        { version: current?.version ?? 0 },
+      );
+      const again = await client.fails(api.orders.list);
+      expect(again.code).toBe('not_signed_in');
+      const refused = await world
+        .client()
+        .fails(api.auth.signIn, { body: { email: user.email, password: PASSWORD } });
+      expect(refused.code).toBe('invalid_credentials');
+      expect((await owner.ok(api.orders.get, { params: { id: orderOfB } })).agent.id).toBe(agentB);
+    });
   });
 
   describe('agent pay', () => {

@@ -1,7 +1,8 @@
 import { api, type RequestOf, type ResponseOf } from '@crm/contracts';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
-import type { Actor } from '../common/actor.js';
+import { can, type Actor } from '../common/actor.js';
+import { ApiError } from '../common/api-error.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
 import { AgentPayService } from './agent-pay.service.js';
 
@@ -32,13 +33,13 @@ export class AgentPayController {
   }
 
   @Route(agentPay.statement)
-  statement(@Input() input: Req<'statement'>): Res<'statement'> {
-    return this.service.statement(input);
+  statement(@Input() input: Req<'statement'>, @CurrentActor() actor: Actor): Res<'statement'> {
+    return this.service.statement(input, actor);
   }
 
   @Route(agentPay.entries)
-  entries(@Input() input: Req<'entries'>): Res<'entries'> {
-    return this.service.entries(input);
+  entries(@Input() input: Req<'entries'>, @CurrentActor() actor: Actor): Res<'entries'> {
+    return this.service.entries(input, actor);
   }
 
   @Route(agentPay.waiting)
@@ -68,6 +69,9 @@ export class AgentPayController {
     @CurrentActor() actor: Actor,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<string> {
+    if (!can(actor, 'reports.export')) {
+      throw new ApiError('forbidden', 'This needs the permission "reports.export".');
+    }
     const csv = await this.service.exportCsv(input, actor);
     void reply
       .header('content-type', 'text/csv; charset=utf-8')

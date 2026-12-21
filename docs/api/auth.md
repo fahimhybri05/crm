@@ -34,7 +34,9 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `imports.upload`, `imports.run`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `agentId` | UUID or null | The agent this login belongs to |
+| `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
 | `twoFactorEnabled` | boolean |  |
 
@@ -69,6 +71,8 @@ Response shape, with example values:
   "permissions": [
     "orders.view"
   ],
+  "agentId": "01900000-0000-7000-8000-000000000001",
+  "orderScope": "all",
   "next": "two_factor",
   "twoFactorEnabled": true
 }
@@ -99,7 +103,9 @@ Response shape, with example values:
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `imports.upload`, `imports.run`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `agentId` | UUID or null | The agent this login belongs to |
+| `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
 | `twoFactorEnabled` | boolean |  |
 
@@ -133,6 +139,8 @@ Response shape, with example values:
   "permissions": [
     "orders.view"
   ],
+  "agentId": "01900000-0000-7000-8000-000000000001",
+  "orderScope": "all",
   "next": "two_factor",
   "twoFactorEnabled": true
 }
@@ -264,7 +272,9 @@ curl -X POST "$API/auth/change-password" \
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `imports.upload`, `imports.run`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `agentId` | UUID or null | The agent this login belongs to |
+| `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
 | `twoFactorEnabled` | boolean |  |
 
@@ -294,6 +304,8 @@ Response shape, with example values:
   "permissions": [
     "orders.view"
   ],
+  "agentId": "01900000-0000-7000-8000-000000000001",
+  "orderScope": "all",
   "next": "two_factor",
   "twoFactorEnabled": true
 }

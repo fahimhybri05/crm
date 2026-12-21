@@ -10,7 +10,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 `GET /api/v1/exceptions`
 
-**Access:** Permission `exceptions.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `exceptions.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee.
 
 ### Query
 
@@ -87,7 +87,7 @@ Response shape, with example values:
 
 `GET /api/v1/exceptions/summary`
 
-**Access:** Permission `exceptions.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor.
+**Access:** Permission `exceptions.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee.
 
 ### Response 200
 
@@ -127,7 +127,7 @@ Response shape, with example values:
 
 `PATCH /api/v1/exceptions/:id`
 
-**Access:** Permission `exceptions.resolve`. Starting roles: Super Admin, Admin.
+**Access:** Permission `exceptions.resolve`. Starting roles: Super Admin, Admin, Employee.
 
 - Resolving or ignoring needs a "resolution" text.
 - A resolved problem opens again if the nightly check still finds it. An ignored one stays closed.

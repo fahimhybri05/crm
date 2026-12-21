@@ -21,7 +21,7 @@ import { ErrorNotice, Notice } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { ApiProblem, useAction, useApi } from '@/lib/api';
 import { formatDate } from '@/lib/format';
-import { useReferenceOptions } from '@/lib/reference';
+import { useAssignableOptions, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 
 const schema = api.orders.create.body;
@@ -32,7 +32,11 @@ const blankToUndefined = { setValueAs: (value: string) => value || undefined };
 
 export function NewOrderPage() {
   const router = useRouter();
-  const { today } = useSession();
+  const { today, orderScope, can } = useSession();
+  // An agent's login always sells as that agent; the API fills it in.
+  const sellsAsOwnAgent = orderScope === 'own';
+  const canAssign = can('orders.assign');
+  const people = useAssignableOptions(canAssign);
   const customerId = useSearchParams().get('customer');
   const [hasAddress, setHasAddress] = useState(true);
   const { agents, sources, products } = useReferenceOptions({ activeOnly: true });
@@ -178,12 +182,24 @@ export function NewOrderPage() {
               hint="13 digits. Keep the zeros at the start."
               {...text('orderNumber', 'Order number')}
             />
-            <SelectField
-              key={`agents-${agents.length}`}
-              empty="Choose"
-              options={agents}
-              {...text('agentId', 'Agent')}
-            />
+            {sellsAsOwnAgent ? (
+              <TextField label="Agent" value={agents[0]?.[1] ?? 'You'} readOnly disabled />
+            ) : (
+              <SelectField
+                key={`agents-${agents.length}`}
+                empty="Choose"
+                options={agents}
+                {...text('agentId', 'Agent')}
+              />
+            )}
+            {canAssign && (
+              <SelectField
+                key={`assignees-${people.length}`}
+                empty="No one"
+                options={people}
+                {...text('assignedEmployeeId', 'Assigned to')}
+              />
+            )}
             <SelectField
               key={`sources-${sources.length}`}
               empty="Choose"

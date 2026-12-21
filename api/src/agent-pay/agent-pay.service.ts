@@ -19,6 +19,7 @@ import { safeCell } from '../common/csv.js';
 import { businessToday, customerName, toDate, toIsoDate } from '../common/format.js';
 import { afterId, toPage } from '../common/paging.js';
 import { PolicyService } from '../common/policy.service.js';
+import { payAgents } from '../common/scope.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { loadRates, unearnedWhere } from './poster.js';
@@ -73,8 +74,15 @@ export class AgentPayService {
     return businessToday(this.config.businessTimeZone);
   }
 
-  private async findAgent(db: Prisma.TransactionClient, id: string) {
-    const agent = await db.agent.findFirst({ where: { id, deletedAt: null }, select: agentSelect });
+  private async findAgent(
+    db: Prisma.TransactionClient,
+    id: string,
+    scope: Prisma.AgentWhereInput = {},
+  ) {
+    const agent = await db.agent.findFirst({
+      where: { AND: [scope, { id, deletedAt: null }] },
+      select: agentSelect,
+    });
     if (!agent) throw new ApiError('not_found');
     return agent;
   }
@@ -235,12 +243,15 @@ export class AgentPayService {
     };
   }
 
-  async statement({ params, query }: Request<'statement'>): Promise<Response<'statement'>> {
+  async statement(
+    { params, query }: Request<'statement'>,
+    actor: Actor,
+  ): Promise<Response<'statement'>> {
     const months = monthsBetween(query.from, query.to);
     if (months.length > MAX_MONTHS) {
       throw invalid('from', `Ask for at most ${MAX_MONTHS} months`);
     }
-    const agent = await this.findAgent(this.prisma, params.id);
+    const agent = await this.findAgent(this.prisma, params.id, payAgents(actor));
     const from = toDate(monthStart(query.from));
     const to = toDate(monthStart(query.to));
     const [before, during] = await Promise.all([
@@ -268,8 +279,8 @@ export class AgentPayService {
     };
   }
 
-  async entries({ params, query }: Request<'entries'>): Promise<Response<'entries'>> {
-    await this.findAgent(this.prisma, params.id);
+  async entries({ params, query }: Request<'entries'>, actor: Actor): Promise<Response<'entries'>> {
+    await this.findAgent(this.prisma, params.id, payAgents(actor));
     const rows = await this.prisma.agentLedgerEntry.findMany({
       where: {
         agentId: params.id,

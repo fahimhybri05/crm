@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Empty } from '@/components/ui/feedback';
 import { SelectField, TextField, type Option } from '@/components/ui/field';
 import { usePaginatedApi } from '@/lib/api';
-import { useReferenceOptions } from '@/lib/reference';
+import { useAssignableOptions, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import { useDebouncedValue } from '@/lib/use-debounce';
 import { useFilters } from '@/lib/use-filters';
@@ -28,6 +28,7 @@ const FILTER_PARAMS = [
   'serviceStatus',
   'commissionStatus',
   'agentId',
+  'assignedEmployeeId',
   'sourceId',
   'productId',
   'province',
@@ -80,6 +81,8 @@ export function OrdersPage() {
 
   const filterKey = JSON.stringify({ ...filters, sort, limit });
   const { agents, sources, products } = useReferenceOptions();
+  const assigns = can('orders.assign');
+  const people = useAssignableOptions(assigns);
   const paged = usePaginatedApi(
     api.orders.list,
     { query: { ...filters, sort, limit } },
@@ -118,6 +121,13 @@ export function OrdersPage() {
           options: agents,
           onChange: (agentId) => set({ agentId }),
         },
+        ...(assigns && {
+          assignedEmployeeId: {
+            value: values.assignedEmployeeId ?? '',
+            options: people,
+            onChange: (assignedEmployeeId: string) => set({ assignedEmployeeId }),
+          },
+        }),
         province: {
           value: values.province ?? '',
           onChange: (province) => set({ province }),
@@ -127,7 +137,7 @@ export function OrdersPage() {
           onChange: (hasExceptions) => set({ hasExceptions }),
         },
       }),
-    [agents, products, search, set, values],
+    [agents, assigns, people, products, search, set, values],
   );
 
   const lookupLabel = (options: readonly Option[], id: string | undefined) =>
@@ -164,6 +174,16 @@ export function OrdersPage() {
             label: 'Agent',
             value: lookupLabel(agents, values.agentId),
             onClear: () => set({ agentId: '' }),
+          },
+        ]
+      : []),
+    ...(values.assignedEmployeeId
+      ? [
+          {
+            key: 'assignedEmployeeId',
+            label: 'Assigned to',
+            value: lookupLabel(people, values.assignedEmployeeId),
+            onClear: () => set({ assignedEmployeeId: '' }),
           },
         ]
       : []),
@@ -330,6 +350,15 @@ export function OrdersPage() {
                     value={values.agentId ?? ''}
                     onChange={(event) => set({ agentId: event.target.value })}
                   />
+                  {assigns && (
+                    <SelectField
+                      label="Assigned to"
+                      empty="Anyone"
+                      options={people}
+                      value={values.assignedEmployeeId ?? ''}
+                      onChange={(event) => set({ assignedEmployeeId: event.target.value })}
+                    />
+                  )}
                   <SelectField
                     label="Lead source"
                     empty="Any source"

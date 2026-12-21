@@ -1,7 +1,9 @@
 import type { api, ResponseOf } from '@crm/contracts';
 import type { PrismaClient } from '@crm/db';
+import type { OrderScope } from '@crm/domain';
 import { Inject, Injectable } from '@nestjs/common';
 import { PRISMA } from '../common/tokens.js';
+import { accessInclude, accessOf } from '../common/user-access.js';
 import { randomToken, sha256 } from './crypto.js';
 
 export const SESSION_COOKIE = 'crm_session';
@@ -15,7 +17,10 @@ export interface SignedInSession {
   id: string;
   user: { id: string; email: string; displayName: string };
   roles: string[];
+  /** After the user's own settings are applied. */
   permissions: string[];
+  agentId: string | null;
+  scope: OrderScope;
   next: NextStep | null;
   twoFactorEnabled: boolean;
 }
@@ -45,7 +50,7 @@ export class SessionService {
     const session = await this.prisma.session.findUnique({
       where: { id: sha256(token) },
       include: {
-        user: { include: { roles: { include: { role: { include: { permissions: true } } } } } },
+        user: { include: accessInclude },
       },
     });
     if (!session) return null;
@@ -72,13 +77,14 @@ export class SessionService {
           : !twoFactorEnabled && roles.some((role) => role.requiresTwoFactor)
             ? 'set_up_two_factor'
             : null;
+    const access = accessOf(user);
     return {
       id: session.id,
       user: { id: user.id, email: user.email, displayName: user.displayName },
-      roles: roles.map((role) => role.code),
-      permissions: [
-        ...new Set(roles.flatMap((role) => role.permissions.map((entry) => entry.permission))),
-      ],
+      roles: roles.filter((role) => !role.deletedAt).map((role) => role.code),
+      permissions: access.permissions,
+      agentId: user.agentId,
+      scope: access.scope,
       next,
       twoFactorEnabled,
     };
@@ -110,7 +116,8 @@ export class SessionService {
   }
 }
 
-export const viewSession = (session: SignedInSession): SessionView => ({
+export const viewSession = ({ scope, ...session }: SignedInSession): SessionView => ({
   ...session,
   permissions: session.permissions as SessionView['permissions'],
+  orderScope: scope.kind,
 });

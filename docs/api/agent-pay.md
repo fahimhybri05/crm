@@ -10,7 +10,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 `GET /api/v1/agent-rates`
 
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee.
 
 - Leave out "agentId" for the default rate card. It applies to every agent without a rate of their own for that product.
 - "currentCents" is the rate in force today. "ownRate" is false when the amount comes from the default rate card.
@@ -144,7 +144,7 @@ Response shape, with example values:
 
 `GET /api/v1/agent-pay`
 
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee.
 
 - An order earns in the month it was installed, at the rates in force on the install date.
 - Includes active agents and every agent with an amount in the month or a balance.
@@ -232,9 +232,10 @@ Response shape, with example values:
 
 `GET /api/v1/agent-pay/agents/:id`
 
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `commission.view_own`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 - At most 36 months. Each month opens with the previous month's closing balance.
+- A user whose login belongs to an agent can read only that agent.
 
 ### Path
 
@@ -306,7 +307,9 @@ Response shape, with example values:
 
 `GET /api/v1/agent-pay/agents/:id/entries`
 
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `commission.view_own`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
+
+- A user whose login belongs to an agent can read only that agent.
 
 ### Path
 
@@ -398,7 +401,7 @@ Response shape, with example values:
 
 `GET /api/v1/agent-pay/waiting`
 
-**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor.
+**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee.
 
 ### Query
 
@@ -667,11 +670,12 @@ Response shape, with example values:
 
 `GET /api/v1/agent-pay.csv`
 
-**Access:** Permission `reports.export`. Starting roles: Super Admin, Admin, Finance.
+**Access:** Permission `payouts.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee.
 
 **Limit:** 10 requests a minute for each address.
 
 - Each download is audited.
+- Covers every agent, so it needs "payouts.view" as well as "reports.export".
 
 ### Query
 

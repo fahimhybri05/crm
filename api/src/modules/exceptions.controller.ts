@@ -7,6 +7,8 @@ import { audit, changes } from '../common/audit.js';
 import { customerName } from '../common/format.js';
 import { afterId, toPage } from '../common/paging.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
+import { scopedExceptions } from '../common/scope.js';
+import { accessInclude, accessOf, seesOrder } from '../common/user-access.js';
 import { PRISMA } from '../common/tokens.js';
 import { exceptionMessage } from '../orders/exception-messages.js';
 import { OPEN_EXCEPTION } from '../orders/order-view.js';
@@ -46,14 +48,15 @@ export class ExceptionsController {
   @Route(exceptions.list)
   async list(
     @Input() { query }: RequestOf<typeof exceptions.list>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof exceptions.list>> {
     const { cursor, limit, status, ...filters } = query;
     const rows = await this.prisma.orderException.findMany({
       where: {
-        ...OPEN_EXCEPTION,
-        ...(status && { status }),
-        ...filters,
-        ...afterId(cursor),
+        AND: [
+          scopedExceptions(actor),
+          { ...OPEN_EXCEPTION, ...(status && { status }), ...filters, ...afterId(cursor) },
+        ],
       },
       orderBy: { id: 'desc' },
       take: limit + 1,
@@ -63,14 +66,15 @@ export class ExceptionsController {
   }
 
   @Route(exceptions.summary)
-  async summary(): Promise<ResponseOf<typeof exceptions.summary>> {
+  async summary(@CurrentActor() actor: Actor): Promise<ResponseOf<typeof exceptions.summary>> {
+    const where = { AND: [scopedExceptions(actor), OPEN_EXCEPTION] };
     const groups = await this.prisma.orderException.groupBy({
       by: ['ruleCode'],
-      where: OPEN_EXCEPTION,
+      where,
       _count: { _all: true },
     });
     const samples = await this.prisma.orderException.findMany({
-      where: OPEN_EXCEPTION,
+      where,
       distinct: ['ruleCode'],
       select: { ruleCode: true, details: true },
     });
@@ -93,14 +97,27 @@ export class ExceptionsController {
   ): Promise<ExceptionView> {
     return this.prisma.$transaction(async (tx) => {
       const before = await tx.orderException.findFirst({
-        where: { id: params.id, deletedAt: null },
+        where: { AND: [scopedExceptions(actor), { id: params.id, deletedAt: null }] },
       });
       if (!before) throw new ApiError('not_found');
       if (body.assigneeId) {
         const assignee = await tx.user.findFirst({
           where: { id: body.assigneeId, active: true, deletedAt: null },
+          include: accessInclude,
         });
-        if (!assignee) throw new ApiError('invalid_reference', 'The user does not exist.');
+        const order =
+          before.orderId === null
+            ? null
+            : await tx.order.findUnique({
+                where: { id: before.orderId },
+                select: { agentId: true, assignedEmployeeId: true },
+              });
+        if (!assignee || !seesOrder(accessOf(assignee), order)) {
+          throw new ApiError(
+            'invalid_reference',
+            'The user does not exist or cannot see the order.',
+          );
+        }
       }
       const { count } = await tx.orderException.updateMany({
         where: { id: params.id, version },

@@ -39,6 +39,12 @@ export interface OrderColumnFilterHooks {
     onChange: (range: { from: string; to: string }) => void;
   };
   agentId?: { value: string; options: readonly Option[]; onChange: (value: string) => void };
+  /** Present only for users who assign orders; adds the "Assigned to" column. */
+  assignedEmployeeId?: {
+    value: string;
+    options: readonly Option[];
+    onChange: (value: string) => void;
+  };
   province?: { value: string; onChange: (value: string) => void };
   hasExceptions?: { value: string; onChange: (value: string) => void };
 }
@@ -200,6 +206,7 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
         </div>
       ),
     },
+    ...(hooks?.assignedEmployeeId ? [assignedColumn(hooks.assignedEmployeeId)] : []),
     {
       id: 'province',
       header: 'Province',
@@ -242,3 +249,24 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
 }
 
 export const orderColumns: ColumnDef<OrderRow>[] = buildOrderColumns();
+
+function assignedColumn(
+  filter: NonNullable<OrderColumnFilterHooks['assignedEmployeeId']>,
+): ColumnDef<OrderRow> {
+  return {
+    id: 'assignedEmployee',
+    header: 'Assigned to',
+    accessorFn: (order) => order.assignedEmployee?.name ?? '',
+    meta: {
+      headerFilter: {
+        type: 'singleSelect',
+        value: filter.value,
+        options: filter.options,
+        onChange: filter.onChange,
+      },
+    },
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap">{row.original.assignedEmployee?.name ?? '—'}</span>
+    ),
+  };
+}

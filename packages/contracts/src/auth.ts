@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { ORDER_SCOPES } from '@crm/domain';
 import {
   id,
   idParams,
+  named,
   page,
   pageQuery,
   permission,
@@ -19,7 +21,11 @@ const code = z.string().trim().min(6).max(20).describe('6-digit app code, or a r
 export const sessionSchema = z.object({
   user: z.object({ id, email: z.string(), displayName: z.string() }),
   roles: z.array(z.string()),
-  permissions: z.array(permission),
+  permissions: z.array(permission).describe('After the user’s own settings are applied'),
+  agentId: id.nullable().describe('The agent this login belongs to'),
+  orderScope: z
+    .enum(ORDER_SCOPES)
+    .describe('all: every order. assigned: orders assigned to the user. own: the agent’s orders'),
   next: z
     .enum(['two_factor', 'change_password', 'set_up_two_factor'])
     .nullable()
@@ -115,6 +121,17 @@ export const auth = {
   }),
 };
 
+const orderScope = z.enum(ORDER_SCOPES);
+const accessSchema = z
+  .object({
+    orderScope: orderScope.nullable(),
+    canViewCommission: z.boolean().nullable(),
+    canChangeStatus: z.boolean().nullable(),
+    canExport: z.boolean().nullable(),
+  })
+  .describe(
+    'The user’s own settings; null keeps what the roles give. A setting can take a permission away but never adds one.',
+  );
 const userSchema = z.object({
   id,
   version,
@@ -122,9 +139,12 @@ const userSchema = z.object({
   displayName: z.string(),
   active: z.boolean(),
   roles: z.array(z.string()),
+  agent: named.nullable().describe('The agent this login belongs to'),
+  access: accessSchema,
   twoFactorEnabled: z.boolean(),
   createdAt: timestamp,
 });
+const agentLink = id.nullable().describe('Agent from GET /agents; one login per agent');
 const temporaryPassword = z.string().describe('Shown only once. The user must change it.');
 const roleCodes = z.array(z.string().max(100)).min(1).describe('Role codes from GET /roles');
 
@@ -144,7 +164,13 @@ export const users = {
     tag: 'users',
     summary: 'Create a user',
     permission: 'users.manage',
-    body: z.object({ email: z.email().max(191), displayName: text(191), roles: roleCodes }),
+    body: z.object({
+      email: z.email().max(191),
+      displayName: text(191),
+      roles: roleCodes,
+      agentId: agentLink.optional(),
+      access: accessSchema.partial().optional(),
+    }),
     status: 201,
     response: z.object({ user: userSchema, temporaryPassword }),
     errors: ['already_exists', 'invalid_reference'],
@@ -156,17 +182,25 @@ export const users = {
     method: 'PATCH',
     path: '/users/:id',
     tag: 'users',
-    summary: 'Change a user’s name, roles or active state',
+    summary: 'Change a user’s name, roles, agent, access or active state',
     notes: [
-      'Deactivating a user or changing roles ends their sessions.',
-      'You cannot deactivate yourself or change your own roles.',
+      'Deactivating a user, or changing roles, agent or access, ends their sessions.',
+      'You cannot deactivate yourself or change your own roles, agent or access.',
     ],
     permission: 'users.manage',
     params: idParams,
     ifMatch: true,
-    body: z.object({ displayName: text(191), roles: roleCodes, active: z.boolean() }).partial(),
+    body: z
+      .object({
+        displayName: text(191),
+        roles: roleCodes,
+        active: z.boolean(),
+        agentId: agentLink,
+        access: accessSchema.partial(),
+      })
+      .partial(),
     response: userSchema,
-    errors: ['not_found', 'invalid_reference'],
+    errors: ['not_found', 'invalid_reference', 'already_exists'],
   }),
   resetAccess: endpoint({
     method: 'POST',
@@ -178,6 +212,15 @@ export const users = {
     params: idParams,
     response: z.object({ temporaryPassword }),
     errors: ['not_found'],
+  }),
+  assignable: endpoint({
+    method: 'GET',
+    path: '/users/assignable',
+    tag: 'users',
+    summary: 'List the people an order can be assigned to',
+    notes: ['Active users who can see assigned orders, sorted by name. Only names are returned.'],
+    permission: 'orders.assign',
+    response: z.object({ items: z.array(z.object({ id, name: z.string() })) }),
   }),
   roles: endpoint({
     method: 'GET',
@@ -191,6 +234,8 @@ export const users = {
           code: z.string(),
           name: z.string(),
           requiresTwoFactor: z.boolean(),
+          orderScope,
+          showsCommission: z.boolean(),
           permissions: z.array(z.string()),
         }),
       ),

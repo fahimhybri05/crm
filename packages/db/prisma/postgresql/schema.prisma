@@ -44,6 +44,15 @@ enum AgentLedgerKind {
   @@map("agent_ledger_kind")
 }
 
+/// Which orders a user sees: every order, orders assigned to them, or their linked agent's orders.
+enum OrderScope {
+  all
+  assigned
+  own
+
+  @@map("order_scope")
+}
+
 enum AccountType {
   wireline
   business
@@ -150,14 +159,40 @@ model User {
   recoveryCodes      RecoveryCode[]
   notes              Note[]
 
+  /// The agent this login belongs to. Its orders are the user's own.
+  agentId        String?     @unique @map("agent_id") @db.Uuid
+  agent          Agent?      @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  access         UserAccess?
+  assignedOrders Order[]     @relation("AssignedEmployee")
+
   @@map("users")
 }
 
+/// A user's own access settings. A null value keeps what the user's roles give.
+model UserAccess {
+  id                String      @id @default(uuid(7)) @db.Uuid
+  userId            String      @unique @map("user_id") @db.Uuid
+  user              User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orderScope        OrderScope? @map("order_scope")
+  canViewCommission Boolean?    @map("can_view_commission")
+  canChangeStatus   Boolean?    @map("can_change_status")
+  canExport         Boolean?    @map("can_export")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdById       String      @map("created_by") @db.Uuid
+  version           Int         @default(1)
+
+  @@map("user_access")
+}
+
 model Role {
-  id                String  @id @default(uuid(7)) @db.Uuid
-  code              String  @unique
+  id                String     @id @default(uuid(7)) @db.Uuid
+  code              String     @unique
   name              String
-  requiresTwoFactor Boolean @default(false) @map("requires_two_factor")
+  requiresTwoFactor Boolean    @default(false) @map("requires_two_factor")
+  orderScope        OrderScope @default(all) @map("order_scope")
+  showsCommission   Boolean    @default(true) @map("shows_commission")
 
   permissions RolePermission[]
   users       UserRole[]
@@ -216,6 +251,7 @@ model Agent {
   orders      Order[]
   rates       AgentRate[]
   ledger      AgentLedgerEntry[]
+  user        User?
   createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt   DateTime?          @map("deleted_at") @db.Timestamptz(3)
@@ -353,38 +389,40 @@ model Account {
 }
 
 model Order {
-  id               String           @id @default(uuid(7)) @db.Uuid
-  customerId       String           @map("customer_id") @db.Uuid
-  customer         Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  serviceAddressId String?          @map("service_address_id") @db.Uuid
-  serviceAddress   Address?         @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict)
-  accountId        String?          @map("account_id") @db.Uuid
-  account          Account?         @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  agentId          String           @map("agent_id") @db.Uuid
-  agent            Agent            @relation(fields: [agentId], references: [id], onDelete: Restrict)
-  sourceId         String           @map("source_id") @db.Uuid
-  source           LeadSource       @relation(fields: [sourceId], references: [id], onDelete: Restrict)
-  relatedOrderId   String?          @map("related_order_id") @db.Uuid
-  relatedOrder     Order?           @relation("OrderLinks", fields: [relatedOrderId], references: [id], onDelete: Restrict)
-  relatedOrders    Order[]          @relation("OrderLinks")
-  linkType         OrderLink?       @map("link_type")
-  importRowId      String?          @map("import_row_id") @db.Uuid
-  importRow        ImportRow?       @relation(fields: [importRowId], references: [id], onDelete: Restrict)
-  provider         String           @default("rogers")
-  orderNumber      String?          @map("order_number")
-  saleDate         DateTime         @map("sale_date") @db.Date
-  installDate      DateTime?        @map("install_date") @db.Date
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  customerId         String           @map("customer_id") @db.Uuid
+  customer           Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  serviceAddressId   String?          @map("service_address_id") @db.Uuid
+  serviceAddress     Address?         @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict)
+  accountId          String?          @map("account_id") @db.Uuid
+  account            Account?         @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  agentId            String           @map("agent_id") @db.Uuid
+  agent              Agent            @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  sourceId           String           @map("source_id") @db.Uuid
+  source             LeadSource       @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  relatedOrderId     String?          @map("related_order_id") @db.Uuid
+  relatedOrder       Order?           @relation("OrderLinks", fields: [relatedOrderId], references: [id], onDelete: Restrict)
+  relatedOrders      Order[]          @relation("OrderLinks")
+  linkType           OrderLink?       @map("link_type")
+  importRowId        String?          @map("import_row_id") @db.Uuid
+  importRow          ImportRow?       @relation(fields: [importRowId], references: [id], onDelete: Restrict)
+  provider           String           @default("rogers")
+  orderNumber        String?          @map("order_number")
+  saleDate           DateTime         @map("sale_date") @db.Date
+  installDate        DateTime?        @map("install_date") @db.Date
   /// Projection of the latest service event.
-  serviceStatus    ServiceStatus    @default(draft) @map("service_status")
+  serviceStatus      ServiceStatus    @default(draft) @map("service_status")
   /// Projection of the latest payout event.
-  commissionStatus CommissionStatus @default(not_due) @map("commission_status")
-  isRenewal        Boolean          @default(false) @map("is_renewal")
-  refFlag          Boolean?         @map("ref_flag")
-  attributionRule  AttributionRule  @map("attribution_rule")
-  portalLogin      String?          @map("portal_login")
-  notes            Note[]
+  commissionStatus   CommissionStatus @default(not_due) @map("commission_status")
+  isRenewal          Boolean          @default(false) @map("is_renewal")
+  refFlag            Boolean?         @map("ref_flag")
+  attributionRule    AttributionRule  @map("attribution_rule")
+  portalLogin        String?          @map("portal_login")
+  assignedEmployeeId String?          @map("assigned_employee_id") @db.Uuid
+  assignedEmployee   User?            @relation("AssignedEmployee", fields: [assignedEmployeeId], references: [id], onDelete: Restrict)
+  notes              Note[]
   /// Lower-case text for the search box: name, account and order number.
-  searchText       String           @default("") @map("search_text") @db.VarChar(700)
+  searchText         String           @default("") @map("search_text") @db.VarChar(700)
 
   lines         OrderLine[]
   serviceEvents ServiceEvent[]
@@ -404,6 +442,7 @@ model Order {
   @@index([sourceId])
   @@index([relatedOrderId])
   @@index([importRowId])
+  @@index([assignedEmployeeId])
   @@index([saleDate])
   @@index([provider, orderNumber])
   @@index([serviceStatus, installDate])

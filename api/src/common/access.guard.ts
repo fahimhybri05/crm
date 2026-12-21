@@ -37,6 +37,8 @@ export class AccessGuard implements CanActivate {
     request.actor = {
       userId: session.user.id,
       permissions: new Set(session.permissions),
+      agentId: session.agentId,
+      scope: session.scope,
       ip: request.ip,
     };
     if (endpoint.access === 'partial') return true;

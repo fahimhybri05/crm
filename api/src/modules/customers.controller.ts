@@ -8,6 +8,7 @@ import { audit, changes } from '../common/audit.js';
 import { customerName, maskEmail, maskPhone } from '../common/format.js';
 import { afterId, toPage } from '../common/paging.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
+import { scopedCustomers, scopedOrders } from '../common/scope.js';
 import { PRISMA } from '../common/tokens.js';
 import { buildSearchText, orderInclude, summarizeOrder } from '../orders/order-view.js';
 import { toPhone } from '../orders/order-writer.js';
@@ -15,11 +16,14 @@ import { toPhone } from '../orders/order-writer.js';
 const { customers } = api;
 type CustomerView = ResponseOf<typeof customers.update>;
 
-const include = {
-  _count: { select: { orders: { where: { deletedAt: null } } } },
-} satisfies Prisma.CustomerInclude;
+/** Counts only the orders the actor may see, so the count reveals nothing else. */
+const includeFor = (actor: Actor) =>
+  ({
+    _count: { select: { orders: { where: { AND: [scopedOrders(actor), { deletedAt: null }] } } } },
+  }) satisfies Prisma.CustomerInclude;
+type CustomerRow = Prisma.CustomerGetPayload<{ include: ReturnType<typeof includeFor> }>;
 
-const view = (customer: Prisma.CustomerGetPayload<{ include: typeof include }>): CustomerView => ({
+const view = (customer: CustomerRow): CustomerView => ({
   ...customer,
   name: customerName(customer),
   phone: maskPhone(customer.phone),
@@ -34,23 +38,34 @@ export class CustomersController {
   @Route(customers.list)
   async list(
     @Input() { query }: RequestOf<typeof customers.list>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof customers.list>> {
     const phone = query.phone ? normalizePhone(query.phone) : null;
     if (phone && !phone.ok) throw invalid('phone', 'The phone number is not valid');
     const rows = await this.prisma.customer.findMany({
       where: {
-        deletedAt: null,
-        ...afterId(query.cursor),
-        ...(phone?.ok && { phone: phone.value }),
-        ...(query.search && {
-          orders: {
-            some: { deletedAt: null, searchText: { contains: query.search.toLowerCase() } },
+        AND: [
+          scopedCustomers(actor),
+          {
+            deletedAt: null,
+            ...afterId(query.cursor),
+            ...(phone?.ok && { phone: phone.value }),
+            ...(query.search && {
+              orders: {
+                some: {
+                  AND: [
+                    scopedOrders(actor),
+                    { deletedAt: null, searchText: { contains: query.search.toLowerCase() } },
+                  ],
+                },
+              },
+            }),
           },
-        }),
+        ],
       },
       orderBy: { id: 'desc' },
       take: query.limit + 1,
-      include,
+      include: includeFor(actor),
     });
     return toPage(rows, query.limit, view);
   }
@@ -58,13 +73,14 @@ export class CustomersController {
   @Route(customers.get)
   async get(
     @Input() { params }: RequestOf<typeof customers.get>,
+    @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof customers.get>> {
     const customer = await this.prisma.customer.findFirst({
-      where: { id: params.id, deletedAt: null },
+      where: { AND: [scopedCustomers(actor), { id: params.id, deletedAt: null }] },
       include: {
-        ...include,
+        ...includeFor(actor),
         orders: {
-          where: { deletedAt: null },
+          where: { AND: [scopedOrders(actor), { deletedAt: null }] },
           orderBy: [{ saleDate: 'desc' }, { id: 'desc' }],
           include: orderInclude,
         },
@@ -81,7 +97,7 @@ export class CustomersController {
   ): Promise<ResponseOf<typeof customers.reveal>> {
     return this.prisma.$transaction(async (tx) => {
       const customer = await tx.customer.findFirst({
-        where: { id: params.id, deletedAt: null },
+        where: { AND: [scopedCustomers(actor), { id: params.id, deletedAt: null }] },
         include: { addresses: { where: { deletedAt: null }, orderBy: { id: 'desc' } } },
       });
       if (!customer) throw new ApiError('not_found');
@@ -100,7 +116,9 @@ export class CustomersController {
     @CurrentActor() actor: Actor,
   ): Promise<CustomerView> {
     return this.prisma.$transaction(async (tx) => {
-      const customer = await tx.customer.findFirst({ where: { id: params.id, deletedAt: null } });
+      const customer = await tx.customer.findFirst({
+        where: { AND: [scopedCustomers(actor), { id: params.id, deletedAt: null }] },
+      });
       if (!customer) throw new ApiError('not_found');
       const wrongField =
         customer.type === 'person' ? body.legalName : (body.firstName ?? body.lastName);
@@ -118,7 +136,7 @@ export class CustomersController {
       const updated = await tx.customer.findUniqueOrThrow({
         where: { id: customer.id },
         include: {
-          ...include,
+          ...includeFor(actor),
           orders: {
             select: { id: true, orderNumber: true, account: { select: { number: true } } },
           },

@@ -261,7 +261,17 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function Navigation({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
-  const { can } = useSession();
+  const { can, agentId } = useSession();
+  // An agent's login has no list of agents, only its own statement.
+  const ownPay: Item | null =
+    agentId && can('commission.view_own') && !can('payouts.view')
+      ? {
+          href: `/agent-pay/${agentId}`,
+          label: 'My pay',
+          icon: HandCoins,
+          permission: 'commission.view_own',
+        }
+      : null;
   const summary = useApi(
     api.exceptions.summary,
     {},
@@ -276,7 +286,10 @@ function Navigation({ collapsed, onNavigate }: { collapsed: boolean; onNavigate:
       className={cn('grid gap-4 py-2 pb-4', collapsed ? 'md:px-2 px-3' : 'px-3')}
     >
       {GROUPS.map((group, index) => {
-        const items = group.items.filter((item) => can(item.permission));
+        const items = [
+          ...group.items.filter((item) => can(item.permission)),
+          ...(index === 0 && ownPay ? [ownPay] : []),
+        ];
         return (
           items.length > 0 && (
             <div key={group.title} className={cn('grid gap-1', index > 0 && 'border-t pt-3.5')}>

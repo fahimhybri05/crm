@@ -1,5 +1,5 @@
 import type { api, RequestOf } from '@crm/contracts';
-import type { Prisma, PrismaClient } from '@crm/db';
+import { SYSTEM_USER_ID, type Prisma, type PrismaClient } from '@crm/db';
 import {
   commissionAfterService,
   isWirelineOrderNumber,
@@ -19,6 +19,8 @@ import { ApiError, invalid } from '../common/api-error.js';
 import { audit, changes } from '../common/audit.js';
 import { toDate, toIsoDate } from '../common/format.js';
 import { PolicyService, type Today } from '../common/policy.service.js';
+import { scopedCustomers, scopedOrders } from '../common/scope.js';
+import { accessInclude, accessOf, takesOrders } from '../common/user-access.js';
 import { PRISMA } from '../common/tokens.js';
 import { claimAccount } from './accounts.js';
 import { buildSearchText, type OrderDetail } from './order-view.js';
@@ -79,7 +81,8 @@ export class OrderWriter {
     return this.once(
       async () => {
         const event = await this.prisma.serviceEvent.findUnique({ where: { idempotencyKey } });
-        return event && this.reader.get(event.orderId);
+        // The key belongs to this user, so the replay shows what the first call showed.
+        return event && this.reader.get(event.orderId, {});
       },
       () => this.createOrder(input, actor, idempotencyKey),
     );
@@ -89,7 +92,13 @@ export class OrderWriter {
     return this.change(async (tx, { policy, today }) => {
       const createdById = actor.userId;
       const { config } = policy;
-      await this.checkReferences(tx, input);
+      const agentId = creditedAgent(input.agentId, actor);
+      const assignedEmployeeId = input.assignedEmployeeId
+        ? await this.assignable(tx, input.assignedEmployeeId, actor)
+        : actor.scope.kind === 'assigned'
+          ? actor.userId
+          : null;
+      await this.checkReferences(tx, { ...input, agentId }, actor);
       const customer = await this.resolveCustomer(tx, input, actor);
       if (input.status === 'booked') this.requireContact(customer, config);
       const account = input.accountNumber
@@ -112,8 +121,9 @@ export class OrderWriter {
           customerId: customer.id,
           serviceAddressId: address?.id ?? null,
           accountId: account?.id ?? null,
-          agentId: input.agentId,
+          agentId,
           sourceId: input.sourceId,
+          assignedEmployeeId,
           relatedOrderId: input.relatedOrderId ?? null,
           linkType: input.linkType ?? null,
           isRenewal: input.linkType === 'renewal',
@@ -162,12 +172,25 @@ export class OrderWriter {
   update(id: string, input: UpdateInput, version: number, actor: Actor): Promise<OrderDetail> {
     return this.change(async (tx, { policy, today }) => {
       const order = await tx.order.findFirst({
-        where: { id, deletedAt: null },
+        where: { AND: [scopedOrders(actor), { id, deletedAt: null }] },
         include: { customer: true, account: true },
       });
       if (!order) throw new ApiError('not_found');
       if (order.version !== version) throw new ApiError('version_conflict');
-      await this.checkReferences(tx, input);
+      // Confirming the agent settles a credit question, which only an admin decides.
+      const decidesCredit =
+        input.confirmAgent === true || (input.agentId && input.agentId !== order.agentId);
+      if (decidesCredit && !can(actor, 'orders.reassign_agent')) {
+        throw new ApiError('forbidden', 'This needs the permission "orders.reassign_agent".');
+      }
+      const reassigns =
+        input.assignedEmployeeId !== undefined &&
+        input.assignedEmployeeId !== order.assignedEmployeeId;
+      if (reassigns && input.assignedEmployeeId === null) requireAssign(actor);
+      if (reassigns && input.assignedEmployeeId) {
+        await this.assignable(tx, input.assignedEmployeeId, actor);
+      }
+      await this.checkReferences(tx, input, actor);
 
       const saleDate = input.saleDate ?? toIsoDate(order.saleDate);
       const installDate =
@@ -219,6 +242,9 @@ export class OrderWriter {
         orderNumber,
         sourceId: input.sourceId ?? order.sourceId,
         agentId: input.agentId ?? order.agentId,
+        assignedEmployeeId: reassigns
+          ? (input.assignedEmployeeId ?? null)
+          : order.assignedEmployeeId,
         attributionRule:
           input.agentId || input.confirmAgent ? ('manual' as const) : order.attributionRule,
         isRenewal: input.isRenewal ?? order.isRenewal,
@@ -251,12 +277,12 @@ export class OrderWriter {
         if (event.orderId !== id || event.toStatus !== input.to) {
           throw new ApiError('idempotency_key_reused');
         }
-        return this.reader.get(id);
+        return this.reader.get(id, scopedOrders(actor));
       },
       () =>
         this.change(async (tx, { policy, today }) => {
           const order = await tx.order.findFirst({
-            where: { id, deletedAt: null },
+            where: { AND: [scopedOrders(actor), { id, deletedAt: null }] },
             include: { customer: true },
           });
           if (!order) throw new ApiError('not_found');
@@ -318,11 +344,13 @@ export class OrderWriter {
         if (event.orderId !== id || event.toStatus !== input.to || amount !== input.amountCents) {
           throw new ApiError('idempotency_key_reused');
         }
-        return this.reader.get(id);
+        return this.reader.get(id, scopedOrders(actor));
       },
       () =>
         this.change(async (tx, { policy, today }) => {
-          const order = await tx.order.findFirst({ where: { id, deletedAt: null } });
+          const order = await tx.order.findFirst({
+            where: { AND: [scopedOrders(actor), { id, deletedAt: null }] },
+          });
           if (!order) throw new ApiError('not_found');
           const { forced } = accept(
             transitionCommission(order.commissionStatus, input.to, this.override(input, actor)),
@@ -354,7 +382,7 @@ export class OrderWriter {
   async addNote(orderId: string, body: string, actor: Actor): Promise<{ id: string }> {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
-        where: { id: orderId, deletedAt: null },
+        where: { AND: [scopedOrders(actor), { id: orderId, deletedAt: null }] },
         select: { id: true },
       });
       if (!order) throw new ApiError('not_found');
@@ -383,7 +411,8 @@ export class OrderWriter {
   ): Promise<OrderDetail> {
     return this.prisma.$transaction(async (tx) => {
       const id = await work(tx, await this.policies.current(tx));
-      return this.reader.get(id, tx);
+      // The change was allowed, so its result is shown even if it moved the order out of scope.
+      return this.reader.get(id, {}, tx);
     });
   }
 
@@ -428,7 +457,7 @@ export class OrderWriter {
   private async resolveCustomer(tx: Prisma.TransactionClient, input: CreateInput, actor: Actor) {
     if (input.customerId) {
       const customer = await tx.customer.findFirst({
-        where: { id: input.customerId, deletedAt: null },
+        where: { AND: [scopedCustomers(actor), { id: input.customerId, deletedAt: null }] },
       });
       if (!customer) throw new ApiError('invalid_reference', 'The customer does not exist.');
       return customer;
@@ -456,6 +485,7 @@ export class OrderWriter {
       relatedOrderId?: string | null | undefined;
       lines?: { productId: string }[];
     },
+    actor: Actor,
   ): Promise<void> {
     const usable = { active: true, deletedAt: null };
     const require = (found: unknown, name: string) => {
@@ -469,7 +499,7 @@ export class OrderWriter {
       require(await tx.leadSource.findFirst({ where }), 'lead source');
     }
     if (input.relatedOrderId) {
-      const where = { id: input.relatedOrderId, deletedAt: null };
+      const where = { AND: [scopedOrders(actor), { id: input.relatedOrderId, deletedAt: null }] };
       require(await tx.order.findFirst({ where, select: { id: true } }), 'related order');
     }
     if (input.lines) {
@@ -477,6 +507,23 @@ export class OrderWriter {
       const count = await tx.product.count({ where: { id: { in: ids }, ...usable } });
       require(count === ids.length, 'product');
     }
+  }
+
+  /** Checks that the actor may assign orders and that the user can take them. */
+  private async assignable(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    actor: Actor,
+  ): Promise<string> {
+    requireAssign(actor);
+    const user = await tx.user.findFirst({
+      where: { id: userId, active: true, deletedAt: null, NOT: { id: SYSTEM_USER_ID } },
+      include: accessInclude,
+    });
+    if (!user || !takesOrders(accessOf(user))) {
+      throw new ApiError('invalid_reference', 'The user does not exist or cannot take orders.');
+    }
+    return user.id;
   }
 
   private async flagSharedAccount(
@@ -505,3 +552,23 @@ const addressData = (
     .filter(Boolean)
     .join(', '),
 });
+
+function requireAssign(actor: Actor): void {
+  if (!can(actor, 'orders.assign')) {
+    throw new ApiError('forbidden', 'This needs the permission "orders.assign".');
+  }
+}
+
+/** An agent login always sells as its own agent; everyone else names the agent. */
+function creditedAgent(requested: string | undefined, actor: Actor): string {
+  const { scope } = actor;
+  if (scope.kind === 'own') {
+    if (!scope.agentId) throw new ApiError('forbidden', 'Your login is not linked to an agent.');
+    if (requested && requested !== scope.agentId) {
+      throw new ApiError('forbidden', 'You can create orders only for your own agent.');
+    }
+    return scope.agentId;
+  }
+  if (!requested) throw invalid('agentId', 'Choose the agent');
+  return requested;
+}
