@@ -1,7 +1,7 @@
 'use client';
 
 import { api, type ResponseOf } from '@crm/contracts';
-import { Link2, Pencil } from 'lucide-react';
+import { FileText, Link2, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import { useAction, useApi } from '@/lib/api';
 import { formatDate, formatMoney, formatTime, humanize } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { SettleButton } from './exceptions';
+import { DeleteOrder } from './deleted-orders';
 import { EditOrderDialog, PayoutDialog, TransitionDialog } from './order-dialogs';
 
 export type Order = ResponseOf<typeof api.orders.get>;
@@ -41,12 +42,15 @@ function OrderView({ order }: { order: Order }) {
       about={order.accountNumber ?? 'No account number'}
       back={{ href: '/orders', label: 'Orders' }}
       actions={
-        can('orders.edit') && (
-          <Button onClick={() => setDialog('edit')}>
-            <Pencil aria-hidden />
-            Edit details
-          </Button>
-        )
+        <div className="flex gap-2">
+          {can('orders.edit') && (
+            <Button onClick={() => setDialog('edit')}>
+              <Pencil aria-hidden />
+              Edit details
+            </Button>
+          )}
+          {can('orders.delete') && <DeleteOrder order={order} />}
+        </div>
       }
     >
       <section
@@ -74,6 +78,23 @@ function OrderView({ order }: { order: Order }) {
         {order.isRenewal && <Tag>Renewal</Tag>}
       </section>
       {order.openExceptions > 0 && can('exceptions.view') && <OrderExceptions order={order} />}
+      {order.files.length > 0 && can('files.download') && (
+        <section aria-label="Agreements" className="flex flex-wrap items-center gap-3 text-sm">
+          <FileText className="size-4 text-muted" aria-hidden />
+          {order.files.map((file, index) => (
+            <a
+              key={file.id}
+              href={`/api/v1/files/${file.id}`}
+              target="_blank"
+              rel="noopener"
+              className="font-medium text-primary hover:underline"
+            >
+              {order.files.length > 1 ? `Agreement ${index + 1}` : 'Signed agreement'} (uploaded{' '}
+              {formatTime(file.uploadedAt)})
+            </a>
+          ))}
+        </section>
+      )}
       <div className="grid items-start gap-5 lg:grid-cols-[1fr_1.35fr]">
         <div className="grid gap-5">
           <Panel title="Sale">

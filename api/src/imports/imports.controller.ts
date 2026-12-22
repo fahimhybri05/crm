@@ -31,6 +31,7 @@ const { imports } = api;
 const INSERT_CHUNK = 500;
 const ROLLBACK_MS = 7 * 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 120_000;
+const MAX_CSV_BYTES = 10 * 1024 * 1024;
 
 @Controller()
 export class ImportsController {
@@ -44,6 +45,7 @@ export class ImportsController {
     @Input() { file }: { file: UploadedFile },
     @CurrentActor() actor: Actor,
   ): Promise<ImportView> {
+    if (file.content.length > MAX_CSV_BYTES) throw new ApiError('file_too_large');
     const { headers, rows } = readCsv(file.content);
     const mapping = detectMapping(headers);
     const createdById = actor.userId;

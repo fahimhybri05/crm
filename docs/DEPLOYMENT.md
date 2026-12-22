@@ -20,8 +20,9 @@ Commands use these example values. Replace them.
 | `crm-admin` | 3000, local only | The admin panel |
 | Nginx | 80 and 443 | HTTPS; sends `/api/` to the API and the rest to the admin |
 | PostgreSQL 16+ or MySQL 8.4 | 5432 or 3306 | All data, sessions and import files |
+| `storage/files` | none | Uploaded agreement PDFs (`FILE_STORAGE_DIR`), readable only by `crm` |
 
-Redis, Meilisearch and file storage are not used yet ([ADR 0003](adr/0003-database-backed-services.md)). Run **one** API process: rate limits are counted in its memory. A second worker is safe.
+Redis, Meilisearch and S3 storage are not used yet ([ADR 0003](adr/0003-database-backed-services.md)). Run **one** API process: rate limits are counted in its memory. A second worker is safe.
 
 A server with 2 CPU cores, 4 GB of memory and 20 GB of disk is a sensible start.
 
@@ -31,10 +32,11 @@ Ubuntu or Debian, as an administrator:
 
 ```bash
 sudo apt update
-sudo apt install -y nginx certbot python3-certbot-nginx rsync nodejs npm
+sudo apt install -y nginx certbot python3-certbot-nginx rsync nodejs npm poppler-utils ocrmypdf tesseract-ocr-eng
 sudo npm install -g pnpm@12.28.0
 sudo useradd --system --create-home --home-dir /var/lib/crm --shell /bin/bash crm
 sudo install -d -o crm -g crm /srv/crm
+sudo install -d -o crm -g crm -m 700 /srv/crm/storage /srv/crm/storage/files
 sudo install -d -o crm -g crm -m 700 /var/backups/crm
 ```
 
@@ -95,7 +97,7 @@ From your computer, in the project folder:
 ```bash
 rsync -a --delete \
   --exclude node_modules --exclude .next --exclude dist --exclude .turbo \
-  --exclude .env --exclude resources --exclude test-results \
+  --exclude .env --exclude resources --exclude storage --exclude test-results \
   ./ you@crm.example.com:/tmp/crm-release/
 ```
 
@@ -104,10 +106,11 @@ On the server:
 ```bash
 sudo rsync -a --delete --chown=crm:crm \
   --exclude node_modules --exclude .next --exclude dist --exclude .turbo --exclude .env \
+  --exclude storage \
   /tmp/crm-release/ /srv/crm/
 ```
 
-`resources/` holds customer data and stays off the server. Import those files through the admin panel.
+`resources/` holds customer data and stays off the server. Import those files through the admin panel. Keep `--exclude storage`: without it, `--delete` removes every uploaded agreement.
 
 ## 4. Settings
 
@@ -128,6 +131,8 @@ nano .env
 | `BUSINESS_TIMEZONE` | The time zone of the business, such as `America/Vancouver` |
 | `TRUST_PROXY` | `true`, because Nginx is in front, on the same machine. Without it, all users share one rate limit |
 | `METRICS_TOKEN` | Optional. At least 16 random characters |
+| `FILE_STORAGE_DIR` | `/srv/crm/storage/files`. Uploaded agreements; never inside a folder Nginx serves. `crm-api.service` may write only below `/srv/crm/storage` |
+| `OCRMYPDF_PATH` | Leave unset to use `ocrmypdf`. The worker uses it to read scanned agreements, up to a minute each; without it, scans are entered by hand from the preview |
 
 `.env.example` describes every other setting. The API stops at once with a clear message if a setting is missing or wrong.
 
@@ -203,7 +208,7 @@ sudo ls -l /var/backups/crm
 journalctl -u crm-backup -n 20
 ```
 
-The timer runs every day at 08:00 UTC. By hand: `pnpm db:backup <folder>`.
+The timer runs every day at 08:00 UTC. By hand: `pnpm db:backup <folder>`. Each run also copies new uploaded agreements to `<folder>/files`; a restore needs both the dump and that folder, put back as `FILE_STORAGE_DIR`. For the timer, set `FILE_STORAGE_DIR` in `/etc/crm-backup.env` too if it is not the default.
 
 **Copy the files to another place every day**, encrypted, for example with `restic` or `rclone crypt`. A backup on the same disk does not survive a lost disk. Keep `.env` in a password manager as well.
 
@@ -237,7 +242,7 @@ Read `CHANGELOG.md` first. The CRM is unavailable for a few minutes while it bui
 
 1. `sudo systemctl start crm-backup`, then check that the new file exists.
 2. `sudo systemctl stop crm-admin crm-worker crm-api`
-3. `sudo rsync -a --delete /srv/crm/ /srv/crm-previous/`
+3. `sudo rsync -a --delete --exclude storage /srv/crm/ /srv/crm-previous/`
 4. Copy the new code (step 3), then install and build (step 5).
 5. Compare `.env.example` with `.env` and add new settings.
 6. Run `pnpm db:deploy` as the owner, then `pnpm db:seed`. `CHANGELOG.md` names each new migration under "Upgrade".
@@ -250,7 +255,7 @@ Migrations stay compatible with the release before them, so going back one relea
 
 ```bash
 sudo systemctl stop crm-admin crm-worker crm-api
-sudo rsync -a --delete /srv/crm-previous/ /srv/crm/
+sudo rsync -a --delete --exclude storage /srv/crm-previous/ /srv/crm/
 sudo systemctl start crm-api crm-worker crm-admin
 ```
 

@@ -17,6 +17,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+# Uploaded agreements (FILE_STORAGE_DIR).
+ReadWritePaths=/srv/crm/storage
 
 [Install]
 WantedBy=multi-user.target

@@ -1,6 +1,9 @@
 import 'reflect-metadata';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   api,
@@ -86,18 +89,25 @@ export class Client {
   }
 
   upload(csv: string | Buffer, fileName = 'orders.csv') {
+    return this.sendFile('/imports', csv, fileName, 'text/csv') as Promise<
+      Reply<ResponseOf<typeof api.imports.upload>>
+    >;
+  }
+
+  /** Sends one file as multipart/form-data, as the admin's upload forms do. */
+  sendFile(url: string, content: string | Buffer, fileName: string, type: string) {
     const boundary = 'crm-test-boundary';
-    const head = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: text/csv\r\n\r\n`;
+    const head = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: ${type}\r\n\r\n`;
     return this.raw({
       method: 'POST',
-      url: '/imports',
+      url,
       headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
       body: Buffer.concat([
         Buffer.from(head),
-        Buffer.from(csv),
+        Buffer.from(content),
         Buffer.from(`\r\n--${boundary}--\r\n`),
       ]),
-    }) as Promise<Reply<ResponseOf<typeof api.imports.upload>>>;
+    });
   }
 }
 
@@ -127,6 +137,7 @@ export interface World {
 
 export async function startWorld(provider: DatabaseProvider): Promise<World> {
   const server = await startServer(provider);
+  const storageDir = mkdtempSync(join(tmpdir(), 'crm-files-'));
   execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
     cwd: fileURLToPath(new URL('../../packages/db', import.meta.url)),
     env: { ...process.env, DATABASE_URL: server.url },
@@ -140,6 +151,10 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
       APP_SECRET: 'test-secret-test-secret-test-secret',
       ADMIN_ORIGIN: `${ORIGIN},${SECOND_ORIGIN}`,
       METRICS_TOKEN: 'metrics-token-for-tests',
+      FILE_STORAGE_DIR: storageDir,
+      AGREEMENT_BATCH_LIMIT: '3',
+      // Tests never depend on OCR being installed; the parser has its own tests.
+      OCRMYPDF_PATH: 'crm-test-no-ocrmypdf',
     }),
   );
   const { prisma } = app;
@@ -180,6 +195,7 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
     stop: async () => {
       await app.close();
       await server.stop();
+      rmSync(storageDir, { recursive: true, force: true });
     },
   };
 }

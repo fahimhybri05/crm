@@ -221,6 +221,9 @@ Response shape, with example values:
 | `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
+| `files[].id` | UUID |  |
+| `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -313,6 +316,12 @@ Response shape, with example values:
   ],
   "allowedCommissionStatuses": [
     "not_due"
+  ],
+  "files": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"
@@ -511,6 +520,9 @@ Response shape, with example values:
 | `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
+| `files[].id` | UUID |  |
+| `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -631,6 +643,12 @@ Response shape, with example values:
   "allowedCommissionStatuses": [
     "not_due"
   ],
+  "files": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"
 }
@@ -742,6 +760,9 @@ Response shape, with example values:
 | `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
+| `files[].id` | UUID |  |
+| `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -839,6 +860,12 @@ Response shape, with example values:
   ],
   "allowedCommissionStatuses": [
     "not_due"
+  ],
+  "files": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"
@@ -1292,6 +1319,9 @@ Response shape, with example values:
 | `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
+| `files[].id` | UUID |  |
+| `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -1391,8 +1421,313 @@ Response shape, with example values:
   "allowedCommissionStatuses": [
     "not_due"
   ],
+  "files": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"
+}
+```
+
+## Delete an order
+
+`POST /api/v1/orders/:id/delete`
+
+**Access:** Permission `orders.delete`. Starting roles: Super Admin.
+
+- A soft delete: the order leaves every list, report and search, and can be restored.
+- Only a draft or cancelled order whose commission is not due or void can be deleted, so no money moves.
+- Open exceptions of the order are resolved. The reason is audited.
+
+### Headers
+
+- `If-Match` (required): the `version` you last read, for example `"3"`.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `reason` | string | yes | at most 500 characters |
+
+### Response 204
+
+No body.
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `order_not_deletable` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/orders/01900000-0000-7000-8000-000000000001/delete" \
+  -b cookies.txt \
+  -H 'If-Match: "1"'
+```
+
+## Restore a deleted order
+
+`POST /api/v1/orders/:id/restore`
+
+**Access:** Permission `orders.delete`. Starting roles: Super Admin.
+
+- The reconciliation rules run again, so its exceptions reopen if still true.
+- If another live order took its account meanwhile, rule R7 applies as on a save: give `duplicateReason` (needs `orders.override`) to restore it anyway.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `reason` | string | yes | at most 500 characters |
+| `duplicateReason` | string | no | at most 500 characters |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `id` | UUID |  |
+| `version` | integer | Send this value in If-Match when changing the record |
+| `saleDate` | date | Business date, YYYY-MM-DD |
+| `installDate` | date or null | Business date, YYYY-MM-DD |
+| `serviceStatus` | choice | The stage of the order's status. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `status` | object |  |
+| `status.id` | UUID |  |
+| `status.code` | string |  |
+| `status.name` | string |  |
+| `status.tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice or null | null only on orders saved before order types, until the worker infers one. One of: `residential`, `business`, `mobile`, `5g` |
+| `isRenewal` | boolean |  |
+| `provider` | string |  |
+| `orderNumber` | string or null |  |
+| `accountNumber` | string or null |  |
+| `province` | string or null |  |
+| `customer` | object |  |
+| `customer.id` | UUID |  |
+| `customer.name` | string |  |
+| `customer.type` | choice | One of: `person`, `business` |
+| `agent` | object |  |
+| `agent.id` | UUID |  |
+| `agent.code` | string |  |
+| `agent.name` | string |  |
+| `source` | object |  |
+| `source.id` | UUID |  |
+| `source.code` | string |  |
+| `source.name` | string |  |
+| `products` | list of object |  |
+| `products[].id` | UUID |  |
+| `products[].code` | string |  |
+| `products[].name` | string |  |
+| `openExceptions` | integer |  |
+| `assignedEmployee` | object or null | The employee who follows the order up |
+| `assignedEmployee.id` | UUID |  |
+| `assignedEmployee.name` | string |  |
+| `refFlag` | boolean or null |  |
+| `attributionRule` | choice | One of: `folder`, `oasys_login`, `manual` |
+| `portalLogin` | string or null |  |
+| `relatedOrderId` | UUID or null |  |
+| `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `contact` | object |  |
+| `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
+| `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
+| `address` | object or null |  |
+| `address.city` | string or null |  |
+| `address.province` | string or null |  |
+| `address.postalCode` | string or null | First three characters only |
+| `allowedServiceStatuses` | list of choice | Deprecated: use allowedStatuses. The fixed stage line only; ignores configured steps. One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses` | list of object | The statuses the order can move to, as configured |
+| `allowedStatuses[].id` | UUID |  |
+| `allowedStatuses[].code` | string |  |
+| `allowedStatuses[].name` | string |  |
+| `allowedStatuses[].tone` | choice | One of: `neutral`, `good`, `warning`, `critical` |
+| `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `allowedStatuses[].needsOverride` | boolean |  |
+| `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
+| `files[].id` | UUID |  |
+| `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `createdAt` | timestamp | UTC time, ISO 8601 |
+| `updatedAt` | timestamp | UTC time, ISO 8601 |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `duplicate_account` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/orders/01900000-0000-7000-8000-000000000001/restore" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "id": "01900000-0000-7000-8000-000000000001",
+  "version": 1,
+  "saleDate": "2027-01-04",
+  "installDate": "2027-01-04",
+  "serviceStatus": "draft",
+  "status": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text",
+    "tone": "neutral"
+  },
+  "commissionStatus": "not_due",
+  "orderType": "residential",
+  "isRenewal": true,
+  "provider": "text",
+  "orderNumber": "text",
+  "accountNumber": "text",
+  "province": "text",
+  "customer": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text",
+    "type": "person"
+  },
+  "agent": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text"
+  },
+  "source": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "code": "text",
+    "name": "text"
+  },
+  "products": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text"
+    }
+  ],
+  "openExceptions": 1,
+  "assignedEmployee": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "name": "text"
+  },
+  "refFlag": true,
+  "attributionRule": "folder",
+  "portalLogin": "text",
+  "relatedOrderId": "01900000-0000-7000-8000-000000000001",
+  "linkType": "renewal",
+  "contact": {
+    "phone": "text",
+    "email": "text"
+  },
+  "address": {
+    "city": "text",
+    "province": "text",
+    "postalCode": "text"
+  },
+  "allowedServiceStatuses": [
+    "draft"
+  ],
+  "allowedStatuses": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "code": "text",
+      "name": "text",
+      "tone": "neutral",
+      "stage": "draft",
+      "needsOverride": true
+    }
+  ],
+  "allowedCommissionStatuses": [
+    "not_due"
+  ],
+  "files": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
+  "createdAt": "2027-01-04T17:30:00.000Z",
+  "updatedAt": "2027-01-04T17:30:00.000Z"
+}
+```
+
+## List deleted orders
+
+`GET /api/v1/orders/deleted`
+
+**Access:** Permission `orders.delete`. Starting roles: Super Admin.
+
+- Most recently deleted first.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
+| `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].id` | UUID |  |
+| `items[].customerName` | string |  |
+| `items[].accountNumber` | string or null |  |
+| `items[].orderNumber` | string or null |  |
+| `items[].saleDate` | date | Business date, YYYY-MM-DD |
+| `items[].deletedAt` | timestamp | UTC time, ISO 8601 |
+| `items[].deletedBy` | object or null |  |
+| `items[].deletedBy.id` | UUID |  |
+| `items[].deletedBy.name` | string |  |
+| `items[].reason` | string or null |  |
+| `nextCursor` | string or null | null on the last page |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/orders/deleted" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "customerName": "text",
+      "accountNumber": "text",
+      "orderNumber": "text",
+      "saleDate": "2027-01-04",
+      "deletedAt": "2027-01-04T17:30:00.000Z",
+      "deletedBy": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      },
+      "reason": "text"
+    }
+  ],
+  "nextCursor": "text"
 }
 ```
 

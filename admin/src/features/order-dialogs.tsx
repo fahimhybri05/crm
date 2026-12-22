@@ -116,9 +116,11 @@ function TransitionForm({ order, onClose }: FormProps) {
         value={to ?? ''}
         onChange={(event) => setChosen(event.target.value)}
         hint={
-          stage && stage !== order.serviceStatus
-            ? `Service becomes ${serviceLabel(stage).toLowerCase()}.`
-            : undefined
+          choices.length === 0
+            ? `${order.status.name} has no next status.${canForce ? ' Allow any status to correct a mistake.' : ''}`
+            : stage && stage !== order.serviceStatus
+              ? `Service becomes ${serviceLabel(stage).toLowerCase()}.`
+              : undefined
         }
       />
       {needsInstallDate && (
@@ -135,7 +137,12 @@ function TransitionForm({ order, onClose }: FormProps) {
       <TextArea label="Reason" name="reason" required={force} hint={reasonHint(force)} />
       {canForce && <ForceField force={force} setForce={setForce} />}
       <ErrorNotice error={save.error} />
-      <Button type="submit" variant={isCancel ? 'danger' : 'primary'} pending={save.isPending}>
+      <Button
+        type="submit"
+        variant={isCancel ? 'danger' : 'primary'}
+        pending={save.isPending}
+        disabled={!to}
+      >
         {isCancel && target ? `Set to ${target.name}` : 'Update status'}
       </Button>
     </form>

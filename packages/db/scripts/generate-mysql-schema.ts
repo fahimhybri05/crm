@@ -15,6 +15,8 @@ const REPLACEMENTS: readonly (readonly [RegExp, string])[] = [
   [/@db\.Uuid/g, '@db.Char(36)'],
   [/@db\.Timestamptz\(3\)/g, '@db.DateTime(3)'],
   [/@db\.Inet/g, '@db.VarChar(45)'],
+  // MySQL TEXT holds 64 KB; a column marked this way can hold more (extracted agreement text).
+  [/@db\.Text(\s*)\/\/ mysql: LongText/g, '@db.LongText$1// mysql: LongText'],
   // MySQL refuses a CHECK on a column whose foreign key cascades updates.
   [/onDelete: Restrict/g, 'onDelete: Restrict, onUpdate: Restrict'],
   // MySQL has no partial indexes. The migration adds equivalent unique expression indexes.

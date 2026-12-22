@@ -12,6 +12,7 @@ import type { Config } from '../config.js';
 import {
   detailOrder,
   OPEN_EXCEPTION,
+  orderDetailInclude,
   orderInclude,
   summarizeOrder,
   type OrderDetail,
@@ -153,7 +154,7 @@ export class OrderReader {
   ): Promise<OrderDetail> {
     const order = await tx.order.findFirst({
       where: { AND: [scope, { id, deletedAt: null }] },
-      include: orderInclude,
+      include: orderDetailInclude,
     });
     if (!order) throw new ApiError('not_found');
     return detailOrder(order, await loadStatusBook(tx));

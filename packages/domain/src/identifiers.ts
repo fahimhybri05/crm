@@ -36,3 +36,11 @@ export function classifyAccountNumber(input: string, policy: BusinessPolicy): Id
 }
 
 export const isWirelineOrderNumber = (value: string): boolean => /^\d{13}$/.test(value);
+
+/**
+ * A wireline order number (13 digits), or a business portal number (K and 7 digits) once the
+ * business rules say such a number is an order number.
+ */
+export const isOrderNumber = (value: string, policy: BusinessPolicy): boolean =>
+  isWirelineOrderNumber(value) ||
+  (/^K\d{7}$/.test(value) && policy.businessNumberMeaning === 'order_number');

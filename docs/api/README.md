@@ -66,6 +66,9 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `commission_month_closed` | 409 | The commission month is closed. Changes go to the current open month. |
 | `commission_month_open` | 409 | Close the commission month first. |
 | `commission_month_paid` | 409 | An agent payout of this month is marked paid. Unmark it before reopening the month. |
+| `agreement_not_ready` | 409 | The uploaded agreement is not in a state that allows this action. |
+| `batch_full` | 409 | The upload batch holds as many files as allowed. Start a new batch. |
+| `order_not_deletable` | 409 | Only a draft or cancelled order with no commission owed can be deleted. Cancel it first. |
 | `import_already_uploaded` | 409 | The same file was already imported. |
 | `import_not_ready` | 409 | The import is not in a state that allows this action. |
 | `import_unconfirmed` | 409 | The import uses business meanings that are not confirmed yet. |
@@ -79,7 +82,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `invalid_reference` | 422 | A linked record does not exist or is inactive. |
 | `status_is_default` | 422 | The default status of a stage must stay active. |
 | `step_needs_override` | 422 | A step against the stage line must be marked as needing an override. |
-| `invalid_file` | 422 | The file is not a readable CSV export. |
+| `invalid_file` | 422 | The file is not of the expected type or cannot be read. |
 | `rate_limited` | 429 | There were too many requests. Wait and try again. |
 | `internal_error` | 500 | Something failed on the server. Use the request ID to find the log entry. |
 
@@ -121,6 +124,9 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/orders/install-board` | [Open orders to install in a date range, and those past due](orders.md#open-orders-to-install-in-a-date-range-and-those-past-due) | `orders.view` |
 | POST | `/orders/bulk` | [Change many orders at once](orders.md#change-many-orders-at-once) | `orders.view` |
 | POST | `/orders/:id/transitions` | [Change the order status](orders.md#change-the-order-status) | `orders.transition` |
+| POST | `/orders/:id/delete` | [Delete an order](orders.md#delete-an-order) | `orders.delete` |
+| POST | `/orders/:id/restore` | [Restore a deleted order](orders.md#restore-a-deleted-order) | `orders.delete` |
+| GET | `/orders/deleted` | [List deleted orders](orders.md#list-deleted-orders) | `orders.delete` |
 | POST | `/orders/:id/notes` | [Add a note to an order](orders.md#add-a-note-to-an-order) | `orders.view` |
 
 ### [Payouts](payouts.md)
@@ -184,6 +190,25 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | PUT | `/imports/:id/mapping` | [Set which column holds which field, then check again](imports.md#set-which-column-holds-which-field-then-check-again) | `imports.upload` |
 | POST | `/imports/:id/commit` | [Save the rows as orders](imports.md#save-the-rows-as-orders) | `imports.run` |
 | POST | `/imports/:id/rollback` | [Undo a committed import](imports.md#undo-a-committed-import) | `imports.run` |
+
+### [Agreements](agreements.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| POST | `/agreement-batches` | [Start an upload batch](agreements.md#start-an-upload-batch) | `orders.create` |
+| POST | `/agreement-batches/:id/files` | [Upload one agreement PDF](agreements.md#upload-one-agreement-pdf) | `orders.create` |
+| GET | `/agreement-items` | [List uploaded agreements](agreements.md#list-uploaded-agreements) | `orders.create` |
+| GET | `/agreement-items/counts` | [Count uploaded agreements by status](agreements.md#count-uploaded-agreements-by-status) | `orders.create` |
+| GET | `/agreement-items/:id` | [Get an uploaded agreement with what was read from it](agreements.md#get-an-uploaded-agreement-with-what-was-read-from-it) | `orders.create` |
+| POST | `/agreement-items/:id/confirm` | [Create the order from a reviewed agreement](agreements.md#create-the-order-from-a-reviewed-agreement) | `orders.create` |
+| POST | `/agreement-items/:id/skip` | [Set an uploaded agreement aside without creating an order](agreements.md#set-an-uploaded-agreement-aside-without-creating-an-order) | `orders.create` |
+| POST | `/agreement-items/:id/retry` | [Read an uploaded agreement again](agreements.md#read-an-uploaded-agreement-again) | `orders.create` |
+
+### [Files](files.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/files/:id` | [Download a stored file](files.md#download-a-stored-file) | `files.download` |
 
 ### [Reports](reports.md)
 

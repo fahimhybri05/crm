@@ -76,7 +76,11 @@ export class ContractInterceptor implements NestInterceptor {
       .handle()
       .pipe(
         map((value: unknown) =>
-          response === null ? undefined : response === 'csv' ? value : response.parse(value),
+          response === null
+            ? undefined
+            : response === 'csv' || response === 'file'
+              ? value
+              : response.parse(value),
         ),
       );
   }

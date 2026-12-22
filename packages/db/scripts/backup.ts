@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -85,3 +85,20 @@ for (const entry of readdirSync(directory)) {
   if (taken && Date.parse(taken) < oldest) rmSync(join(directory, entry));
 }
 console.info(`Backup written to ${file}`);
+
+// Uploaded files are never changed or removed, so a mirror next to the dumps stays complete:
+// each run copies only what is new. The dump and the mirror together restore the CRM.
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const setting = process.env.FILE_STORAGE_DIR || 'storage/files';
+const files = isAbsolute(setting) ? setting : resolve(root, setting);
+if (existsSync(files)) {
+  const copy = spawn('rsync', ['-a', '--ignore-existing', `${files}/`, join(directory, 'files/')], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  const [code] = (await once(copy, 'exit')) as [number | null];
+  if (code !== 0) {
+    console.error(`Copying the uploaded files failed: rsync stopped with code ${code}`);
+    process.exit(1);
+  }
+  console.info(`Uploaded files copied to ${join(directory, 'files')}`);
+}

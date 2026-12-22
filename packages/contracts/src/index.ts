@@ -1,4 +1,5 @@
 import { agentPay } from './agent-pay.js';
+import { agreements, files } from './agreements.js';
 import { auth, users } from './auth.js';
 import { commission } from './commission.js';
 import type { Endpoint } from './endpoint.js';
@@ -11,6 +12,7 @@ import { audit, policies, reference } from './reference.js';
 export * from './endpoint.js';
 export * from './errors.js';
 export { orderFilters } from './orders.js';
+export { AGREEMENT_ITEM_STATUSES } from './agreements.js';
 export { normalizeViewQuery } from './saved-views.js';
 export { ORDER_EXPORT_COLUMNS, type OrderExportColumn } from './operations.js';
 
@@ -23,6 +25,8 @@ export const api = {
   customers,
   exceptions,
   imports,
+  agreements,
+  files,
   reports,
   agentPay,
   commission,

@@ -79,14 +79,20 @@ export const transitionCommission = (
   override?: Override,
 ) => transition(COMMISSION_TRANSITIONS, from, to, override);
 
-/** The only automatic coupling between the machines: install makes commission due, cancel voids it. */
+/**
+ * The only automatic coupling between the machines: install makes commission due, cancel voids
+ * it. Cancelling an installed order whose commission is still expected (a forced correction) voids
+ * it too; once the provider paid, it stays paid and reconciliation rule R2 flags it. These are
+ * system steps: people still cannot move an expected commission to void by hand.
+ */
 export function commissionAfterService(
   service: ServiceStatus,
   commission: CommissionStatus,
 ): CommissionStatus {
-  if (commission !== 'not_due') return commission;
-  if (service === 'installed') return 'expected';
-  if (service === 'cancelled') return 'void';
+  if (service === 'installed' && commission === 'not_due') return 'expected';
+  if (service === 'cancelled' && (commission === 'not_due' || commission === 'expected')) {
+    return 'void';
+  }
   return commission;
 }
 

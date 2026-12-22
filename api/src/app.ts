@@ -12,6 +12,8 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { collectDefaultMetrics, Histogram, Registry } from 'prom-client';
 import { AgentPayController } from './agent-pay/agent-pay.controller.js';
 import { AgentPayService } from './agent-pay/agent-pay.service.js';
+import { AgreementsController } from './agreements/agreements.controller.js';
+import { AgreementsService } from './agreements/agreements.service.js';
 import { CommissionController } from './commission/commission.controller.js';
 import { CommissionService } from './commission/commission.service.js';
 import { CommissionEngine } from './commission/engine.js';
@@ -24,8 +26,10 @@ import { ContractInterceptor } from './common/contract.interceptor.js';
 import { PolicyService } from './common/policy.service.js';
 import { ProblemFilter } from './common/problem.filter.js';
 import { ENDPOINT } from './common/route.js';
-import { CONFIG, PRISMA } from './common/tokens.js';
+import { CONFIG, FILE_STORAGE, PRISMA } from './common/tokens.js';
 import type { Config } from './config.js';
+import { FilesController } from './files/files.controller.js';
+import { LocalFileStorage } from './files/storage.js';
 import { ImportProcessor } from './imports/import-processor.js';
 import { ImportsController } from './imports/imports.controller.js';
 import { CustomersController } from './modules/customers.controller.js';
@@ -40,13 +44,13 @@ import { ReportsController } from './modules/reports.controller.js';
 import { SystemController } from './modules/system.controller.js';
 import { UsersController } from './modules/users.controller.js';
 import { BulkOrders } from './orders/bulk-orders.js';
+import { OrderDeletion } from './orders/order-deletion.js';
 import { OrderReader } from './orders/order-reader.js';
 import { OrderWriter } from './orders/order-writer.js';
 import { OrdersController } from './orders/orders.controller.js';
 import { Reconciler } from './orders/reconciler.js';
 
 const DEFAULT_RATE_LIMIT = 600;
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 const rateLimit = (context: ExecutionContext): number =>
   (Reflect.getMetadata(ENDPOINT, context.getHandler()) as Endpoint | undefined)?.rateLimit ??
@@ -72,6 +76,8 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       CustomersController,
       ExceptionsController,
       ImportsController,
+      AgreementsController,
+      FilesController,
       ReportsController,
       AgentPayController,
       CommissionController,
@@ -83,6 +89,7 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
     providers: [
       { provide: CONFIG, useValue: config },
       { provide: PRISMA, useValue: prisma },
+      { provide: FILE_STORAGE, useValue: new LocalFileStorage(config.files.storageDir) },
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: APP_GUARD, useClass: AccessGuard },
       { provide: APP_INTERCEPTOR, useClass: ContractInterceptor },
@@ -93,6 +100,8 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       OrderReader,
       OrderWriter,
       BulkOrders,
+      OrderDeletion,
+      AgreementsService,
       SavedViews,
       AgentPayService,
       CommissionEngine,
@@ -141,7 +150,8 @@ export async function createApp(config: Config): Promise<App> {
   await nest.register(cookie);
   await nest.register(helmet);
   await nest.register(multipart, {
-    limits: { files: 1, fields: 5, fileSize: MAX_UPLOAD_BYTES },
+    // Each upload endpoint checks its own, lower limit.
+    limits: { files: 1, fields: 5, fileSize: config.files.agreementMaxBytes },
   });
   const server = nest.getHttpAdapter().getInstance();
   server.addHook('onSend', async (request, reply) => {

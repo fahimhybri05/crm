@@ -8,6 +8,7 @@ import {
   ChartNoAxesColumn,
   CircleAlert,
   CornerDownLeft,
+  FileText,
   FileUp,
   HandCoins,
   ListOrdered,
@@ -129,6 +130,15 @@ const COMMANDS: readonly NavCommand[] = [
     keywords: 'directory phone email address',
     icon: BookUser,
     permission: 'customers.view',
+  },
+  {
+    id: 'agreements',
+    label: 'Agreements',
+    group: 'Navigate',
+    href: '/agreements',
+    keywords: 'pdf upload signed contract review',
+    icon: FileText,
+    permission: 'orders.create',
   },
   {
     id: 'imports',

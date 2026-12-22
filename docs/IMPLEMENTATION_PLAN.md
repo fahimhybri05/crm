@@ -206,7 +206,7 @@ These answers are provisional. Each is stored as versioned policy and can be cha
 **Blocking the production import** (the owner is not sure; ask the provider or whoever maintained the spreadsheets)
 
 1. Does `PAY2` mean the payment was expected in the second pay period? The data suggests yes.
-2. Are `K#######` values order numbers? If so, where is the business account number? The data suggests they are.
+2. Are `K#######` values order numbers? **Confirmed by the owner on 2026-12-22: yes.** They are the business portal's (OASYS) order numbers; the business account number is not on the OASYS confirmation. Where the business account number is kept is still open.
 3. What does `RENEW` mean for commission: a different rate, or none?
 
 **Blocking M4**

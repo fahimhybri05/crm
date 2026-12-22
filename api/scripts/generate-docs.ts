@@ -18,6 +18,11 @@ const TAGS: Readonly<Record<string, [title: string, about: string]>> = {
   customers: ['Customers', 'People and businesses behind the orders.'],
   exceptions: ['Exceptions', 'Problems that the rules found and a person must settle.'],
   imports: ['Imports', 'Monthly CSV files: check, save and undo.'],
+  agreements: [
+    'Agreements',
+    'Upload signed agreement PDFs, review what was read from them and create the orders.',
+  ],
+  files: ['Files', 'Stored files such as agreement PDFs, downloaded under access checks.'],
   reports: ['Reports', 'Figures for the dashboard and the CSV export.'],
   'agent-pay': [
     'Agent pay',
@@ -198,8 +203,15 @@ function curl(endpoint: Endpoint): string {
     ...(endpoint.path === '/auth/sign-in' ? ['-c cookies.txt'] : []),
     ...(endpoint.ifMatch ? [`-H 'If-Match: "1"'`] : []),
     ...(endpoint.idempotent ? [`-H "Idempotency-Key: $(uuidgen)"`] : []),
-    ...(endpoint.upload ? ['-F "file=@orders.csv;type=text/csv"'] : []),
+    ...(endpoint.upload
+      ? [
+          endpoint.tag === 'agreements'
+            ? '-F "file=@agreement.pdf;type=application/pdf"'
+            : '-F "file=@orders.csv;type=text/csv"',
+        ]
+      : []),
     ...(endpoint.response === 'csv' ? ['-o orders.csv'] : []),
+    ...(endpoint.response === 'file' ? ['-o agreement.pdf'] : []),
     ...(endpoint.example?.body
       ? [
           '-H "Content-Type: application/json"',
@@ -236,14 +248,19 @@ function section(endpoint: Endpoint): string {
     ...(headers.length > 0 ? ['### Headers', headers.join('\n')] : []),
     ...input.flatMap(([title, schema]) => (schema ? [`### ${title}`, table(schema, 'input')] : [])),
     ...(endpoint.upload
-      ? ['### Body (multipart/form-data)', 'One field named `file` that holds the CSV file.']
+      ? [
+          '### Body (multipart/form-data)',
+          `One field named \`file\` that holds the ${endpoint.tag === 'agreements' ? 'PDF' : 'CSV file'}.`,
+        ]
       : []),
     `### Response ${status}`,
     response === null
       ? 'No body.'
       : response === 'csv'
         ? 'A CSV file (`text/csv`, UTF-8).'
-        : table(response, 'output'),
+        : response === 'file'
+          ? 'The file itself, in its own content type (such as `application/pdf`).'
+          : table(response, 'output'),
     '### Errors',
     errorCodesOf(endpoint)
       .map((error) => `\`${error}\` (${ERROR_CODES[error][0]})`)

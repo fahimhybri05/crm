@@ -1,10 +1,11 @@
-import { api, allEndpoints, toHttpRequest } from '@crm/contracts';
+import { api, allEndpoints, toHttpRequest, type ResponseOf } from '@crm/contracts';
 import { Prisma } from '@crm/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
 import { CommissionEngine, StaleContext } from '../src/commission/engine.js';
 import { PASSWORD, SECOND_ORIGIN, startWorld, type Client, type World } from './harness.js';
+import { agreementLines, textPdf } from './pdf.js';
 
 const today = businessToday('America/Vancouver');
 const missingId = '01900000-0000-7000-8000-00000000ffff';
@@ -1646,6 +1647,8 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         params: { id },
         body: { to: 'cancelled', reason: 'Customer cancelled', force: true },
       });
+      const cancelled = await world.app.prisma.order.findUniqueOrThrow({ where: { id } });
+      expect(cancelled.commissionStatus).toBe('void');
       await world.runJobs();
       for (const layer of ['dealer', 'agent'] as const) {
         const { items } = await linesOf(id, layer);
@@ -2228,6 +2231,307 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     it('refuses files that are not CSV', async () => {
       const reply = await owner.upload(Buffer.from([0xff, 0xfe, 0x00]));
       expect(reply.status).toBe(422);
+    });
+  });
+
+  describe('agreements', () => {
+    type Item = ResponseOf<typeof api.agreements.get>;
+    const newBatch = (client = owner, body: object = {}) =>
+      client.ok(api.agreements.createBatch, { body });
+    const uploadPdf = async (
+      batchId: string,
+      pdf: Buffer,
+      client = owner,
+      name = 'Test Customer-6045550123.pdf',
+    ) => {
+      const reply = await client.sendFile(
+        `/agreement-batches/${batchId}/files`,
+        pdf,
+        name,
+        'application/pdf',
+      );
+      return reply as { status: number; body: Item & { code?: string; detail?: string } };
+    };
+    const read = (id: string, client = owner) => client.ok(api.agreements.get, { params: { id } });
+
+    it('reads an uploaded agreement, creates the order and remembers the product', async () => {
+      const account = nextAccount();
+      const pdf = textPdf(agreementLines(account));
+      const batch = await newBatch(owner, { agentId, sourceId });
+      // Portals add blank lines before the PDF and a web page after it.
+      const wrapped = Buffer.concat([
+        Buffer.from('\n\n\n'),
+        pdf,
+        Buffer.from('<html>portal</html>'),
+      ]);
+      const uploaded = await uploadPdf(batch.id, wrapped);
+      expect(uploaded.status).toBe(202);
+      expect(uploaded.body).toMatchObject({
+        status: 'processing',
+        byteSize: pdf.length,
+        sameFileAs: null,
+      });
+
+      await world.runJobs();
+      const item = await read(uploaded.body.id);
+      expect(item).toMatchObject({
+        status: 'extracted',
+        template: 'rogers_cis',
+        customerName: 'Test Customer',
+        identifier: account,
+        saleDate: '2026-12-03',
+        method: 'text',
+        hint: { name: 'Test Customer', phone: '+16045550123' },
+        batch: { agentId, sourceId },
+      });
+      const [line] = item.suggestions;
+      expect(line).toMatchObject({ productId: null });
+
+      const file = await owner.raw({ method: 'GET', url: `/files/${item.fileId}` });
+      expect(file.status).toBe(200);
+      expect(file.headers['content-type']).toBe('application/pdf');
+      expect(String(file.body).startsWith('%PDF-')).toBe(true);
+      expect(String(file.body).includes('portal')).toBe(false);
+
+      const order = { ...orderBody({ accountNumber: account, saleDate: '2026-12-03' }) };
+      const stale = await owner.fails(
+        api.agreements.confirm,
+        { params: { id: item.id }, body: { order } },
+        { version: item.version + 5 },
+      );
+      expect(stale.code).toBe('version_conflict');
+      const confirmed = await owner.ok(
+        api.agreements.confirm,
+        {
+          params: { id: item.id },
+          body: { order, rememberProducts: [{ key: line?.key ?? '', productId }] },
+        },
+        { version: item.version, idempotencyKey: 'confirm-once-key' },
+      );
+      expect(confirmed).toMatchObject({ status: 'confirmed' });
+      const replay = await owner.ok(
+        api.agreements.confirm,
+        { params: { id: item.id }, body: { order } },
+        { version: item.version, idempotencyKey: 'confirm-once-key' },
+      );
+      expect(replay.orderId).toBe(confirmed.orderId);
+      const created = await owner.ok(api.orders.get, { params: { id: confirmed.orderId ?? '' } });
+      expect(created.accountNumber).toBe(account);
+      expect(created.files).toEqual([{ id: item.fileId, uploadedAt: expect.any(String) }]);
+
+      // The same bytes again: flagged as the same file and as a duplicate of the new order.
+      const again = await uploadPdf(batch.id, pdf);
+      expect(again.body.sameFileAs).toBe(item.id);
+      await world.runJobs();
+      const second = await read(again.body.id);
+      expect(second).toMatchObject({ status: 'duplicate', duplicateOrderId: created.id });
+      expect(second.suggestions[0]?.productId).toBe(productId);
+      const twice = await owner.fails(
+        api.agreements.confirm,
+        { params: { id: item.id }, body: { order } },
+        { version: confirmed.version },
+      );
+      expect(twice.code).toBe('agreement_not_ready');
+      const audit = await world.app.prisma.auditLog.count({
+        where: { action: 'file.downloaded', entityId: item.fileId },
+      });
+      expect(audit).toBe(1);
+    });
+
+    it('refuses files that are not safe PDFs and full batches', async () => {
+      const batch = await newBatch();
+      const notPdf = await uploadPdf(batch.id, Buffer.from('<html>login page</html>'));
+      expect(notPdf.status).toBe(422);
+      expect(notPdf.body.code).toBe('invalid_file');
+      const locked = await uploadPdf(
+        batch.id,
+        Buffer.from('%PDF-1.7\n<< /Encrypt 5 0 R >>\n%%EOF\n'),
+      );
+      expect(locked.body.detail).toMatch(/password-protected/);
+      for (let index = 0; index < 3; index += 1) {
+        expect((await uploadPdf(batch.id, textPdf([`Page ${index}`]))).status).toBe(202);
+      }
+      const full = await uploadPdf(batch.id, textPdf(['One more']));
+      expect(full.body.code).toBe('batch_full');
+      const missing = await uploadPdf(missingId, textPdf(['x']));
+      expect(missing.status).toBe(404);
+    });
+
+    it('asks for review when a scan has no text, and can skip and retry', async () => {
+      const batch = await newBatch();
+      const uploaded = await uploadPdf(batch.id, textPdf([]), owner, 'scan.pdf');
+      await world.runJobs();
+      const item = await read(uploaded.body.id);
+      expect(item).toMatchObject({ status: 'needs_review', template: 'unknown' });
+      expect(item.fields?.warnings[0]).toMatch(/no text layer.*not installed/);
+      const skipped = await owner.ok(
+        api.agreements.skip,
+        { params: { id: item.id }, body: { reason: 'Not a sale' } },
+        { version: item.version },
+      );
+      expect(skipped.status).toBe('skipped');
+      const retried = await owner.ok(
+        api.agreements.retry,
+        { params: { id: item.id } },
+        { version: skipped.version },
+      );
+      expect(retried.status).toBe('processing');
+      const counts = await owner.ok(api.agreements.counts);
+      expect(counts.processing).toBeGreaterThanOrEqual(1);
+      const list = await owner.ok(api.agreements.list, {
+        query: { status: 'processing', limit: 50 },
+      });
+      expect(list.items.some((row) => row.id === item.id)).toBe(true);
+    });
+
+    it('shows an agent only their own uploads and files', async () => {
+      const agent = await world.as('agent', { agentId: otherAgentId });
+      const ownBatch = await newBatch(agent, { agentId });
+      expect(ownBatch.agentId).toBe(otherAgentId);
+      const ownItem = await uploadPdf(ownBatch.id, textPdf(['Mine']), agent);
+      expect(ownItem.status).toBe(202);
+
+      const batch = await newBatch();
+      const theirs = await uploadPdf(batch.id, textPdf(['Theirs']));
+      expect((await agent.fails(api.agreements.get, { params: { id: theirs.body.id } })).code).toBe(
+        'not_found',
+      );
+      expect((await uploadPdf(batch.id, textPdf(['x']), agent)).status).toBe(404);
+      const file = await agent.raw({ method: 'GET', url: `/files/${theirs.body.fileId}` });
+      expect(file.status).toBe(404);
+      const own = await agent.raw({ method: 'GET', url: `/files/${ownItem.body.fileId}` });
+      expect(own.status).toBe(200);
+      const list = await agent.ok(api.agreements.list, { query: { limit: 200 } });
+      expect(list.items.map((row) => row.id)).toEqual([ownItem.body.id]);
+    });
+
+    it('reads an agreement again once its order was deleted', async () => {
+      const account = nextAccount();
+      const batch = await newBatch(owner, { agentId, sourceId });
+      const uploaded = await uploadPdf(batch.id, textPdf(agreementLines(account)));
+      await world.runJobs();
+      const item = await read(uploaded.body.id);
+      const order = orderBody({ accountNumber: account, saleDate: '2026-12-03', status: 'draft' });
+      const confirmed = await owner.ok(
+        api.agreements.confirm,
+        { params: { id: item.id }, body: { order } },
+        { version: item.version },
+      );
+      expect(confirmed.orderDeleted).toBe(false);
+      const created = await owner.ok(api.orders.get, { params: { id: confirmed.orderId ?? '' } });
+      const refused = await owner.fails(
+        api.agreements.retry,
+        { params: { id: item.id } },
+        { version: confirmed.version },
+      );
+      expect(refused.code).toBe('agreement_not_ready');
+      await owner.ok(
+        api.orders.remove,
+        { params: { id: created.id }, body: { reason: 'Wrong customer' } },
+        { version: created.version },
+      );
+      const orphaned = await read(item.id);
+      expect(orphaned).toMatchObject({ status: 'confirmed', orderDeleted: true });
+      const retried = await owner.ok(
+        api.agreements.retry,
+        { params: { id: item.id } },
+        { version: orphaned.version },
+      );
+      expect(retried).toMatchObject({ status: 'processing', orderId: null, orderDeleted: false });
+    });
+
+    it('refuses a K number as an order number while its meaning is unconfirmed', async () => {
+      const refused = await owner.fails(api.orders.create, {
+        body: orderBody({ orderNumber: 'K1234567' }),
+      });
+      expect(refused.code).toBe('validation_failed');
+      expect(refused.issues?.[0]).toMatchObject({
+        path: 'orderNumber',
+        message: 'A K number is saved as an order number only once Business rules say so',
+      });
+    });
+
+    it('shows a role with masked contact details only its own uploads', async () => {
+      const batch = await newBatch();
+      const theirs = await uploadPdf(batch.id, textPdf(['Owner upload']));
+      expect(
+        (await dataEntry.fails(api.agreements.get, { params: { id: theirs.body.id } })).code,
+      ).toBe('not_found');
+      const file = await dataEntry.raw({ method: 'GET', url: `/files/${theirs.body.fileId}` });
+      expect(file.status).toBe(404);
+      const ownBatch = await newBatch(dataEntry);
+      const own = await uploadPdf(ownBatch.id, textPdf(['Own upload']), dataEntry);
+      expect((await read(own.body.id, dataEntry)).id).toBe(own.body.id);
+    });
+  });
+
+  describe('deleting orders', () => {
+    it('deletes a settled order, lists it and restores it', async () => {
+      const draft = await createOrder({ status: 'draft' });
+      const stale = await owner.fails(
+        api.orders.remove,
+        { params: { id: draft.id }, body: { reason: 'Entered twice' } },
+        { version: draft.version + 1 },
+      );
+      expect(stale.code).toBe('version_conflict');
+      await owner.ok(
+        api.orders.remove,
+        { params: { id: draft.id }, body: { reason: 'Entered twice' } },
+        { version: draft.version },
+      );
+      expect((await owner.fails(api.orders.get, { params: { id: draft.id } })).code).toBe(
+        'not_found',
+      );
+      const deleted = await owner.ok(api.orders.deleted, { query: { limit: 200 } });
+      expect(deleted.items.find((row) => row.id === draft.id)).toMatchObject({
+        reason: 'Entered twice',
+        deletedBy: { name: 'Test super_admin' },
+      });
+      const restored = await owner.ok(api.orders.restore, {
+        params: { id: draft.id },
+        body: { reason: 'Was real' },
+      });
+      expect(restored.id).toBe(draft.id);
+      expect(
+        (await owner.fails(api.orders.restore, { params: { id: draft.id }, body: { reason: 'x' } }))
+          .code,
+      ).toBe('not_found');
+    });
+
+    it('applies rule R7 when the account was taken while the order was deleted', async () => {
+      const first = await createOrder({ status: 'draft' });
+      await owner.ok(
+        api.orders.remove,
+        { params: { id: first.id }, body: { reason: 'Entered twice' } },
+        { version: first.version },
+      );
+      await createOrder({ status: 'draft', accountNumber: first.accountNumber });
+      const refused = await owner.fails(api.orders.restore, {
+        params: { id: first.id },
+        body: { reason: 'Was real' },
+      });
+      expect(refused.code).toBe('duplicate_account');
+      const restored = await owner.ok(api.orders.restore, {
+        params: { id: first.id },
+        body: { reason: 'Was real', duplicateReason: 'Second line on the account' },
+      });
+      expect(restored.id).toBe(first.id);
+    });
+
+    it('refuses to delete an order that may still earn', async () => {
+      const installed = await install();
+      const refused = await owner.fails(
+        api.orders.remove,
+        { params: { id: installed.id }, body: { reason: 'Mistake' } },
+        { version: installed.version },
+      );
+      expect(refused.code).toBe('order_not_deletable');
+      const forbidden = await dataEntry.fails(
+        api.orders.remove,
+        { params: { id: installed.id }, body: { reason: 'Mistake' } },
+        { version: installed.version },
+      );
+      expect(forbidden.code).toBe('forbidden');
     });
   });
 });

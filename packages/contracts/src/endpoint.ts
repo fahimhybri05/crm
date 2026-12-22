@@ -32,8 +32,8 @@ export interface Endpoint {
   /** Requires an Idempotency-Key header, so that a retry cannot repeat the action. */
   idempotent?: boolean;
   status?: 200 | 201 | 202 | 204;
-  /** null: the response has no body. "csv": the response is a CSV file. */
-  response: z.ZodType | null | 'csv';
+  /** null: no body. "csv": a CSV file. "file": a stored file in its own content type. */
+  response: z.ZodType | null | 'csv' | 'file';
   errors?: readonly ErrorCode[];
   /** Requests a minute for one client address, when stricter than the default. */
   rateLimit?: number;
@@ -64,7 +64,9 @@ export type ResponseOf<E extends Endpoint> = E['response'] extends z.ZodType
   ? z.output<E['response']>
   : E['response'] extends 'csv'
     ? string
-    : undefined;
+    : E['response'] extends 'file'
+      ? Uint8Array
+      : undefined;
 
 export interface ClientOptions {
   /** Sent as If-Match. */

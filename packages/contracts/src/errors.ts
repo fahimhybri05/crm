@@ -29,6 +29,12 @@ export const ERROR_CODES = {
     409,
     'An agent payout of this month is marked paid. Unmark it before reopening the month.',
   ],
+  agreement_not_ready: [409, 'The uploaded agreement is not in a state that allows this action.'],
+  batch_full: [409, 'The upload batch holds as many files as allowed. Start a new batch.'],
+  order_not_deletable: [
+    409,
+    'Only a draft or cancelled order with no commission owed can be deleted. Cancel it first.',
+  ],
   import_already_uploaded: [409, 'The same file was already imported.'],
   import_not_ready: [409, 'The import is not in a state that allows this action.'],
   import_unconfirmed: [409, 'The import uses business meanings that are not confirmed yet.'],
@@ -48,7 +54,7 @@ export const ERROR_CODES = {
     422,
     'A step against the stage line must be marked as needing an override.',
   ],
-  invalid_file: [422, 'The file is not a readable CSV export.'],
+  invalid_file: [422, 'The file is not of the expected type or cannot be read.'],
   rate_limited: [429, 'There were too many requests. Wait and try again.'],
   internal_error: [
     500,

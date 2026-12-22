@@ -29,6 +29,17 @@ export const orderInclude = {
 } satisfies Prisma.OrderInclude;
 export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 
+/** The detail page also lists attached files, by date only: file names can hold contact details. */
+export const orderDetailInclude = {
+  ...orderInclude,
+  files: {
+    where: { deletedAt: null },
+    orderBy: { id: 'asc' },
+    select: { id: true, createdAt: true },
+  },
+} satisfies Prisma.OrderInclude;
+export type OrderDetailRow = Prisma.OrderGetPayload<{ include: typeof orderDetailInclude }>;
+
 export const summarizeOrder = (order: OrderRow, statuses: StatusBook): OrderSummary => ({
   id: order.id,
   version: order.version,
@@ -58,7 +69,7 @@ export const summarizeOrder = (order: OrderRow, statuses: StatusBook): OrderSumm
   },
 });
 
-export const detailOrder = (order: OrderRow, statuses: StatusBook): OrderDetail => ({
+export const detailOrder = (order: OrderDetailRow, statuses: StatusBook): OrderDetail => ({
   ...summarizeOrder(order, statuses),
   refFlag: order.refFlag,
   attributionRule: order.attributionRule,
@@ -74,6 +85,7 @@ export const detailOrder = (order: OrderRow, statuses: StatusBook): OrderDetail 
   allowedServiceStatuses: [...SERVICE_TRANSITIONS[order.serviceStatus]],
   allowedStatuses: statuses.allowedFrom(order),
   allowedCommissionStatuses: [...COMMISSION_TRANSITIONS[order.commissionStatus]],
+  files: order.files.map((file) => ({ id: file.id, uploadedAt: file.createdAt.toISOString() })),
   createdAt: order.createdAt.toISOString(),
   updatedAt: order.updatedAt.toISOString(),
 });

@@ -1,8 +1,11 @@
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { databaseProvider } from '@crm/db';
 import { z } from 'zod';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 const flag = z.enum(['true', 'false']).transform((value) => value === 'true');
 
@@ -39,6 +42,15 @@ const environmentSchema = z.object({
   TRUST_PROXY: flag.default(false),
   SECURE_COOKIES: flag.optional(),
   METRICS_TOKEN: z.string().min(16).optional(),
+  // Private folder for uploaded agreements. Relative paths start at the repository root.
+  FILE_STORAGE_DIR: z.string().default('storage/files'),
+  AGREEMENT_MAX_MB: z.coerce.number().int().min(1).max(100).default(20),
+  AGREEMENT_BATCH_LIMIT: z.coerce.number().int().min(1).max(500).default(50),
+  // Days an unconfirmed upload is kept (spec §6.4). The purge itself is not built yet.
+  AGREEMENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  PDFTOTEXT_PATH: z.string().default('pdftotext'),
+  // OCRmyPDF reads scanned agreements; without it, scans are entered by hand.
+  OCRMYPDF_PATH: z.string().default('ocrmypdf'),
 });
 
 export interface Config {
@@ -55,6 +67,14 @@ export interface Config {
   secureCookies: boolean;
   metricsToken: string | null;
   rateLimits: boolean;
+  files: {
+    storageDir: string;
+    agreementMaxBytes: number;
+    batchLimit: number;
+    retentionDays: number;
+    pdftotext: string;
+    ocrmypdf: string;
+  };
 }
 
 export function parseConfig(environment: NodeJS.ProcessEnv): Config {
@@ -79,6 +99,14 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
     secureCookies: env.SECURE_COOKIES ?? env.NODE_ENV === 'production',
     metricsToken: env.METRICS_TOKEN ?? null,
     rateLimits: env.NODE_ENV !== 'test',
+    files: {
+      storageDir: resolve(ROOT, env.FILE_STORAGE_DIR),
+      agreementMaxBytes: env.AGREEMENT_MAX_MB * 1024 * 1024,
+      batchLimit: env.AGREEMENT_BATCH_LIMIT,
+      retentionDays: env.AGREEMENT_RETENTION_DAYS,
+      pdftotext: env.PDFTOTEXT_PATH,
+      ocrmypdf: env.OCRMYPDF_PATH,
+    },
   };
 }
 

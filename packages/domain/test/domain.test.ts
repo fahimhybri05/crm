@@ -67,10 +67,13 @@ describe('lifecycles', () => {
     expect(catchUpPath(SERVICE_TRANSITIONS, 'installed', 'cancelled')).toBeNull();
   });
 
-  it('couples commission to install and cancel only while it is not due', () => {
+  it('couples commission to install, and to cancel while nothing is paid', () => {
     expect(commissionAfterService('installed', 'not_due')).toBe('expected');
     expect(commissionAfterService('cancelled', 'not_due')).toBe('void');
     expect(commissionAfterService('installed', 'paid')).toBe('paid');
+    expect(commissionAfterService('cancelled', 'expected')).toBe('void');
+    expect(commissionAfterService('cancelled', 'paid')).toBe('paid');
+    expect(commissionAfterService('disconnected', 'expected')).toBe('expected');
   });
 });
 

@@ -23,7 +23,10 @@ export const serviceStatus = z.enum(SERVICE_STATUSES);
 export const commissionStatus = z.enum(COMMISSION_STATUSES);
 export const orderType = z.enum(ORDER_TYPES);
 export const permission = z.enum(PERMISSIONS);
-export const province = z.enum(PROVINCES);
+export const province = z.enum(PROVINCES, {
+  error: (issue) =>
+    issue.input === undefined ? 'Required' : 'Use a two-letter province code, such as BC',
+});
 export const cents = z.int().describe('Whole cents; null means the amount is unknown');
 export const text = (max: number) => z.string().trim().min(1).max(max);
 

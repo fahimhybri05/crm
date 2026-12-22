@@ -104,7 +104,7 @@ pnpm build
 Service status and commission status are separate. Never merge them into one field.
 
 - **Service:** `draft → booked → scheduled → installed → disconnected`. `booked | scheduled → cancelled`. These are the fixed **stages**. The order statuses the business sees are configurable (`order_statuses`, ADR 0006). Each one sits on a stage, and only the stage carries meaning. Code reads the stage (`orders.service_status`) or `statusFlags`, never a status name.
-- **Commission:** `not_due → expected` (on install) `→ paid → clawed_back`. Also `expected → missing` (30 days unpaid) `→ disputed → paid`, and `not_due → void` (order cancelled).
+- **Commission:** `not_due → expected` (on install) `→ paid → clawed_back`. Also `expected → missing` (30 days unpaid) `→ disputed → paid`, and `not_due → void` (order cancelled). Cancelling an installed order whose commission is still `expected` voids it too (a system step, not open to users); a paid one stays paid and R2 flags it.
 - Only the transitions above are allowed between stages. The steps between statuses are configured in `order_status_transitions`, and a step against the stage line must need an override. State changes go through `POST /orders/:id/transitions {toStatusId, occurredAt, reason}`, never a PATCH of the status field.
 - A forced transition needs the `orders.override` permission and a reason, and is written to the audit log.
 - Each transition writes a `service_events` / `payout_events` row in the same transaction. The `orders.*_status` columns are a projection of the latest event.
@@ -117,10 +117,10 @@ R1 installed + payout void/not_due · R2 cancelled before install + paid · R3 i
 
 | Field | Rule |
 | --- | --- |
-| Account number | `wireline` `^099-\d{4}-\d{4}$` · `business` `^K\d{7}$` · `ban_5g` `^\d{9}$` · else `other` + exception. Unique per `(provider, number)` |
+| Account number | `wireline` `^099-\d{4}-\d{4}$` · `ban_5g` `^\d{9}$` · else `other` + exception. Unique per `(provider, number)`. `K\d{7}` is an order number, not an account (confirmed 2026-12-22; `BusinessPolicy.businessNumberMeaning = order_number`) |
 | Contact | A new order needs phone and email to be `booked`; drafts and imported orders may lack them (imports open an exception) |
 | Phone | Normalize to E.164 with libphonenumber (CA default); reject anything that doesn't parse |
-| Order number | text, 13 digits, keep leading zeros |
+| Order number | text, 13 digits, keep leading zeros; or a business portal (OASYS) order number `K\d{7}` |
 | Dates | ISO `date`; strip any time or zone and log it; `install_date >= sale_date` (DB CHECK) |
 | Name | Trim; collapse spaces; strip trailing `.` and `(n)`; split "Last, First"; INC/LTD/CORP → business customer |
 | Address | Strip line breaks; title case; 2-letter province; postal code `A1A 1A1` |
@@ -150,7 +150,6 @@ Super Admin, Admin, Data Entry, Finance, Auditor (read-only); Agent arrives in P
 Do not build logic that depends on these until the business confirms them (full list: "Open questions" in the plan):
 
 - the meaning of `PAY2`, `RENEW` and `Ref`
-- whether `K#######` is an order number or a business account number (the data suggests an order number; do not enforce the `business` account pattern until confirmed)
 - the layout of the provider's commission statement (it arrives as PDF or email; no sample yet)
 - how long personal data is retained
 

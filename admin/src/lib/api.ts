@@ -63,10 +63,12 @@ export async function callApi<E extends Endpoint>(
 export async function uploadFile<E extends Endpoint>(
   endpoint: E,
   file: File,
+  request: Pick<ClientRequestOf<E>, 'params'> = {},
 ): Promise<ResponseOf<E>> {
   const body = new FormData();
   body.set('file', file);
-  const response = await send(endpoint.path, { method: endpoint.method, body });
+  const { url } = toHttpRequest(endpoint, request);
+  const response = await send(url, { method: endpoint.method, body });
   return (await response.json()) as ResponseOf<E>;
 }
 

@@ -2,6 +2,37 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.15.0] - 2026-12-21
+
+### Added
+
+- Agreement uploads (spec §6, ADR 0009). Upload the signed agreement PDFs of a day's sales in one batch, with the agent, source and sale date they share. The worker reads each PDF and fills in the customer, address, account number, sale date and service lines. A reviewer checks the result next to the PDF, and confirming creates the order, attaches the PDF and closes the item in one step. Uncertain values and values taken from the file name are marked. A service line maps to a product only through a remembered mapping, which the reviewer can save. An account or order number that is already on an order, and an exact copy of an earlier upload, are flagged. Items can be skipped with a reason and read again. `api`: `POST /agreement-batches`, `POST /agreement-batches/:id/files`, `GET /agreement-items`, `GET /agreement-items/counts`, `GET /agreement-items/:id`, `POST /agreement-items/:id/confirm` (with `If-Match` and `Idempotency-Key`), `/skip` and `/retry`. `admin`: an Agreements page with the upload dialog and the review queue, and a review screen.
+- The provider's critical information summary is read from its text layer, including copies that a portal wrapped in a web page: term and month-to-month services, their promotions and equipment, with descriptions that wrap onto several lines. When the lines do not add up to the minimum monthly charges, the agreement goes to review. Free inclusions priced $0.00 are not offered as products. Checked against 12 real agreements, which all read in full and add up. Scanned PDFs are read with OCR (OCRmyPDF and Tesseract): the portal's (OASYS) order confirmation gives the order number, checked in two places on the page, the order type, sale date, portal login and monthly fees; the customer's name and phone come from the file name and are marked for checking. Checked against 5 real confirmations. Without OCRmyPDF, scans go to review with a note.
+- Stored files and `GET /files/:id`: an attached agreement opens from its order. Needs the new permission `files.download`, given to every role that creates orders or can see contact details. An upload shows contact details unmasked, so roles without `customers.unmask` (Data Entry) see and open only the agreements they uploaded. Every download is audited. Order details list attached files (`files`).
+- Deleting and restoring orders. Only a draft or cancelled order with no commission owed can be deleted, so deleting never moves money; its open exceptions are resolved, and restoring runs the rules again. Needs the new permission `orders.delete`, given to Super Admin only (spec G17). `api`: `POST /orders/:id/delete` (with `If-Match`), `POST /orders/:id/restore`, `GET /orders/deleted`. `admin`: Delete on the order page, with a dialog that names the order, and a Deleted orders page. Restoring applies rule R7 again if another order took the account meanwhile; with `orders.override`, a `duplicateReason` restores it anyway. The agreement of a deleted order says so (`orderDeleted`), and can be read again and confirmed into a new order.
+- Settings `FILE_STORAGE_DIR`, `AGREEMENT_MAX_MB`, `AGREEMENT_BATCH_LIMIT`, `AGREEMENT_RETENTION_DAYS`, `PDFTOTEXT_PATH` and `OCRMYPDF_PATH`. The server needs `poppler-utils`, `ocrmypdf` and `tesseract-ocr-eng`.
+- An order number may be a K number (`K#######`) when the business rule `businessNumberMeaning` is `order_number`. The owner confirmed on 2026-12-22 that K numbers are order numbers; set the rule to "An order number" on Business rules (done on the development database). While the rule is `unconfirmed`, such a number is refused with a message saying so.
+- `pnpm db:backup` also copies new uploaded files to `<folder>/files`.
+- Database: tables `stored_files`, `upload_batches`, `agreement_items` and the append-only `extraction_runs`.
+
+### Changed
+
+- `admin`: the New order form is shared with the agreement review. Leaving a product empty now says "Required" instead of "Invalid UUID".
+- The error `invalid_file` now covers any upload of the wrong type, not only CSV files. An import CSV is still limited to 10 MB.
+- Cancelling an installed order whose commission is still expected now voids the commission status as well as its lines, as a system step (ADR 0008, item 14). A paid commission stays paid, and reconciliation rule R2 flags it.
+
+### Fixed
+
+- `admin`: the status dialog of an order with no next status says so, and its button is disabled until a status is chosen.
+- `admin`: an agreement with no address read starts the review without an address section, so it no longer asks for a street, city and postal code that are not on the document. A missing province now says "Required" instead of listing every province code.
+
+### Upgrade
+
+1. Install `poppler-utils ocrmypdf tesseract-ocr-eng` on the server, create `/srv/crm/storage/files` owned by `crm` with mode 700, and set `FILE_STORAGE_DIR` (see `docs/DEPLOYMENT.md`). Copy the new `infra/systemd/crm-api.service`, which may write to `/srv/crm/storage`.
+2. Use the new deploy and rollback commands in `docs/DEPLOYMENT.md`: they exclude `storage` from `rsync --delete`.
+3. Back up, then run `pnpm db:deploy`. Migration `20261221150000_agreement_uploads` adds the four tables and grants the two new permissions. It only adds tables and rows, so the 0.14.0 code keeps working if you roll back.
+4. On Business rules, set "A number such as K1234567 is" to "An order number" (confirmed by the owner), so agreements from the business portal save with their order number.
+
 ## [0.14.0] - 2026-12-21
 
 ### Added
@@ -14,6 +45,7 @@ This project follows [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- A rate corrected on the same day it starts now applies: the commission engine took the first entry saved for that date, while the rate card showed the last one.
 - A disconnected order no longer loses its commission lines or lowers its month's install count. Money goes back only when the provider claws back.
 - A line replaced for another reason, such as a multiplier change, keeps the rate it was written with. Before, it took a rate entered later, which could price a $0 line without the recalculation preview.
 - A month's tier now uses the business rules in force at the end of that month, and its lines record that version. Before, a new version of the tier rules repriced every open month.
@@ -33,7 +65,6 @@ This project follows [Semantic Versioning](https://semver.org).
 - A payout can no longer be marked paid on a future date.
 - An order paid on the old agent ledger stays there even after that pay was taken back, as the old poster never paid an order twice.
 - The Dealer P&L reads each figure in one query for the whole range.
-- A rate corrected on the same day it starts now applies: the commission engine took the first entry saved for that date, while the rate card showed the last one.
 - `admin`: the refresh button on Agent payouts also refreshes the month's figures above the table.
 - `admin`: an agent statement shows a dash, not "Not paid", in months with nothing earned.
 - A missing required field now reads "Required" instead of "Invalid input: expected string, received undefined", in API problems and in the admin forms.

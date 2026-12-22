@@ -1,5 +1,6 @@
 # Customer personal data: never commit
 /resources/
+/storage/
 
 # Secrets
 .env

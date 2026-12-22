@@ -101,6 +101,9 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `allowedStatuses[].stage` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
 | `allowedStatuses[].needsOverride` | boolean |  |
 | `allowedCommissionStatuses` | list of choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
+| `files[].id` | UUID |  |
+| `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -200,6 +203,12 @@ Response shape, with example values:
   ],
   "allowedCommissionStatuses": [
     "not_due"
+  ],
+  "files": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"

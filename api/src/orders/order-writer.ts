@@ -2,7 +2,7 @@ import type { api, RequestOf } from '@crm/contracts';
 import { SYSTEM_USER_ID, type Prisma, type PrismaClient } from '@crm/db';
 import {
   commissionAfterService,
-  isWirelineOrderNumber,
+  isOrderNumber,
   looksLikeCredentials,
   missingBookingContact,
   normalizePhone,
@@ -37,15 +37,26 @@ type PayoutInput = RequestOf<typeof api.orders.recordPayout>['body'];
 
 const CLOCK_SKEW_MS = 60_000;
 
+/** The idempotency key stored on the first service event of an order created with `key`. */
+export const createKey = (actor: Actor, key: string): string => `create:${actor.userId}:${key}`;
+
+export type AfterCreate = (tx: Prisma.TransactionClient, orderId: string) => Promise<void>;
+
 export function toPhone(input: string): string {
   const phone = normalizePhone(input);
   if (!phone.ok) throw invalid('phone', 'The phone number is not valid');
   return phone.value;
 }
 
-function toOrderNumber(input: string): string {
-  if (!isWirelineOrderNumber(input)) throw invalid('orderNumber', 'Use exactly 13 digits');
-  return input;
+function toOrderNumber(input: string, policy: BusinessPolicy): string {
+  const value = input.trim().toUpperCase();
+  if (isOrderNumber(value, policy)) return value;
+  throw invalid(
+    'orderNumber',
+    /^K\d{7}$/.test(value)
+      ? 'A K number is saved as an order number only once Business rules say so'
+      : 'Use exactly 13 digits',
+  );
 }
 
 function occurredAt(input: string | undefined): Date {
@@ -78,19 +89,34 @@ export class OrderWriter {
     @Inject(Reconciler) private readonly reconciler: Reconciler,
   ) {}
 
-  create(input: CreateInput, actor: Actor, key: string): Promise<OrderDetail> {
-    const idempotencyKey = `create:${actor.userId}:${key}`;
+  /**
+   * `alsoInTransaction` runs inside the order's transaction once the order exists, so a caller can
+   * save its own rows with the order or not at all. A replayed key returns the earlier order and
+   * does not run it again.
+   */
+  create(
+    input: CreateInput,
+    actor: Actor,
+    key: string,
+    alsoInTransaction?: AfterCreate,
+  ): Promise<OrderDetail> {
+    const idempotencyKey = createKey(actor, key);
     return this.once(
       async () => {
         const event = await this.prisma.serviceEvent.findUnique({ where: { idempotencyKey } });
         // The key belongs to this user, so the replay shows what the first call showed.
         return event && this.reader.get(event.orderId, {});
       },
-      () => this.createOrder(input, actor, idempotencyKey),
+      () => this.createOrder(input, actor, idempotencyKey, alsoInTransaction),
     );
   }
 
-  private createOrder(input: CreateInput, actor: Actor, idempotencyKey: string) {
+  private createOrder(
+    input: CreateInput,
+    actor: Actor,
+    idempotencyKey: string,
+    alsoInTransaction: AfterCreate | undefined,
+  ) {
     return this.change(async (tx, { policy, today }) => {
       const createdById = actor.userId;
       const { config } = policy;
@@ -128,7 +154,7 @@ export class OrderWriter {
           data: addressData(input.address, customer.id, createdById),
           select: { id: true },
         }));
-      const orderNumber = input.orderNumber ? toOrderNumber(input.orderNumber) : null;
+      const orderNumber = input.orderNumber ? toOrderNumber(input.orderNumber, config) : null;
       const initial = (await loadStatusBook(tx)).defaultFor(input.status);
       const order = await tx.order.create({
         data: {
@@ -189,6 +215,7 @@ export class OrderWriter {
         status: input.status,
         ...(account?.warn && input.duplicateReason && { duplicateReason: input.duplicateReason }),
       });
+      if (alsoInTransaction) await alsoInTransaction(tx, order.id);
       await this.reconciler.checkOrder(tx, order.id, policy, today);
       return order.id;
     });
@@ -259,7 +286,7 @@ export class OrderWriter {
       const orderNumber =
         input.orderNumber === undefined
           ? order.orderNumber
-          : input.orderNumber && toOrderNumber(input.orderNumber);
+          : input.orderNumber && toOrderNumber(input.orderNumber, policy.config);
 
       const data = {
         saleDate: toDate(saleDate),

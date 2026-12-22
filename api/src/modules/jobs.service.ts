@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@crm/db';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { AgreementsService } from '../agreements/agreements.service.js';
 import { SessionService } from '../auth/session.service.js';
 import { isUniqueViolation } from '../common/api-error.js';
 import { CommissionEngine } from '../commission/engine.js';
@@ -13,6 +14,8 @@ import { backfillOrderStatuses } from '../orders/status-book.js';
 
 const LOCK_MS = 30 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
+const AGREEMENT_PASS_MS = 60_000;
+const AGREEMENTS_PER_PASS = 20;
 
 /** Background work. Several workers can run at once: each step is claimed in the database. */
 @Injectable()
@@ -26,6 +29,7 @@ export class JobsService {
     @Inject(Reconciler) private readonly reconciler: Reconciler,
     @Inject(SessionService) private readonly sessions: SessionService,
     @Inject(CommissionEngine) private readonly commission: CommissionEngine,
+    @Inject(AgreementsService) private readonly agreements: AgreementsService,
   ) {}
 
   /** Does everything that is due now. */
@@ -36,11 +40,23 @@ export class JobsService {
     });
     await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
     while (await this.imports.runNext());
+    await this.readAgreements();
     await this.fillOrderStatuses();
     // After imports, so that installs from an import earn in the same pass.
     const synced = await this.commission.sweep();
     if (synced.orders + synced.months > 0) {
       this.logger.log(`Commission: synced ${synced.orders} orders and ${synced.months} months`);
+    }
+  }
+
+  /**
+   * Reads waiting uploads, a bounded number and time per pass so other work is not starved: text
+   * takes a moment, but recognising a scan can take a minute.
+   */
+  private async readAgreements(): Promise<void> {
+    const until = Date.now() + AGREEMENT_PASS_MS;
+    for (let read = 0; read < AGREEMENTS_PER_PASS && Date.now() < until; read += 1) {
+      if (!(await this.agreements.processNext())) return;
     }
   }
 

@@ -4,6 +4,7 @@ import type { Actor } from '../common/actor.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
 import { scopedOrders } from '../common/scope.js';
 import { BulkOrders } from './bulk-orders.js';
+import { OrderDeletion } from './order-deletion.js';
 import { OrderReader } from './order-reader.js';
 import type { OrderDetail } from './order-view.js';
 import { OrderWriter } from './order-writer.js';
@@ -19,7 +20,32 @@ export class OrdersController {
     @Inject(OrderReader) private readonly reader: OrderReader,
     @Inject(OrderWriter) private readonly writer: OrderWriter,
     @Inject(BulkOrders) private readonly bulkOrders: BulkOrders,
+    @Inject(OrderDeletion) private readonly deletion: OrderDeletion,
   ) {}
+
+  @Route(orders.deleted)
+  deleted(
+    @Input() { query }: RequestOf<typeof orders.deleted>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orders.deleted>> {
+    return this.deletion.deleted(query, actor);
+  }
+
+  @Route(orders.remove)
+  remove(
+    @Input() { params, body, version }: RequestOf<typeof orders.remove> & { version: number },
+    @CurrentActor() actor: Actor,
+  ): Promise<void> {
+    return this.deletion.remove(params.id, body.reason, version, actor);
+  }
+
+  @Route(orders.restore)
+  restore(
+    @Input() { params, body }: RequestOf<typeof orders.restore>,
+    @CurrentActor() actor: Actor,
+  ): Promise<OrderDetail> {
+    return this.deletion.restore(params.id, body, actor);
+  }
 
   @Route(orders.list)
   list(

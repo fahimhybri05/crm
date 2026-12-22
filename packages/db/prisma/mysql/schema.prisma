@@ -320,6 +320,7 @@ model Agent {
   rates           AgentRate[]
   ledger          AgentLedgerEntry[]
   user            User?
+  uploadBatches   UploadBatch[]
   createdAt       DateTime           @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt       DateTime?          @map("deleted_at") @db.DateTime(3)
@@ -441,6 +442,7 @@ model LeadSource {
   rateEntries     RateCardEntry[]
   multipliers     AgentMultiplier[]
   commissionLines CommissionLine[]
+  uploadBatches   UploadBatch[]
   createdAt       DateTime          @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt       DateTime          @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt       DateTime?         @map("deleted_at") @db.DateTime(3)
@@ -600,6 +602,10 @@ model Order {
   /// The order version the commission engine last brought its lines up to date with.
   commissionSyncedVersion Int?             @map("commission_synced_version")
   commissionLines         CommissionLine[]
+  /// Agreement PDFs attached to the order.
+  files                   StoredFile[]
+  agreementItems          AgreementItem[]  @relation("AgreementItemOrder")
+  duplicateOfItems        AgreementItem[]  @relation("AgreementItemDuplicate")
 
   lines         OrderLine[]
   serviceEvents ServiceEvent[]
@@ -1090,4 +1096,137 @@ model JobRun {
 
   @@id([job, runDate])
   @@map("job_runs")
+}
+
+enum AgreementItemStatus {
+  processing
+  extracted
+  needs_review
+  duplicate
+  failed
+  confirmed
+  skipped
+
+  @@map("agreement_item_status")
+}
+
+enum ExtractionMethod {
+  text
+  ocr
+
+  @@map("extraction_method")
+}
+
+/// A file kept in private storage (FILE_STORAGE_DIR). Only the API reads it, after a permission check.
+model StoredFile {
+  id           String  @id @default(uuid(7)) @db.Char(36)
+  sha256       String  @db.Char(64)
+  byteSize     Int     @map("byte_size")
+  mimeType     String  @map("mime_type") @db.VarChar(100)
+  originalName String  @map("original_name") @db.VarChar(500)
+  /// Where the storage driver keeps the bytes. Never shown to users.
+  storageKey   String  @unique @map("storage_key") @db.VarChar(200)
+  /// The order the file is attached to, once an agreement is confirmed.
+  orderId      String? @map("order_id") @db.Char(36)
+  order        Order?  @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  agreementItems AgreementItem[]
+  extractionRuns ExtractionRun[]
+  createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt      DateTime?       @map("deleted_at") @db.DateTime(3)
+  createdById    String          @map("created_by") @db.Char(36)
+  version        Int             @default(1)
+
+  @@index([sha256])
+  @@index([orderId])
+  @@map("stored_files")
+}
+
+/// Agreements uploaded together, with defaults for every item (spec §6.4).
+model UploadBatch {
+  id       String      @id @default(uuid(7)) @db.Char(36)
+  agentId  String?     @map("agent_id") @db.Char(36)
+  agent    Agent?      @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceId String?     @map("source_id") @db.Char(36)
+  source   LeadSource? @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  saleDate DateTime?   @map("sale_date") @db.Date
+
+  items       AgreementItem[]
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?       @map("deleted_at") @db.DateTime(3)
+  createdById String          @map("created_by") @db.Char(36)
+  version     Int             @default(1)
+
+  @@index([agentId])
+  @@index([sourceId])
+  @@index([createdById])
+  @@map("upload_batches")
+}
+
+/// One uploaded agreement on its way to an order: extracted, reviewed, then confirmed or skipped.
+model AgreementItem {
+  id               String              @id @default(uuid(7)) @db.Char(36)
+  batchId          String              @map("batch_id") @db.Char(36)
+  batch            UploadBatch         @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fileId           String              @map("file_id") @db.Char(36)
+  file             StoredFile          @relation(fields: [fileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  status           AgreementItemStatus @default(processing)
+  attempts         Int                 @default(0)
+  lockedUntil      DateTime?           @map("locked_until") @db.DateTime(3)
+  error            String?             @db.VarChar(500)
+  /// The latest extraction, as the review screen shows it (AgreementFields).
+  fields           Json?
+  /// Name and phone read from the file name: suggestions only.
+  hint             Json?
+  /// Another upload of the same bytes, found by hash.
+  sameFileAs       String?             @map("same_file_as") @db.Char(36)
+  duplicateOrderId String?             @map("duplicate_order_id") @db.Char(36)
+  duplicateOrder   Order?              @relation("AgreementItemDuplicate", fields: [duplicateOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orderId          String?             @map("order_id") @db.Char(36)
+  order            Order?              @relation("AgreementItemOrder", fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Unconfirmed items are removed after this day (spec §6.4).
+  purgeAfter       DateTime            @map("purge_after") @db.Date
+
+  runs        ExtractionRun[]
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?       @map("deleted_at") @db.DateTime(3)
+  createdById String          @map("created_by") @db.Char(36)
+  version     Int             @default(1)
+
+  @@index([batchId])
+  @@index([fileId])
+  @@index([status, lockedUntil])
+  @@index([duplicateOrderId])
+  @@index([orderId])
+  @@index([purgeAfter])
+  @@index([createdById])
+  @@index([sameFileAs])
+  @@map("agreement_items")
+}
+
+/// Each extraction of a file, kept for debugging and re-runs. Append-only.
+model ExtractionRun {
+  id            String           @id @default(uuid(7)) @db.Char(36)
+  itemId        String           @map("item_id") @db.Char(36)
+  item          AgreementItem    @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fileId        String           @map("file_id") @db.Char(36)
+  file          StoredFile       @relation(fields: [fileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  method        ExtractionMethod
+  template      String           @db.VarChar(40)
+  parserVersion Int              @map("parser_version")
+  text          String           @db.LongText // mysql: LongText
+  fields        Json
+
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime? @map("deleted_at") @db.DateTime(3)
+  createdById String    @map("created_by") @db.Char(36)
+  version     Int       @default(1)
+
+  @@index([itemId])
+  @@index([fileId])
+  @@map("extraction_runs")
 }

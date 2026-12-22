@@ -78,7 +78,7 @@ const orderSummary = z.object({
     .nullable()
     .describe('The employee who follows the order up'),
 });
-const orderDetail = orderSummary.extend({
+export const orderDetail = orderSummary.extend({
   refFlag: z.boolean().nullable(),
   attributionRule: z.enum(['folder', 'oasys_login', 'manual']),
   portalLogin: z.string().nullable(),
@@ -104,9 +104,64 @@ const orderDetail = orderSummary.extend({
     .array(orderStatusRef.extend({ id, stage: serviceStatus, needsOverride: z.boolean() }))
     .describe('The statuses the order can move to, as configured'),
   allowedCommissionStatuses: z.array(commissionStatus),
+  files: z
+    .array(z.object({ id, uploadedAt: timestamp }))
+    .describe('Agreement PDFs attached to the order. Download with GET /files/:id'),
   createdAt: timestamp,
   updatedAt: timestamp,
 });
+
+/** What a new order needs. The agreement review sends the same fields. */
+export const orderCreateBody = z
+  .object({
+    status: z.enum(['draft', 'booked']).default('booked'),
+    customerId: id.nullish(),
+    customer: customerInput.nullish(),
+    address: addressInput.nullish(),
+    accountNumber: text(50).nullish(),
+    orderNumber: text(50).nullish(),
+    orderType: orderType.optional(),
+    saleDate: dateOnly,
+    installDate: dateOnly
+      .nullish()
+      .describe('The admin suggests the sale date plus the policy offset for the order type'),
+    agentId: id.optional(),
+    sourceId: id,
+    assignedEmployeeId: id.nullish(),
+    attributionRule: z
+      .enum(['folder', 'oasys_login'])
+      .default('folder')
+      .describe('How the agent was found. It becomes "manual" when an admin decides.'),
+    portalLogin: text(191).nullish(),
+    relatedOrderId: id.nullish(),
+    linkType: z.enum(['renewal', 'add_on']).nullish(),
+    duplicateReason: text(1000)
+      .nullish()
+      .describe('Why a second, unlinked order on the same account is saved anyway'),
+    lines: z
+      .array(
+        z.object({
+          productId: id,
+          quantity: z.int().min(1).max(100).default(1),
+          monthlyPriceCents: z.int().min(0).nullish(),
+        }),
+      )
+      .min(1)
+      .max(20),
+    note: text(5000).nullish(),
+  })
+  .refine((o) => Boolean(o.customerId) !== Boolean(o.customer), {
+    message: 'Send either customerId or customer',
+    path: ['customer'],
+  })
+  .refine((o) => Boolean(o.relatedOrderId) === Boolean(o.linkType), {
+    message: 'relatedOrderId and linkType go together',
+    path: ['linkType'],
+  })
+  .refine((o) => !o.installDate || o.installDate >= o.saleDate, {
+    message: 'The install date cannot be before the sale date',
+    path: ['installDate'],
+  });
 
 export const orderFilters = z.object({
   search: z
@@ -208,56 +263,7 @@ export const orders = {
     ],
     permission: 'orders.create',
     idempotent: true,
-    body: z
-      .object({
-        status: z.enum(['draft', 'booked']).default('booked'),
-        customerId: id.nullish(),
-        customer: customerInput.nullish(),
-        address: addressInput.nullish(),
-        accountNumber: text(50).nullish(),
-        orderNumber: text(50).nullish(),
-        orderType: orderType.optional(),
-        saleDate: dateOnly,
-        installDate: dateOnly
-          .nullish()
-          .describe('The admin suggests the sale date plus the policy offset for the order type'),
-        agentId: id.optional(),
-        sourceId: id,
-        assignedEmployeeId: id.nullish(),
-        attributionRule: z
-          .enum(['folder', 'oasys_login'])
-          .default('folder')
-          .describe('How the agent was found. It becomes "manual" when an admin decides.'),
-        portalLogin: text(191).nullish(),
-        relatedOrderId: id.nullish(),
-        linkType: z.enum(['renewal', 'add_on']).nullish(),
-        duplicateReason: text(1000)
-          .nullish()
-          .describe('Why a second, unlinked order on the same account is saved anyway'),
-        lines: z
-          .array(
-            z.object({
-              productId: id,
-              quantity: z.int().min(1).max(100).default(1),
-              monthlyPriceCents: z.int().min(0).nullish(),
-            }),
-          )
-          .min(1)
-          .max(20),
-        note: text(5000).nullish(),
-      })
-      .refine((o) => Boolean(o.customerId) !== Boolean(o.customer), {
-        message: 'Send either customerId or customer',
-        path: ['customer'],
-      })
-      .refine((o) => Boolean(o.relatedOrderId) === Boolean(o.linkType), {
-        message: 'relatedOrderId and linkType go together',
-        path: ['linkType'],
-      })
-      .refine((o) => !o.installDate || o.installDate >= o.saleDate, {
-        message: 'The install date cannot be before the sale date',
-        path: ['installDate'],
-      }),
+    body: orderCreateBody,
     status: 201,
     response: orderDetail,
     errors: [
@@ -496,6 +502,60 @@ export const orders = {
       'idempotency_key_reused',
     ],
     example: { body: { to: 'paid', amountCents: 12000, payPeriod: '2027-01-B' } },
+  }),
+  remove: endpoint({
+    method: 'POST',
+    path: '/orders/:id/delete',
+    tag: 'orders',
+    summary: 'Delete an order',
+    notes: [
+      'A soft delete: the order leaves every list, report and search, and can be restored.',
+      'Only a draft or cancelled order whose commission is not due or void can be deleted, so no money moves.',
+      'Open exceptions of the order are resolved. The reason is audited.',
+    ],
+    permission: 'orders.delete',
+    params: idParams,
+    ifMatch: true,
+    body: z.object({ reason: text(500) }),
+    status: 204,
+    response: null,
+    errors: ['not_found', 'order_not_deletable'],
+  }),
+  restore: endpoint({
+    method: 'POST',
+    path: '/orders/:id/restore',
+    tag: 'orders',
+    summary: 'Restore a deleted order',
+    notes: [
+      'The reconciliation rules run again, so its exceptions reopen if still true.',
+      'If another live order took its account meanwhile, rule R7 applies as on a save: give `duplicateReason` (needs `orders.override`) to restore it anyway.',
+    ],
+    permission: 'orders.delete',
+    params: idParams,
+    body: z.object({ reason: text(500), duplicateReason: text(500).optional() }),
+    response: orderDetail,
+    errors: ['not_found', 'duplicate_account'],
+  }),
+  deleted: endpoint({
+    method: 'GET',
+    path: '/orders/deleted',
+    tag: 'orders',
+    summary: 'List deleted orders',
+    notes: ['Most recently deleted first.'],
+    permission: 'orders.delete',
+    query: pageQuery,
+    response: page(
+      z.object({
+        id,
+        customerName: z.string(),
+        accountNumber: z.string().nullable(),
+        orderNumber: z.string().nullable(),
+        saleDate: dateOnly,
+        deletedAt: timestamp,
+        deletedBy: z.object({ id, name: z.string() }).nullable(),
+        reason: z.string().nullable(),
+      }),
+    ),
   }),
   addNote: endpoint({
     method: 'POST',
