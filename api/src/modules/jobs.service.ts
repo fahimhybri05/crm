@@ -8,6 +8,7 @@ import { businessToday, toDate } from '../common/format.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { ImportProcessor } from '../imports/import-processor.js';
+import { OutboxRelay } from '../outbox/outbox-relay.js';
 import { Reconciler } from '../orders/reconciler.js';
 import { backfillOrderTypes } from '../orders/order-type.js';
 import { backfillOrderStatuses } from '../orders/status-book.js';
@@ -30,6 +31,7 @@ export class JobsService {
     @Inject(SessionService) private readonly sessions: SessionService,
     @Inject(CommissionEngine) private readonly commission: CommissionEngine,
     @Inject(AgreementsService) private readonly agreements: AgreementsService,
+    @Inject(OutboxRelay) private readonly outbox: OutboxRelay,
   ) {}
 
   /** Does everything that is due now. */
@@ -39,6 +41,8 @@ export class JobsService {
       this.logger.log(`Checked ${result.checked} orders, changed ${result.changed}`);
     });
     await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
+    // Early in the pass, so a new-lead email does not wait behind imports and scans.
+    await this.outbox.relay();
     while (await this.imports.runNext());
     await this.readAgreements();
     await this.fillOrderStatuses();

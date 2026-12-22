@@ -250,7 +250,10 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `card` | any | yes | An agent's rate card, or a dealer tier's |
+| `card` | object, one of 2 shapes by `kind` | yes | An agent's rate card, or a dealer tier's |
+| `card.kind` | choice | yes | One of: `agent`, `dealer_tier` |
+| `card.agentId` | UUID | yes | When `kind` is `agent` |
+| `card.tier` | integer | yes | When `kind` is `dealer_tier`. minimum 1, maximum 10 |
 | `effectiveFrom` | date | yes | Business date, YYYY-MM-DD |
 | `reason` | string | yes | at most 1000 characters |
 | `rates` | list of object | yes | at least 1 items, at most 500 items |

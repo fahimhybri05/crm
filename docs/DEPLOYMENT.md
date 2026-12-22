@@ -18,7 +18,8 @@ Commands use these example values. Replace them.
 | `crm-api` | 4000, local only | The API |
 | `crm-worker` | none | Imports and the nightly checks |
 | `crm-admin` | 3000, local only | The admin panel |
-| Nginx | 80 and 443 | HTTPS; sends `/api/` to the API and the rest to the admin |
+| `crm-website` | 3001, local only | The public website, with pages and prices from the CRM |
+| Nginx | 80 and 443 | HTTPS; for the CRM's name it sends `/api/` to the API and the rest to the admin; for the website's name, `/api/v1/public/` to the API and the rest to the website |
 | PostgreSQL 16+ or MySQL 8.4 | 5432 or 3306 | All data, sessions and import files |
 | `storage/files` | none | Uploaded agreement PDFs (`FILE_STORAGE_DIR`), readable only by `crm` |
 
@@ -42,7 +43,7 @@ sudo install -d -o crm -g crm -m 700 /var/backups/crm
 
 The system's Node is needed only to install pnpm. pnpm then downloads the exact Node version for this project.
 
-Open only ports 22, 80 and 443 in the firewall. Do not open 3000, 4000 or the database port to the internet.
+Open only ports 22, 80 and 443 in the firewall. Do not open 3000, 3001, 4000 or the database port to the internet.
 
 ## 2. Create the database
 
@@ -133,6 +134,11 @@ nano .env
 | `METRICS_TOKEN` | Optional. At least 16 random characters |
 | `FILE_STORAGE_DIR` | `/srv/crm/storage/files`. Uploaded agreements; never inside a folder Nginx serves. `crm-api.service` may write only below `/srv/crm/storage` |
 | `OCRMYPDF_PATH` | Leave unset to use `ocrmypdf`. The worker uses it to read scanned agreements, up to a minute each; without it, scans are entered by hand from the preview |
+| `WEBSITE_ORIGIN` | The public website, such as `https://www.example.com`, comma-separated if there are several. Browsers on it may call only the public endpoints (`/api/v1/public/*`, with CORS headers); anything else from it is refused with `origin_not_allowed`. This is a browser rule and does not stop scripts, which send no origin: the honeypot, the signed form token, five requests a minute per address and Turnstile protect the form. Set `TURNSTILE_SECRET` in production |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | The mail server for new-lead emails. Port 587 uses STARTTLS, which is required; port 465 needs `SMTP_SECURE=true`. Without `SMTP_HOST`, nothing is emailed and leads still arrive in the inbox |
+| `WEBSITE_API_URL` | `https://www.example.com/api/v1`: the website's own address, which Nginx passes to the API for `/api/v1/public/` only. The lead form posts there from the visitor's browser. Required when the website runs built (`./run.sh`, `crm-website`): without it, pages with a form fail, because the server's own API address means nothing to a visitor. The same pair of `WEBSITE_REVALIDATE_*` settings must both be set or both left out; the API refuses to start with only one |
+| `WEBSITE_REVALIDATE_URL`, `WEBSITE_REVALIDATE_SECRET` | `http://127.0.0.1:3001/api/revalidate` and 32 or more random characters (`openssl rand -hex 32`). After a page, plan or setting is saved, the worker asks the website to refresh, so the change shows at once. Unset: changes show within a minute |
+| `TURNSTILE_SECRET` | Optional. The Cloudflare Turnstile secret key. Turnstile protects the lead form only when this is set and the site key is saved under Website settings |
 
 `.env.example` describes every other setting. The API stops at once with a clear message if a setting is missing or wrong.
 
@@ -166,8 +172,8 @@ As an administrator:
 ```bash
 sudo cp /srv/crm/infra/systemd/crm-* /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now crm-api crm-worker crm-admin
-systemctl status crm-api crm-worker crm-admin
+sudo systemctl enable --now crm-api crm-worker crm-admin crm-website
+systemctl status crm-api crm-worker crm-admin crm-website
 curl http://127.0.0.1:4000/api/v1/health/ready
 ```
 
@@ -188,6 +194,26 @@ sudo certbot --nginx -d YOUR-DOMAIN --redirect --hsts
 HTTPS is required. The sign-in cookie is not sent over plain HTTP in production.
 
 Open the domain, sign in, and import the first monthly file under **Imports**.
+
+### The public website
+
+How the website works, its routes, its API and its troubleshooting: `docs/WEBSITE.md`.
+
+The website has its own name, such as `www.example.com`. Point it at the server, then:
+
+```bash
+sudo cp /srv/crm/infra/nginx/website.conf /etc/nginx/sites-available/website
+sudo sed -i 's/www.example.com example.com/YOUR-WEBSITE YOUR-BARE-DOMAIN/; s/www.example.com/YOUR-WEBSITE/g' /etc/nginx/sites-available/website
+sudo ln -s /etc/nginx/sites-available/website /etc/nginx/sites-enabled/website
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d YOUR-WEBSITE -d YOUR-BARE-DOMAIN --redirect --hsts
+```
+
+Set `WEBSITE_ORIGIN`, `WEBSITE_API_URL` and the two `WEBSITE_REVALIDATE_*` settings (section 4), and restart `crm-api`, `crm-worker` and `crm-website`. Then in the CRM:
+
+1. **Website settings**: the name, phone, email, colours, provinces you serve and the lead form. Save.
+2. **Pricing plans**: the plans and prices.
+3. **Website pages**: **Add starter pages**, edit each one, tick **Published on the website** and save. The website shows only published pages; until Home is published, its front page says the page is not here.
 
 ## 9. Backups
 
@@ -241,22 +267,22 @@ Practise this every month and write the result in [runbooks/restore-log.md](runb
 Read `CHANGELOG.md` first. The CRM is unavailable for a few minutes while it builds.
 
 1. `sudo systemctl start crm-backup`, then check that the new file exists.
-2. `sudo systemctl stop crm-admin crm-worker crm-api`
+2. `sudo systemctl stop crm-website crm-admin crm-worker crm-api`
 3. `sudo rsync -a --delete --exclude storage /srv/crm/ /srv/crm-previous/`
 4. Copy the new code (step 3), then install and build (step 5).
 5. Compare `.env.example` with `.env` and add new settings.
 6. Run `pnpm db:deploy` as the owner, then `pnpm db:seed`. `CHANGELOG.md` names each new migration under "Upgrade".
 7. Copy changed files from `infra/` (steps 7 and 8), then `sudo systemctl daemon-reload`.
-8. `sudo systemctl start crm-api crm-worker crm-admin`, then check `health/ready` and sign in.
+8. `sudo systemctl start crm-api crm-worker crm-admin crm-website`, then check `health/ready` and sign in.
 
 ## 11. Roll back
 
 Migrations stay compatible with the release before them, so going back one release needs only the old code:
 
 ```bash
-sudo systemctl stop crm-admin crm-worker crm-api
+sudo systemctl stop crm-website crm-admin crm-worker crm-api
 sudo rsync -a --delete --exclude storage /srv/crm-previous/ /srv/crm/
-sudo systemctl start crm-api crm-worker crm-admin
+sudo systemctl start crm-api crm-worker crm-admin crm-website
 ```
 
 Restore the database only if its data is damaged. Everything entered after that backup is lost.
@@ -268,7 +294,7 @@ If a migration fails, do not start the new version. On PostgreSQL the failed mig
 | What | How |
 | --- | --- |
 | Is it up? | `https://YOUR-DOMAIN/api/v1/health/ready` from an uptime monitor, every minute |
-| Logs | `journalctl -u crm-api -f`, also `crm-worker` and `crm-admin` |
+| Logs | `journalctl -u crm-api -f`, also `crm-worker`, `crm-admin` and `crm-website` |
 | One failed request | Search the log for the `requestId` in the error |
 | Nightly jobs | `SELECT job, run_date, attempts, finished_at, error FROM job_runs ORDER BY run_date DESC LIMIT 10` |
 | Agent pay | The worker posts earned amounts and clawbacks every few seconds and logs `Agent pay: N earned, N taken back`. If Agent pay never updates, check that `crm-worker` runs |
@@ -283,8 +309,12 @@ Logs contain no customer names, phone numbers or search text.
 | --- | --- |
 | `The environment is not valid` | The message names the setting in `.env` |
 | `origin_not_allowed` on every change | No address in `ADMIN_ORIGIN` is exactly the address in the browser, including `https://` |
+| The website form answers `origin_not_allowed`, or the browser console reports a CORS error | `WEBSITE_ORIGIN` does not hold the website's exact address, including `https://` and the port |
+| The website says "The website could not load" | `crm-website` cannot reach the API at `API_URL`: `systemctl status crm-api` |
+| A saved page or price takes a minute to show | `WEBSITE_REVALIDATE_URL` or `WEBSITE_REVALIDATE_SECRET` is not set, or differs between the API and the website. The System page lists failed `website.changed` messages |
+| New-lead emails are not sent | `SMTP_HOST` is not set, or the System page lists failed messages: their last error says why. A message is tried five times over about fifteen minutes |
 | Sign-in returns to the sign-in page | The site is open over HTTP. Use HTTPS |
-| 502 from Nginx | A service is down: `systemctl status crm-api crm-admin` |
+| 502 from Nginx | A service is down: `systemctl status crm-api crm-admin crm-website` |
 | An import stays on "Checking" | The worker is down: `systemctl status crm-worker` |
 | 413 on an import | The file is over 10 MB |
 | `permission denied for table` | The migrations did not run as `crm_owner`, or the grants in step 2 are missing |
@@ -302,6 +332,8 @@ Set these in `.env`, with the computer's own address:
 ```bash
 APP_SECRET=...                           # openssl rand -base64 48
 ADMIN_ORIGIN=http://192.168.1.10:3000,http://localhost:3000
+WEBSITE_ORIGIN=http://192.168.1.10:3001,http://localhost:3001
+WEBSITE_API_URL=http://192.168.1.10:4000/api/v1
 HOST=0.0.0.0
 TRUST_PROXY=true
 SECURE_COOKIES=false
@@ -310,12 +342,12 @@ SECURE_COOKIES=false
 Do steps 5 and 6. Then, to run everything in one terminal:
 
 ```bash
-./run.sh              # builds, then starts the API, the worker and the admin
+./run.sh              # builds, then starts the API, the worker, the admin and the website
 ./run.sh --no-build   # starts the last build
 ./run.sh dev          # development mode, reloads on change
 ```
 
-The output of all three is prefixed with `[api]`, `[worker]` or `[admin]`. Ctrl+C stops all three, and if one stops, `run.sh` stops the others. It refuses to start while ports 4000 or 3000 are in use. `ADMIN_PORT` in `.env` changes the admin port for `run.sh` only.
+The output of each is prefixed with `[api]`, `[worker]`, `[admin]` or `[website]`. Ctrl+C stops them all, and if one stops, `run.sh` stops the others. It refuses to start while ports 4000, 3000 or 3001 are in use. `ADMIN_PORT` and `WEBSITE_PORT` in `.env` change the admin and website ports for `run.sh` only.
 
 To keep them running without a terminal, start the three processes as your own user instead. They restart after a crash, but not after a reboot.
 
@@ -326,12 +358,13 @@ run() { systemd-run --user --unit="$1" --working-directory="$PWD/$2" -p Restart=
 run crm-api api dist/main.js
 run crm-worker api dist/worker.js
 run crm-admin admin node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3000
+run crm-website website node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3001
 ```
 
-Open `http://192.168.1.10:3000`. The API is at `http://192.168.1.10:4000/api/v1`. People must use exactly one of the addresses in `ADMIN_ORIGIN`.
+Open `http://192.168.1.10:3000`, and the website at `http://192.168.1.10:3001`. The API is at `http://192.168.1.10:4000/api/v1`. People must use exactly one of the addresses in `ADMIN_ORIGIN`.
 
 - Logs: `journalctl --user -u crm-api -f`
-- Stop: `systemctl --user stop crm-api crm-worker crm-admin`
+- Stop: `systemctl --user stop crm-api crm-worker crm-admin crm-website`
 - Keep running after you sign out: `sudo loginctl enable-linger $USER`
 
 ## Docker

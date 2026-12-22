@@ -19,6 +19,9 @@ export const PERMISSIONS = [
   'imports.upload',
   'imports.run',
   'files.download',
+  'leads.view',
+  'leads.manage',
+  'cms.manage',
   'exceptions.view',
   'exceptions.resolve',
   'reports.view',
@@ -54,6 +57,7 @@ const OWNER_ONLY: readonly Permission[] = [
   'policies.manage',
   'users.manage',
   'commission.rates',
+  'cms.manage',
 ];
 
 /** Starting roles. Once seeded, the database is the source of truth. */
@@ -143,6 +147,8 @@ export const DEFAULT_ROLES: readonly RoleDefinition[] = [
       'files.download',
       'payouts.view',
       'commission.view_own',
+      'leads.view',
+      'leads.manage',
       'exceptions.view',
       'exceptions.resolve',
       'reports.view',

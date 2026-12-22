@@ -8,9 +8,9 @@ Admin CRM that tracks every telecom sale (mostly Rogers) from booking → instal
 
 ## Current state
 
-As of 2026-12-15 (0.3.0), `api/`, `admin/`, `packages/*` and `infra/` exist and are tested. `website/` does not exist yet. There is no git repository or CI yet.
+As of 2026-12-15 (0.3.0), `api/`, `admin/`, `website/`, `packages/*` and `infra/` exist and are tested. There is no git repository or CI yet.
 
-**Phase 1 runs on the database alone.** Redis, BullMQ, Meilisearch, S3 storage and the outbox relay are targets, not in use. See `docs/adr/0003-database-backed-services.md` before adding one. Where this file names them, the database-backed version applies for now.
+**Phase 1 runs on the database alone.** Redis, BullMQ, Meilisearch and S3 storage are targets, not in use. The outbox relay runs in the database worker (ADR 0010). See `docs/adr/0003-database-backed-services.md` before adding one. Where this file names them, the database-backed version applies for now.
 
 **Keep the documentation current in the same change:**
 
@@ -23,6 +23,7 @@ As of 2026-12-15 (0.3.0), `api/`, `admin/`, `packages/*` and `infra/` exist and 
 
 - `docs/CRM_PLAN.md`: product plan (scope, schema, rules, KPIs, roadmap, open questions).
 - `docs/IMPLEMENTATION_PLAN.md`: data analysis, corrections to the product plan, milestones M0-M6 and migration sign-off. Read it before schema, import or payout work. Its recommendations marked **confirm** are not approved yet.
+- `docs/WEBSITE.md`: the public website, its routes, blocks, lead form and API.
 - `resources/`: the real Sep and Oct 2026 order exports and agreement PDFs. They contain customer personal data. Never commit them, copy rows into fixtures, docs or logs, or send them to an external service. Use synthetic data in tests.
 - Each `*_all.csv` holds the same rows as its partner with the columns reordered. Never import both.
 - `.claude/rules/`: coding standards (`general.md`, `nestjs.md`, `nextjs.md`).
@@ -66,7 +67,7 @@ Every change must be production-ready. No placeholders, TODO stubs, mock data in
 api/              NestJS backend: src/modules/{orders,customers,agents,payouts,imports,exceptions,reports,auth,audit}
                   Background jobs live here too, with their own entrypoint (src/worker.ts)
 admin/            Next.js admin panel (the CRM frontend)
-website/          public website (later; not planned yet)
+website/          public website (Next.js; pages and prices from the CRM's public API)
 packages/         code shared by the folders above
   contracts/      zod schemas + inferred types shared by api and admin
   domain/         pure TS: state machines, normalizers, validators, notes parser (no I/O)

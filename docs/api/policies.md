@@ -43,6 +43,8 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.commission.startsOn` | date or null |  |
 | `items[].config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
 | `items[].config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
+| `items[].config.leads` | object | Default: `{"duplicateWindowDays":30}` |
+| `items[].config.leads.duplicateWindowDays` | integer | minimum 0, maximum 365 |
 | `items[].reason` | string |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].createdBy` | string |  |
@@ -97,6 +99,9 @@ Response shape, with example values:
           "tierMinimums": [
             1
           ]
+        },
+        "leads": {
+          "duplicateWindowDays": 1
         }
       },
       "reason": "text",
@@ -146,6 +151,8 @@ Response shape, with example values:
 | `config.commission.startsOn` | date or null | yes |  |
 | `config.commission.tierCountUnit` | choice | yes | One of: `orders`, `lines` |
 | `config.commission.tierMinimums` | list of integer | yes | at least 1 items, at most 10 items |
+| `config.leads` | object | no | Default: `{"duplicateWindowDays":30}` |
+| `config.leads.duplicateWindowDays` | integer | yes | minimum 0, maximum 365 |
 | `reason` | string | yes | at most 1000 characters |
 
 ### Response 201
@@ -177,6 +184,8 @@ Response shape, with example values:
 | `config.commission.startsOn` | date or null |  |
 | `config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
 | `config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
+| `config.leads` | object | Default: `{"duplicateWindowDays":30}` |
+| `config.leads.duplicateWindowDays` | integer | minimum 0, maximum 365 |
 | `reason` | string |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `createdBy` | string |  |
@@ -228,6 +237,9 @@ Response shape, with example values:
       "tierMinimums": [
         1
       ]
+    },
+    "leads": {
+      "duplicateWindowDays": 1
     }
   },
   "reason": "text",

@@ -35,6 +35,7 @@ export const ERROR_CODES = {
     409,
     'Only a draft or cancelled order with no commission owed can be deleted. Cancel it first.',
   ],
+  lead_converted: [409, 'The lead was converted to an order, so its status no longer changes.'],
   import_already_uploaded: [409, 'The same file was already imported.'],
   import_not_ready: [409, 'The import is not in a state that allows this action.'],
   import_unconfirmed: [409, 'The import uses business meanings that are not confirmed yet.'],
@@ -55,6 +56,7 @@ export const ERROR_CODES = {
     'A step against the stage line must be marked as needing an override.',
   ],
   invalid_file: [422, 'The file is not of the expected type or cannot be read.'],
+  captcha_failed: [422, 'The spam check failed. Reload the page and send the form again.'],
   rate_limited: [429, 'There were too many requests. Wait and try again.'],
   internal_error: [
     500,

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ClientRequestOf, Endpoint } from '@crm/contracts';
+import type { ClientRequestOf, Endpoint, ResponseOf } from '@crm/contracts';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,7 @@ export function RecordDialog<E extends Endpoint>({
   version,
   refresh = [],
   toRequest,
+  onDone,
   children,
 }: {
   endpoint: E;
@@ -35,12 +36,15 @@ export function RecordDialog<E extends Endpoint>({
   /** Query groups to refresh after saving, besides the endpoint's own. */
   refresh?: readonly string[];
   toRequest: (read: (name: string) => string | undefined, form: FormData) => ClientRequestOf<E>;
+  /** Runs after a successful save, for example to open the new record. */
+  onDone?: (result: ResponseOf<E>) => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const action = useAction(endpoint, [endpoint.tag, ...refresh], () => {
+  const action = useAction(endpoint, [endpoint.tag, ...refresh], (result) => {
     setOpen(false);
     toast.success(done);
+    onDone?.(result);
   });
   const close = () => {
     setOpen(false);

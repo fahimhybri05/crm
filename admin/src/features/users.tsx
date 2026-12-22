@@ -56,6 +56,7 @@ const TOGGLES = [
   ['canViewCommission', 'See commission amounts'],
   ['canChangeStatus', 'Change service status'],
   ['canExport', 'Export reports'],
+  ['canViewLeads', 'Work the leads inbox'],
 ] as const satisfies readonly (readonly [Exclude<AccessKey, 'orderScope'>, string])[];
 
 const toFormValue = (value: string | boolean | null) => (value === null ? '' : String(value));

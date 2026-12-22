@@ -556,6 +556,7 @@ Response shape, with example values:
 | `order.lines[].quantity` | integer | no | minimum 1, maximum 100. Default: `1` |
 | `order.lines[].monthlyPriceCents` | integer or null | no | minimum 0 |
 | `order.note` | string or null | no | at most 5000 characters |
+| `order.leadId` | UUID or null | no | The lead this order comes from. The lead becomes converted, linked to the order |
 | `rememberProducts` | list of object | no | at most 20 items. Default: `[]` |
 | `rememberProducts[].key` | string | yes | at most 191 characters |
 | `rememberProducts[].productId` | UUID | yes |  |

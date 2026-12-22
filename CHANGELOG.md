@@ -2,6 +2,89 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.17.1] - 2026-12-22
+
+### Fixed
+
+- API reference (`docs/api`): optional text fields, such as the website settings' `brandName`, `phone` and `hours`, were listed as "any or null", with a number in the examples. They now read "string or null", with their length limits. The generator (`api/scripts/generate-docs.ts`) documents a field that tidies its value (trims it, turns an empty string into null) by its type before tidying.
+- API reference: fields that take one of several shapes are documented in full. `change` in `POST /orders/bulk` and `card` in the rate card endpoints list the discriminator (`kind`) with its values, then each shape's fields marked with the value they belong to. `assignee` in `GET /leads` reads "UUID or choice". A field that really holds any JSON, such as an audit entry's `diff`, reads "JSON value".
+- Website: with no brand name set, the header and footer no longer repeat the dealer line. The form's confirmation heading reads "Request sent" instead of repeating "Thank you." The province list shows "Northwest Territories".
+
+### Added
+
+- `docs/WEBSITE.md`: the public website's architecture, routes, blocks, lead form, public and CRM endpoints, caching, security, settings, deployment and troubleshooting.
+
+## [0.17.0] - 2026-12-22
+
+### Added
+
+- The public website (spec §4, ADR 0010), a new app in `website/` on port 3001. Every page is built from blocks edited in the CRM, and every price comes from Pricing plans, so the website changes without code. The lead form starts with the visitor's address, as on the dealer's current site, then asks for the name, phone, email, service and consent, and sends the lead straight to the CRM. It shows the "Rogers Authorized Dealer" line as text, with no provider logo. Brand colours, name, contact details and footer come from Website settings. Search engines get a title, description, share image and canonical address per page, `sitemap.xml`, `robots.txt` and LocalBusiness data on the front page. Pages are rendered on request from CRM reads cached for up to a minute, so a build never needs the CRM running.
+- Website pages (CMS). A page has an address, a title, a menu label and order, search-engine fields, and up to 40 blocks: hero (with the address form), plans, services, reasons, steps, questions, testimonials, text, lead form and call to action. Pages start unpublished. Every save keeps a revision, which can be opened and saved again to go back. Starter pages for Home, Internet, TV, Bundles, Business internet, 5G Home Internet, Mobile, About, Contact, FAQ, Privacy and Terms can be added in one step. `api`: `GET`, `POST /cms-pages`, `GET`, `PUT /cms-pages/:id` (with `If-Match`), `GET /cms-pages/:id/revisions`, `GET /cms-pages/:id/revisions/:version`, `POST /cms-pages/starter`, and the public `GET /public/pages/:slug`. `GET /public/site` also lists the published pages. `admin`: Website pages, with a block editor. Needs `cms.manage`.
+- Website settings: the name the website shows, a tagline, and the provinces the dealer serves; the lead form offers only those provinces.
+- The website refreshes at once after a page, plan or setting is saved: the worker posts to `WEBSITE_REVALIDATE_URL` with `WEBSITE_REVALIDATE_SECRET` through the outbox (topic `website.changed`). Without them, changes show within a minute.
+- Settings `WEBSITE_PORT`, `WEBSITE_API_URL`, `WEBSITE_REVALIDATE_URL` and `WEBSITE_REVALIDATE_SECRET`; `infra/systemd/crm-website.service` and `infra/nginx/website.conf`, which passes only `/api/v1/public/` to the API. `./run.sh` also builds and starts the website.
+- Database: tables `cms_pages` and the append-only `cms_page_revisions`.
+
+### Safeguards
+
+- A page save must state `published` and `navOrder`, so leaving them out never unpublishes a page or moves it in the menu. Titles are capped at 191 characters, which MySQL stores. The front page keeps the address `home`. A link may not start with `//`, which a browser reads as another website.
+- `GET /cms-pages/:id/revisions` is paginated (`cursor`, `limit`). A page whose saved blocks include a kind this release no longer reads reports `droppedBlocks`; the editor warns before a save removes them.
+- The page editor asks before removing a block, warns before leaving with unsaved changes, and offers to reload when someone else saved the page first. Opening an earlier version brings back its content and keeps the current address and published state.
+- The lead form fetches a new form token when the page was left open for a day, sends the visitor back to the address step when the CRM refuses the address, and moves the cursor to the first field to fix.
+- The API refuses to start with only one of `WEBSITE_REVALIDATE_URL` and `WEBSITE_REVALIDATE_SECRET`. The built website needs `WEBSITE_API_URL`.
+
+### Upgrade
+
+1. Back up, then run `pnpm db:deploy`. Migration `20261222065117_cms_pages` adds the two tables. It only adds, so the 0.16.1 code keeps working if you roll back.
+2. Set `WEBSITE_ORIGIN`, `WEBSITE_API_URL`, `WEBSITE_REVALIDATE_URL` and `WEBSITE_REVALIDATE_SECRET` (see `docs/DEPLOYMENT.md`), install `crm-website.service` and the website's Nginx site, and restart the API, the worker and the website.
+3. In the CRM: Website pages, Add starter pages; edit and publish each page.
+
+## [0.16.1] - 2026-12-22
+
+Fixes from the review of 0.16.0. No migration.
+
+### Changed
+
+- The lead form proves its fill time with a signed token instead of a time the browser reports. The website fetches `GET /public/form-token` when it shows the form and sends it back as `formToken` on `POST /public/leads`, which no longer takes `elapsedMs`. A token that is forged, younger than `LEAD_MIN_FILL_SECONDS` or older than a day is answered like a success and saved nowhere.
+- The public endpoints send CORS headers to the addresses in `WEBSITE_ORIGIN`, so the website's form can post from the visitor's browser and the per-address limit and Turnstile see the visitor's own address. No other endpoint is shared across origins.
+- The new-lead email holds no name or postal code: only the service, the duplicate flag and a link that opens the lead after sign-in. Its subject is "New lead in the CRM".
+- A user who sees only their own leads saves a new lead assigned to themselves; assigning it to someone else is refused.
+- A user who cannot see contact details searches leads by name only: a search with a digit or `@` is refused, because it would test a hidden phone number or email.
+- Lead names and emails are limited to 191 characters, as the MySQL columns are; a longer one was refused by the database with a server error.
+
+### Fixed
+
+- Changing a pricing plan failed with a server error whenever a price was part of the change, and a change that named only some fields reset the others (promo, features, badge, product link, shown on the website). A PATCH now changes only the fields it names. The plan form can link the plan to an order product.
+- The audit log no longer receives a lead's name or postal code when they change, nor the addresses that receive lead emails when the website settings are saved; it records only that they changed.
+- Deleting an order made from a lead returns the lead to its default working status, unlinked, so it can be converted again. Before, the lead stayed converted to a deleted order.
+- An outbox message whose worker stopped mid-send is marked failed after the fifth attempt instead of being tried again every five minutes, and a slow send can no longer be recorded twice. Mail server errors are stored without email addresses.
+- Saved website settings that no longer parse are refused on the admin page, instead of showing the defaults that the next save would write over the real values. The public site and the mailer still fall back to the defaults.
+- `admin`: New order from a lead that cannot be read (deleted, out of scope, or a failed request) shows the error with Try again, instead of "Reading the lead" forever.
+- `admin`: the Leads list no longer shows a second, page-only search box next to the server search.
+- `docs`: `WEBSITE_ORIGIN` is described as what it is, a browser rule. It does not stop scripts, which send no origin: the honeypot, the signed fill time, the per-address limit and Turnstile do that.
+
+## [0.16.0] - 2026-12-22
+
+### Added
+
+- Leads inbox (spec §9, ADR 0010). Leads arrive from the website form or are entered by hand, with name, phone (saved as E.164), email, address, postal code (A1A 1A1), the service asked about and a message. Website leads keep the page, referrer, UTM values and the consent text the person agreed to, with the time. Counters for New, follow-ups due today and overdue; filters by status, stage, assignee, service, creation date, follow-up and possible duplicates; search by name, phone or email. Each lead has a status, an assignee, a follow-up date and notes that are never changed or removed. Contact details are masked until "Show in full", which is audited. `api`: `GET /leads`, `GET /leads/counts`, `GET /leads/assignees`, `GET /leads/:id`, `POST /leads`, `PATCH /leads/:id` (with `If-Match`), `POST /leads/:id/reveal`, `POST /leads/:id/notes`. `admin`: a Leads page and a lead page.
+- Lead statuses are configurable: New, Contacted, Follow up, Converted, Not qualified and Not interested to start, each on a fixed stage. `api`: `GET`, `POST /lead-statuses` and `PATCH /lead-statuses/:id`. `admin`: Lead statuses page.
+- Converting a lead: "Convert to order" opens the New order form filled from the lead (name, address, postal code, and the contact details when the user may see them; the Website source for website leads). Creating the order converts the lead in the same transaction and links both ways (`leadId` on `POST /orders` and on order details). A lead converts once, and a converted lead keeps its status.
+- Duplicate leads: a lead whose phone or email matches a lead from the last 30 days is kept and flagged, with a link to the first one. The window is the business rule `leads.duplicateWindowDays`; 0 turns it off.
+- Pricing plans, the one place for website prices (spec §4.2): category, name, label, monthly and promo price, promo end date, features, badge, order, and a date after which the plan is hidden. Plans are turned off, never deleted. `api`: `GET`, `POST /pricing-plans` and `PATCH /pricing-plans/:id`. `admin`: Pricing plans page.
+- Website settings, saved as versions (spec §4.3, §4.4): the "Rogers Authorized Dealer" line, business details, logo, colours, social links, footer and disclaimer, and the lead form (email required or not, services, consent text, success message, who gets new-lead emails, Turnstile site key). `api`: `GET` and `PUT /site-settings` (with `If-Match`). `admin`: Website settings page.
+- Public endpoints for the website: `GET /public/site` (settings and the plans to show) and `POST /public/leads`, with a honeypot, a minimum fill time, five requests a minute per address, and Cloudflare Turnstile when it is set up. Only the addresses in `WEBSITE_ORIGIN` may call them from a browser, and nothing else.
+- New-lead email, sent by the worker through the outbox after the lead is saved. Without a mail server it is skipped; a message that fails five times is kept as failed. `api`: `GET /outbox` and `POST /outbox/:id/retry`. `admin`: an Email delivery panel on Website settings for users who manage users.
+- Permissions `leads.view` and `leads.manage` (Super Admin, Admin, Employee) and `cms.manage` (Super Admin). A user's own setting "Work the leads inbox" can take the leads permissions away.
+- Settings `WEBSITE_ORIGIN`, `LEAD_MIN_FILL_SECONDS`, `TURNSTILE_SECRET`, `TURNSTILE_VERIFY_URL` and `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`.
+- Database: tables `lead_statuses`, `leads`, the append-only `lead_notes` and `site_settings_versions`, and `pricing_plans`; columns `outbox.status`, `next_attempt_at` and `last_error`, and `user_access.can_view_leads`; the lead source `WEBSITE`.
+
+### Upgrade
+
+1. Back up, then run `pnpm db:deploy`. Migration `20261222061751_website_leads` adds tables and columns, seeds the six lead statuses and the `WEBSITE` source, and grants the new permissions. It only adds, so the 0.15.0 code keeps working if you roll back.
+2. Optional: set the SMTP settings to email new leads, and `WEBSITE_ORIGIN` once the website runs (see `docs/DEPLOYMENT.md`). Then restart the API and the worker.
+3. Under Website settings, check the business details and the lead form, and save once.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added

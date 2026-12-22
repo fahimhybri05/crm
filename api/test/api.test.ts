@@ -3,8 +3,19 @@ import { Prisma } from '@crm/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
+import { issueFormToken } from '../src/website/form-token.js';
 import { CommissionEngine, StaleContext } from '../src/commission/engine.js';
-import { PASSWORD, SECOND_ORIGIN, startWorld, type Client, type World } from './harness.js';
+import {
+  APP_SECRET,
+  PASSWORD,
+  REVALIDATE_SECRET,
+  SECOND_ORIGIN,
+  startWorld,
+  TURNSTILE_PASS,
+  WEBSITE_ORIGIN,
+  type Client,
+  type World,
+} from './harness.js';
 import { agreementLines, textPdf } from './pdf.js';
 
 const today = businessToday('America/Vancouver');
@@ -75,7 +86,8 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
   it('serves every documented endpoint and protects it', async () => {
     const visitor = world.client();
     for (const endpoint of allEndpoints) {
-      const params = { id: missingId, month: '2026-12' };
+      // The slug is not valid, so the public page lookup answers 400 without reading a page.
+      const params = { id: missingId, month: '2026-12', version: 1, slug: 'Not_A_Slug' };
       const { status } = await visitor.raw(
         toHttpRequest(endpoint, { params } as never, { version: 1, idempotencyKey: 'abcdefgh' }),
       );
@@ -91,7 +103,9 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     await client.ok(api.auth.signIn, { body: { email: nobody.email, password: PASSWORD } });
     for (const endpoint of allEndpoints.filter((e) => e.permission)) {
       const { status } = await client.raw(
-        toHttpRequest(endpoint, { params: { id: missingId, month: '2026-12' } } as never),
+        toHttpRequest(endpoint, {
+          params: { id: missingId, month: '2026-12', version: 1 },
+        } as never),
       );
       expect(status, `${endpoint.method} ${endpoint.path}`).toBe(403);
     }
@@ -1329,6 +1343,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         canViewCommission: null,
         canChangeStatus: null,
         canExport: false,
+        canViewLeads: null,
       });
       const second = await owner.fails(api.users.create, {
         body: {
@@ -2532,6 +2547,573 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { version: installed.version },
       );
       expect(forbidden.code).toBe('forbidden');
+    });
+  });
+  describe('leads and website', () => {
+    let phones = 100;
+    const nextPhone = () =>
+      `604 555 ${provider === 'mysql' ? '2' : '1'}${String((phones += 1)).padStart(3, '0')}`;
+    const website = () => {
+      const client = world.client();
+      client.origin = WEBSITE_ORIGIN;
+      return client;
+    };
+    const leadForm = (change: object = {}) => ({
+      name: 'Sam Tester',
+      phone: nextPhone(),
+      email: `sam-${phones}@example.com`,
+      postalCode: 'v6b1a1',
+      serviceInterest: 'internet',
+      consent: true as const,
+      sourcePage: 'https://www.example.com/internet',
+      utm: { source: 'google', medium: 'cpc', campaign: 'winter' },
+      // Issued 15 seconds ago, as if a person took that long to fill the form in.
+      formToken: issueFormToken(APP_SECRET, new Date(Date.now() - 15_000)),
+      ...change,
+    });
+    const newestLead = async () => {
+      const { items } = await owner.ok(api.leads.list, { query: { limit: 1 } });
+      const lead = items[0];
+      if (!lead) throw new Error('No lead');
+      return owner.ok(api.leads.get, { params: { id: lead.id } });
+    };
+
+    it('takes the website form and emails nobody without a mail server', async () => {
+      const form = leadForm();
+      const reply = await website().ok(api.publicSite.submitLead, { body: form });
+      expect(reply.message).toMatch(/Thank you/);
+      const lead = await newestLead();
+      expect(lead).toMatchObject({
+        channel: 'website',
+        name: 'Sam Tester',
+        postalCode: 'V6B 1A1',
+        serviceInterest: 'internet',
+        status: { code: 'new', stage: 'new' },
+        utm: { source: 'google', medium: 'cpc', campaign: 'winter' },
+        sourcePage: 'https://www.example.com/internet',
+        duplicateOfId: null,
+      });
+      expect(lead.phone).toMatch(/^••• ••• \d{4}$/);
+      expect(lead.consentText).toMatch(/agree to be contacted/);
+      expect(lead.consentAt).not.toBeNull();
+
+      const message = await world.app.prisma.outboxMessage.findFirstOrThrow({
+        where: { topic: 'lead.created', payload: { equals: { leadId: lead.id } } },
+      });
+      expect(message.status).toBe('pending');
+      await world.runJobs();
+      const sent = await world.app.prisma.outboxMessage.findUniqueOrThrow({
+        where: { id: message.id },
+      });
+      expect(sent).toMatchObject({ status: 'skipped', attempts: 1 });
+      expect(sent.lastError).toMatch(/SMTP_HOST/);
+    });
+
+    it('answers bots like people and saves nothing', async () => {
+      const before = await world.app.prisma.lead.count();
+      await website().ok(api.publicSite.submitLead, { body: leadForm({ website: 'http://spam' }) });
+      const { token } = await website().ok(api.publicSite.formToken);
+      await website().ok(api.publicSite.submitLead, { body: leadForm({ formToken: token }) });
+      const forged = `${Date.now() - 60_000}.${'0'.repeat(32)}`;
+      await website().ok(api.publicSite.submitLead, { body: leadForm({ formToken: forged }) });
+      const stale = issueFormToken(APP_SECRET, new Date(Date.now() - 2 * 86_400_000));
+      await website().ok(api.publicSite.submitLead, { body: leadForm({ formToken: stale }) });
+      expect(await world.app.prisma.lead.count()).toBe(before);
+    });
+
+    it('lets only the website origin call the public endpoints from a browser', async () => {
+      const preflight = (url: string, origin: string) =>
+        world.app.nest.inject({
+          method: 'OPTIONS',
+          url,
+          headers: {
+            origin,
+            'access-control-request-method': 'POST',
+            'access-control-request-headers': 'content-type',
+          },
+        });
+      const allowed = await preflight('/api/v1/public/leads', WEBSITE_ORIGIN);
+      expect(allowed.headers['access-control-allow-origin']).toBe(WEBSITE_ORIGIN);
+      const stranger = await preflight('/api/v1/public/leads', 'https://evil.example.net');
+      expect(stranger.headers['access-control-allow-origin']).toBeUndefined();
+      const admin = await preflight('/api/v1/leads', WEBSITE_ORIGIN);
+      expect(admin.headers['access-control-allow-origin']).toBeUndefined();
+    });
+
+    it('checks the form fields', async () => {
+      const phone = await website().fails(api.publicSite.submitLead, {
+        body: leadForm({ phone: '12' }),
+      });
+      expect(phone.issues?.[0]?.path).toBe('phone');
+      const postal = await website().fails(api.publicSite.submitLead, {
+        body: leadForm({ postalCode: '90210' }),
+      });
+      expect(postal.issues?.[0]?.path).toBe('postalCode');
+      const consent = await website().fails(api.publicSite.submitLead, {
+        body: leadForm({ consent: false }),
+      });
+      expect(consent.issues?.[0]?.path).toBe('consent');
+      const service = await website().fails(api.publicSite.submitLead, {
+        body: leadForm({ serviceInterest: 'satellite' }),
+      });
+      expect(service.issues?.[0]?.path).toBe('serviceInterest');
+    });
+
+    it('lets the website send only the public form', async () => {
+      const refused = await website().fails(api.leads.create, {
+        body: { name: 'X', phone: nextPhone() },
+      });
+      expect(refused.code).toBe('origin_not_allowed');
+      const stranger = world.client();
+      stranger.origin = 'https://evil.example.net';
+      const blocked = await stranger.fails(api.publicSite.submitLead, { body: leadForm() });
+      expect(blocked.code).toBe('origin_not_allowed');
+    });
+
+    it('flags a repeat phone or email as a duplicate of the first lead', async () => {
+      const phone = nextPhone();
+      const first = await owner.ok(api.leads.create, {
+        body: { name: 'First Caller', phone, email: `repeat-${provider}@example.com` },
+      });
+      const byPhone = await owner.ok(api.leads.create, {
+        body: { name: 'Second Caller', phone: phone.replace(/ /g, '-') },
+      });
+      expect(byPhone.duplicateOfId).toBe(first.id);
+      const byEmail = await owner.ok(api.leads.create, {
+        body: { name: 'Third Caller', phone: nextPhone(), email: `REPEAT-${provider}@example.com` },
+      });
+      expect(byEmail.duplicateOfId).toBe(first.id);
+      const original = await owner.ok(api.leads.get, { params: { id: first.id } });
+      expect(original.duplicates.map((lead) => lead.id)).toEqual([byPhone.id, byEmail.id]);
+      const flagged = await owner.ok(api.leads.list, { query: { duplicates: 'true', limit: 200 } });
+      expect(flagged.items.map((lead) => lead.id)).toEqual(
+        expect.arrayContaining([byPhone.id, byEmail.id]),
+      );
+      expect(flagged.items.map((lead) => lead.id)).not.toContain(first.id);
+    });
+
+    it('shows contact details only through an audited reveal', async () => {
+      const phone = nextPhone();
+      const lead = await owner.ok(api.leads.create, {
+        body: { name: 'Reveal Me', phone, address: '12 Main St, Vancouver BC' },
+      });
+      expect(lead.address).toBe('Hidden');
+      const shown = await owner.ok(api.leads.reveal, { params: { id: lead.id } });
+      expect(shown.phone).toBe(`+1${phone.replace(/\D/g, '')}`);
+      expect(shown.address).toBe('12 Main St, Vancouver BC');
+      const entry = await world.app.prisma.auditLog.findFirst({
+        where: { action: 'lead.revealed', entityId: lead.id },
+      });
+      expect(entry).not.toBeNull();
+      expect((await dataEntry.fails(api.leads.list, {})).code).toBe('forbidden');
+      expect((await dataEntry.fails(api.leads.reveal, { params: { id: lead.id } })).code).toBe(
+        'forbidden',
+      );
+    });
+
+    it('moves a lead between statuses but converts only with an order', async () => {
+      const lead = await owner.ok(api.leads.create, {
+        body: { name: 'Mover', phone: nextPhone() },
+      });
+      const { items: statuses } = await owner.ok(api.leadStatuses.list);
+      const id = (code: string) => statuses.find((status) => status.code === code)?.id ?? '';
+      const moved = await owner.ok(
+        api.leads.update,
+        {
+          params: { id: lead.id },
+          body: { statusId: id('follow_up'), followUpOn: addDays(today, -1) },
+        },
+        { version: lead.version },
+      );
+      expect(moved).toMatchObject({ status: { code: 'follow_up' }, followUpOverdue: true });
+      const counts = await owner.ok(api.leads.counts);
+      expect(counts.overdue).toBeGreaterThanOrEqual(1);
+      const overdue = await owner.ok(api.leads.list, {
+        query: { followUp: 'overdue', limit: 200 },
+      });
+      expect(overdue.items.map((item) => item.id)).toContain(lead.id);
+
+      const converted = await owner.fails(
+        api.leads.update,
+        { params: { id: lead.id }, body: { statusId: id('converted') } },
+        { version: moved.version },
+      );
+      expect(converted.code).toBe('transition_not_allowed');
+      const stale = await owner.fails(
+        api.leads.update,
+        { params: { id: lead.id }, body: { name: 'Stale' } },
+        { version: lead.version },
+      );
+      expect(stale.code).toBe('version_conflict');
+
+      const noted = await owner.ok(api.leads.addNote, {
+        params: { id: lead.id },
+        body: { body: 'Called, wants a quote' },
+      });
+      expect(noted.notes.map((note) => note.body)).toEqual(['Called, wants a quote']);
+    });
+
+    it('converts a lead into an order, once', async () => {
+      const lead = await owner.ok(api.leads.create, {
+        body: { name: 'Buyer', phone: nextPhone() },
+      });
+      const order = await createOrder({ leadId: lead.id, status: 'draft' });
+      const detail = await owner.ok(api.orders.get, { params: { id: order.id } });
+      expect(detail.leadId).toBe(lead.id);
+      const converted = await owner.ok(api.leads.get, { params: { id: lead.id } });
+      expect(converted).toMatchObject({
+        convertedOrderId: order.id,
+        status: { stage: 'converted' },
+      });
+
+      const again = await owner.fails(api.orders.create, { body: orderBody({ leadId: lead.id }) });
+      expect(again.issues?.[0]?.path).toBe('leadId');
+      const { items: statuses } = await owner.ok(api.leadStatuses.list);
+      const closed = statuses.find((status) => status.stage === 'closed')?.id ?? '';
+      const final = await owner.fails(
+        api.leads.update,
+        { params: { id: lead.id }, body: { statusId: closed } },
+        { version: converted.version },
+      );
+      expect(final.code).toBe('lead_converted');
+
+      const latest = await owner.ok(api.orders.get, { params: { id: order.id } });
+      await owner.ok(
+        api.orders.remove,
+        { params: { id: order.id }, body: { reason: 'Entered twice' } },
+        { version: latest.version },
+      );
+      const reopened = await owner.ok(api.leads.get, { params: { id: lead.id } });
+      expect(reopened).toMatchObject({
+        convertedOrderId: null,
+        convertedAt: null,
+        status: { stage: 'working' },
+      });
+      const renamed = await owner.ok(
+        api.leads.update,
+        { params: { id: lead.id }, body: { name: 'Renamed Person' } },
+        { version: reopened.version },
+      );
+      const entry = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'lead.updated', entityId: lead.id },
+        orderBy: { id: 'desc' },
+      });
+      expect(entry.diff).toEqual({ name: { changed: true } });
+      expect(renamed.name).toBe('Renamed Person');
+    });
+
+    it('shows a narrowed user only the leads assigned to them', async () => {
+      const employee = await world.createUser('employee', { access: { orderScope: 'assigned' } });
+      const client = world.client();
+      await client.ok(api.auth.signIn, { body: { email: employee.email, password: PASSWORD } });
+      const mine = await owner.ok(api.leads.create, {
+        body: { name: 'Mine', phone: nextPhone(), assignedUserId: employee.id },
+      });
+      const other = await owner.ok(api.leads.create, {
+        body: { name: 'Other', phone: nextPhone() },
+      });
+      const { items } = await client.ok(api.leads.list, { query: { limit: 200 } });
+      expect(items.map((lead) => lead.id)).toEqual([mine.id]);
+      expect((await client.fails(api.leads.get, { params: { id: other.id } })).code).toBe(
+        'not_found',
+      );
+      const assignees = await owner.ok(api.leads.assignees);
+      expect(assignees.items.map((user) => user.id)).toContain(employee.id);
+      const own = await client.ok(api.leads.create, {
+        body: { name: 'Walk-in', phone: nextPhone() },
+      });
+      expect(own.assignedUser?.id).toBe(employee.id);
+      const colleague = await world.createUser('employee');
+      const elsewhere = await client.fails(api.leads.create, {
+        body: { name: 'Walk-in', phone: nextPhone(), assignedUserId: colleague.id },
+      });
+      expect(elsewhere.issues?.[0]?.path).toBe('assignedUserId');
+
+      const off = await world.createUser('employee', { access: { canViewLeads: false } });
+      const blocked = world.client();
+      await blocked.ok(api.auth.signIn, { body: { email: off.email, password: PASSWORD } });
+      expect((await blocked.fails(api.leads.list, {})).code).toBe('forbidden');
+      const refused = await owner.fails(api.leads.create, {
+        body: { name: 'Nobody', phone: nextPhone(), assignedUserId: off.id },
+      });
+      expect(refused.issues?.[0]?.path).toBe('assignedUserId');
+    });
+
+    it('keeps one default lead status per stage', async () => {
+      const added = await owner.ok(api.leadStatuses.create, {
+        body: { code: `callback_${provider}`, name: 'Callback booked', stage: 'working' },
+      });
+      expect(added).toMatchObject({ stage: 'working', isDefault: false, active: true });
+      const { items } = await owner.ok(api.leadStatuses.list);
+      const newDefault = items.find((status) => status.code === 'new');
+      const refused = await owner.fails(
+        api.leadStatuses.update,
+        { params: { id: newDefault?.id ?? '' }, body: { active: false } },
+        { version: newDefault?.version ?? 0 },
+      );
+      expect(refused.code).toBe('status_is_default');
+    });
+
+    it('keeps prices in one place and shows only current plans', async () => {
+      const plan = await owner.ok(api.pricingPlans.create, {
+        body: {
+          category: 'internet',
+          name: `Internet 1.5 Gbps ${provider}`,
+          label: '1.5 Gbps',
+          monthlyPriceCents: 9500,
+          promoPriceCents: 7000,
+          promoEndsOn: addDays(today, 30),
+          features: ['Unlimited usage'],
+          badge: 'Most popular',
+        },
+      });
+      expect(plan).toMatchObject({ shown: true, currency: 'CAD', monthlyPriceCents: 9500 });
+      const tooHigh = await owner.fails(
+        api.pricingPlans.update,
+        { params: { id: plan.id }, body: { promoPriceCents: 9900 } },
+        { version: plan.version },
+      );
+      expect(tooHigh.issues?.[0]?.path).toBe('promoPriceCents');
+      const { items: products } = await owner.ok(api.reference.products);
+      const product = products[0];
+      if (!product) throw new Error('No product');
+      const linked = await owner.ok(
+        api.pricingPlans.update,
+        { params: { id: plan.id }, body: { productId: product.id, monthlyPriceCents: 9900 } },
+        { version: plan.version },
+      );
+      // A PATCH changes only what it names: the promo, features and badge stay.
+      const renamed = await owner.ok(
+        api.pricingPlans.update,
+        { params: { id: plan.id }, body: { name: `Internet 1.5 Gig ${provider}` } },
+        { version: linked.version },
+      );
+      expect(renamed).toMatchObject({
+        name: `Internet 1.5 Gig ${provider}`,
+        monthlyPriceCents: 9900,
+        promoPriceCents: 7000,
+        features: ['Unlimited usage'],
+        badge: 'Most popular',
+        productId: product.id,
+        active: true,
+      });
+      const priced = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'pricing_plan.updated', entityId: plan.id },
+        orderBy: { id: 'asc' },
+      });
+      expect(priced.diff).toMatchObject({ monthlyPriceCents: { from: 9500, to: 9900 } });
+      const ended = await owner.ok(api.pricingPlans.create, {
+        body: {
+          category: 'tv',
+          name: `Old TV ${provider}`,
+          monthlyPriceCents: 4000,
+          promoPriceCents: 3000,
+          promoEndsOn: addDays(today, -1),
+        },
+      });
+      const expired = await owner.ok(api.pricingPlans.create, {
+        body: {
+          category: 'tv',
+          name: `Gone TV ${provider}`,
+          monthlyPriceCents: 4000,
+          validUntil: addDays(today, -1),
+        },
+      });
+      expect(expired.shown).toBe(false);
+
+      const site = await world.client().ok(api.publicSite.site);
+      const shown = new Map(site.plans.map((item) => [item.id, item]));
+      expect(shown.get(plan.id)).toMatchObject({ promoPriceCents: 7000, badge: 'Most popular' });
+      expect(shown.get(plan.id)?.monthlyPriceCents).toBe(9900);
+      expect(shown.get(ended.id)).toMatchObject({ promoPriceCents: null, promoEndsOn: null });
+      expect(shown.has(expired.id)).toBe(false);
+      expect((await auditorCannot(api.pricingPlans.list)).code).toBe('forbidden');
+    });
+
+    const auditorCannot = (endpoint: typeof api.pricingPlans.list) => auditor.fails(endpoint, {});
+
+    it('keeps a message that cannot be sent, and sends it again on request', async () => {
+      const broken = await world.app.prisma.outboxMessage.create({
+        data: { topic: 'no.such.topic', payload: {} },
+      });
+      await world.runJobs();
+      const summary = await owner.ok(api.outbox.summary);
+      const failed = summary.failedItems.find((item) => item.id === broken.id);
+      expect(failed).toMatchObject({ status: 'failed', attempts: 1 });
+      expect(failed?.lastError).toMatch(/Unknown topic/);
+      const retried = await owner.ok(api.outbox.retry, { params: { id: broken.id } });
+      expect(retried).toMatchObject({ status: 'pending', attempts: 0 });
+      expect((await owner.fails(api.outbox.retry, { params: { id: broken.id } })).code).toBe(
+        'not_found',
+      );
+      expect((await finance.fails(api.outbox.summary, {})).code).toBe('forbidden');
+    });
+
+    it('builds pages from blocks, keeps every revision and publishes on request', async () => {
+      const starter = await owner.ok(api.cmsPages.addStarter);
+      const again = await owner.ok(api.cmsPages.addStarter);
+      expect(again.created).toEqual([]);
+      const listed = await owner.ok(api.cmsPages.list);
+      expect(listed.missingStarterPages).toEqual([]);
+      const home = listed.items.find((page) => page.slug === 'home');
+      if (!home) throw new Error('No home page');
+      expect(starter.created).toContain('home');
+      expect(home.published).toBe(false);
+      expect(
+        (await world.client().fails(api.publicPages.get, { params: { slug: 'home' } })).code,
+      ).toBe('not_found');
+
+      const page = await owner.ok(api.cmsPages.get, { params: { id: home.id } });
+      const hero = page.blocks[0];
+      if (hero?.type !== 'hero') throw new Error('The home page starts with a hero');
+      const before = world.revalidations.length;
+      const published = await owner.ok(
+        api.cmsPages.save,
+        {
+          params: { id: home.id },
+          body: {
+            ...page,
+            published: true,
+            blocks: [{ ...hero, headline: `Fast internet ${provider}` }, ...page.blocks.slice(1)],
+          },
+        },
+        { version: page.version },
+      );
+      expect(published.version).toBe(page.version + 1);
+      const shown = await world.client().ok(api.publicPages.get, { params: { slug: 'home' } });
+      expect(shown.blocks[0]).toMatchObject({
+        type: 'hero',
+        headline: `Fast internet ${provider}`,
+      });
+      const site = await world.client().ok(api.publicSite.site);
+      expect(site.pages.map((link) => link.slug)).toContain('home');
+
+      await world.runJobs();
+      expect(world.revalidations.slice(before)).toContainEqual({
+        secret: REVALIDATE_SECRET,
+        paths: ['/'],
+      });
+
+      const stale = await owner.fails(
+        api.cmsPages.save,
+        { params: { id: home.id }, body: { ...page, title: 'Stale' } },
+        { version: page.version },
+      );
+      expect(stale.code).toBe('version_conflict');
+      const internet = listed.items.find((item) => item.slug === 'internet');
+      const taken = await owner.fails(
+        api.cmsPages.save,
+        { params: { id: internet?.id ?? '' }, body: { ...page, slug: 'home' } },
+        { version: internet?.version ?? 0 },
+      );
+      expect(taken.code).toBe('already_exists');
+      const badLink = await owner.fails(api.cmsPages.create, {
+        body: {
+          slug: `promo-${provider}`,
+          title: 'Promo',
+          blocks: [{ type: 'cta', headline: 'Go', ctaLabel: 'Go', href: 'javascript:alert(1)' }],
+        },
+      });
+      expect(badLink.issues?.[0]?.path).toBe('blocks.0.href');
+      // "//host" is another website to a browser, so it is not a page path.
+      const otherSite = await owner.fails(api.cmsPages.create, {
+        body: {
+          slug: `promo-${provider}`,
+          title: 'Promo',
+          blocks: [{ type: 'cta', headline: 'Go', ctaLabel: 'Go', href: '//example.com' }],
+        },
+      });
+      expect(otherSite.issues?.[0]?.path).toBe('blocks.0.href');
+      // MySQL stores titles in 191 characters, so both databases refuse a longer one.
+      const longTitle = await owner.fails(api.cmsPages.create, {
+        body: { slug: `promo-${provider}`, title: 'T'.repeat(192), blocks: [] },
+      });
+      expect(longTitle.issues?.[0]?.path).toBe('title');
+      const moved = await owner.fails(
+        api.cmsPages.save,
+        { params: { id: home.id }, body: { ...published, slug: `start-${provider}` } },
+        { version: published.version },
+      );
+      expect(moved.issues?.[0]?.path).toBe('slug');
+      // A save states whether the page is live; leaving it out would unpublish it silently.
+      const unstated = await owner.fails(
+        api.cmsPages.save,
+        { params: { id: home.id }, body: { ...published, published: undefined as never } },
+        { version: published.version },
+      );
+      expect(unstated.issues?.map((issue) => issue.path)).toContain('published');
+
+      const { items: revisions } = await owner.ok(api.cmsPages.revisions, {
+        params: { id: home.id },
+      });
+      expect(revisions.map((item) => item.version)).toEqual([published.version, page.version]);
+      const newest = await owner.ok(api.cmsPages.revisions, {
+        params: { id: home.id },
+        query: { limit: 1 },
+      });
+      expect(newest.items.map((item) => item.version)).toEqual([published.version]);
+      const older = await owner.ok(api.cmsPages.revisions, {
+        params: { id: home.id },
+        query: { limit: 1, cursor: newest.nextCursor ?? '' },
+      });
+      expect(older.items.map((item) => item.version)).toEqual([page.version]);
+      const first = await owner.ok(api.cmsPages.revision, {
+        params: { id: home.id, version: page.version },
+      });
+      expect(first.content.published).toBe(false);
+      expect(first.content.blocks[0]).toMatchObject({ headline: hero.headline });
+      expect((await auditor.fails(api.cmsPages.list, {})).code).toBe('forbidden');
+    });
+
+    it('versions the website settings and switches Turnstile on', async () => {
+      const current = await owner.ok(api.siteSettings.get);
+      const base = current.settings;
+      const saved = await owner.ok(
+        api.siteSettings.save,
+        {
+          body: {
+            ...base,
+            legalName: 'Prime Connect Inc.',
+            turnstileSiteKey: 'site-key',
+            leadForm: { ...base.leadForm, notifyEmails: ['owner@example.com'] },
+          },
+        },
+        { version: current.version },
+      );
+      expect(saved.version).toBe(current.version + 1);
+      const settingsAudit = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'site_settings.saved', entityId: String(saved.version) },
+      });
+      expect(JSON.stringify(settingsAudit.diff)).not.toContain('owner@example.com');
+      const stale = await owner.fails(
+        api.siteSettings.save,
+        { body: base },
+        { version: current.version },
+      );
+      expect(stale.code).toBe('version_conflict');
+
+      const site = await world.client().ok(api.publicSite.site);
+      expect(site.settings).toMatchObject({
+        legalName: 'Prime Connect Inc.',
+        dealerLabel: 'Rogers Authorized Dealer',
+        turnstileSiteKey: 'site-key',
+      });
+      expect(site.settings.leadForm).not.toHaveProperty('notifyEmails');
+
+      const failed = await website().fails(api.publicSite.submitLead, {
+        body: leadForm({ turnstileToken: 'wrong' }),
+      });
+      expect(failed.code).toBe('captcha_failed');
+      await website().ok(api.publicSite.submitLead, {
+        body: leadForm({ name: 'Human Visitor', turnstileToken: TURNSTILE_PASS }),
+      });
+      expect((await newestLead()).name).toBe('Human Visitor');
+
+      await owner.ok(
+        api.siteSettings.save,
+        { body: { ...saved.settings, turnstileSiteKey: null } },
+        { version: saved.version },
+      );
     });
   });
 });

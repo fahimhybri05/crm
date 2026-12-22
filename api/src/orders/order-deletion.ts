@@ -8,6 +8,7 @@ import { customerName, toIsoDate } from '../common/format.js';
 import { decodeCursor, encodeCursor } from '../common/paging.js';
 import { PolicyService } from '../common/policy.service.js';
 import { scopedOrders } from '../common/scope.js';
+import { LeadsService } from '../leads/leads.service.js';
 import { PRISMA } from '../common/tokens.js';
 import { claimAccount } from './accounts.js';
 import { OrderReader } from './order-reader.js';
@@ -27,6 +28,7 @@ export class OrderDeletion {
     @Inject(PolicyService) private readonly policies: PolicyService,
     @Inject(OrderReader) private readonly reader: OrderReader,
     @Inject(Reconciler) private readonly reconciler: Reconciler,
+    @Inject(LeadsService) private readonly leads: LeadsService,
   ) {}
 
   async remove(id: string, reason: string, version: number, actor: Actor): Promise<void> {
@@ -54,6 +56,7 @@ export class OrderDeletion {
           version: { increment: 1 },
         },
       });
+      await this.leads.reopenForDeletedOrder(tx, id, actor);
       await audit(tx, actor, 'order.deleted', 'order', id, { reason });
     });
   }

@@ -11,13 +11,26 @@ const HIDDEN = new Set([
   'rawText',
 ]);
 
-const comparable = (value: unknown): unknown =>
-  value instanceof Date ? value.toISOString() : (value ?? null);
+const comparable = (value: unknown): unknown => {
+  if (value instanceof Date) return value.toISOString();
+  // JSON cannot hold a bigint. Cents stay exact: a number while safe, otherwise text.
+  if (typeof value === 'bigint') {
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
+      ? Number(value)
+      : value.toString();
+  }
+  return value ?? null;
+};
 
-/** Lists changed fields. Personal values are replaced, so the audit log holds no personal data. */
+/**
+ * Lists changed fields. Personal values are replaced, so the audit log holds no personal data.
+ * `hidden` names more fields to replace, for records whose own fields hold personal data
+ * (a lead's name, for example).
+ */
 export function changes(
   before: Readonly<Record<string, unknown>>,
   after: Readonly<Record<string, unknown>>,
+  hidden: readonly string[] = [],
 ): Prisma.InputJsonObject {
   const diff: Record<string, Prisma.InputJsonValue> = {};
   for (const [key, value] of Object.entries(after)) {
@@ -25,9 +38,10 @@ export function changes(
     const from = comparable(before[key]);
     const to = comparable(value);
     if (JSON.stringify(from) === JSON.stringify(to)) continue;
-    diff[key] = HIDDEN.has(key)
-      ? { changed: true }
-      : ({ from, to } as unknown as Prisma.InputJsonObject);
+    diff[key] =
+      HIDDEN.has(key) || hidden.includes(key)
+        ? { changed: true }
+        : ({ from, to } as unknown as Prisma.InputJsonObject);
   }
   return diff;
 }

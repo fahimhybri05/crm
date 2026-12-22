@@ -53,3 +53,7 @@ export const CurrentActor = createParamDecorator((_: unknown, context: Execution
 export const CurrentSession = createParamDecorator((_: unknown, context: ExecutionContext) => {
   return request(context).session;
 });
+/** The client address, for public endpoints that have no actor. */
+export const ClientIp = createParamDecorator((_: unknown, context: ExecutionContext) => {
+  return request(context).ip;
+});

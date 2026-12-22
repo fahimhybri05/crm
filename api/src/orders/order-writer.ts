@@ -25,6 +25,7 @@ import { PRISMA } from '../common/tokens.js';
 import { claimAccount } from './accounts.js';
 import { buildSearchText, type OrderDetail } from './order-view.js';
 import { OrderReader } from './order-reader.js';
+import { LeadsService } from '../leads/leads.service.js';
 import { Reconciler } from './reconciler.js';
 import { inferredType, toDbType } from './order-type.js';
 import { loadStatusBook, targetStatus } from './status-book.js';
@@ -87,6 +88,7 @@ export class OrderWriter {
     @Inject(PolicyService) private readonly policies: PolicyService,
     @Inject(OrderReader) private readonly reader: OrderReader,
     @Inject(Reconciler) private readonly reconciler: Reconciler,
+    @Inject(LeadsService) private readonly leads: LeadsService,
   ) {}
 
   /**
@@ -215,6 +217,7 @@ export class OrderWriter {
         status: input.status,
         ...(account?.warn && input.duplicateReason && { duplicateReason: input.duplicateReason }),
       });
+      if (input.leadId) await this.leads.convert(tx, input.leadId, order.id, actor);
       if (alsoInTransaction) await alsoInTransaction(tx, order.id);
       await this.reconciler.checkOrder(tx, order.id, policy, today);
       return order.id;

@@ -35,7 +35,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].action` | string |  |
 | `items[].entity` | string |  |
 | `items[].entityId` | string |  |
-| `items[].diff` | any | Changed fields; personal values are hidden |
+| `items[].diff` | JSON value | Changed fields; personal values are hidden |
 | `items[].ip` | string or null |  |
 | `nextCursor` | string or null | null on the last page |
 

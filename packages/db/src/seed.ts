@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LEAD_STATUSES,
   DEFAULT_ORDER_STATUSES,
   DEFAULT_ROLES,
   DEFAULT_STATUS_STEPS,
@@ -14,6 +15,7 @@ const SOURCES = [
   { code: 'SALES_CALL', name: 'Sales call' },
   { code: 'FACEBOOK', name: 'Facebook' },
   { code: 'REFERRAL', name: 'Referral' },
+  { code: 'WEBSITE', name: 'Website' },
 ];
 
 interface ProductSeed {
@@ -162,6 +164,15 @@ export async function seed(prisma: PrismaClient): Promise<void> {
             ]
           : [];
       }),
+      skipDuplicates: true,
+    });
+    await tx.leadStatus.createMany({
+      data: DEFAULT_LEAD_STATUSES.map(({ isDefault, ...status }, index) => ({
+        ...status,
+        defaultFor: isDefault ? status.stage : null,
+        sortOrder: (index + 1) * 10,
+        createdById,
+      })),
       skipDuplicates: true,
     });
     for (const { permissions, ...role } of DEFAULT_ROLES) {

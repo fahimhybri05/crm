@@ -37,6 +37,7 @@ export const orderDetailInclude = {
     orderBy: { id: 'asc' },
     select: { id: true, createdAt: true },
   },
+  lead: { select: { id: true } },
 } satisfies Prisma.OrderInclude;
 export type OrderDetailRow = Prisma.OrderGetPayload<{ include: typeof orderDetailInclude }>;
 
@@ -76,6 +77,7 @@ export const detailOrder = (order: OrderDetailRow, statuses: StatusBook): OrderD
   portalLogin: order.portalLogin,
   relatedOrderId: order.relatedOrderId,
   linkType: order.linkType,
+  leadId: order.lead?.id ?? null,
   contact: { phone: maskPhone(order.customer.phone), email: maskEmail(order.customer.email) },
   address: order.serviceAddress && {
     city: order.serviceAddress.city,

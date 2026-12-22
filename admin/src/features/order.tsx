@@ -124,6 +124,15 @@ function OrderView({ order }: { order: Order }) {
                   : 'Added to an earlier order'}
               </Link>
             )}
+            {order.leadId && can('leads.view') && (
+              <Link
+                href={`/leads/${order.leadId}`}
+                className="mt-3 flex items-center gap-1.5 text-primary hover:underline"
+              >
+                <Link2 className="size-4" aria-hidden />
+                Converted from a lead
+              </Link>
+            )}
           </Panel>
           <Panel title="Customer">
             <Facts

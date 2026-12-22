@@ -53,6 +53,7 @@ interface JsonSchema {
   items?: JsonSchema;
   additionalProperties?: JsonSchema | boolean;
   anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
 }
 
 const cell = (text: string): string => text.replaceAll('|', '\\|').replaceAll('\n', ' ');
@@ -75,8 +76,29 @@ function withoutNull(schema: JsonSchema): { schema: JsonSchema; nullable: boolea
   };
 }
 
+/** The property every shape of a discriminated union fixes to a constant, such as "kind". */
+function discriminatorOf(shapes: JsonSchema[]): string | undefined {
+  const [first] = shapes;
+  return Object.keys(first?.properties ?? {}).find((name) =>
+    shapes.every((shape) => shape.properties?.[name]?.const !== undefined),
+  );
+}
+
 function typeOf(input: JsonSchema): string {
   const { schema, nullable } = withoutNull(input);
+  if (schema.oneOf) {
+    const key = discriminatorOf(schema.oneOf);
+    const name = key
+      ? `object, one of ${schema.oneOf.length} shapes by \`${key}\``
+      : [...new Set(schema.oneOf.map(typeOf))].join(' or ');
+    return nullable ? `${name} or null` : name;
+  }
+  // A union, such as "a user id or one of me, none": name each kind once.
+  const options = schema.anyOf?.filter((option) => option.type !== 'null');
+  if (options && options.length > 1) {
+    const names = [...new Set(options.map(typeOf))].join(' or ');
+    return nullable || options.length < (schema.anyOf?.length ?? 0) ? `${names} or null` : names;
+  }
   const name =
     schema.format === 'uuid'
       ? 'UUID'
@@ -90,7 +112,7 @@ function typeOf(input: JsonSchema): string {
               ? 'map'
               : schema.enum
                 ? 'choice'
-                : String(schema.type ?? 'any');
+                : String(schema.type ?? 'JSON value');
   return nullable ? `${name} or null` : name;
 }
 
@@ -137,6 +159,7 @@ function rowsOf(input: JsonSchema, prefix = ''): Row[] {
       detailsOf(property),
     ];
     const inner = withoutNull(property).schema;
+    if (inner.oneOf) return [row, ...shapeRows(inner.oneOf, path)];
     const children = inner.items
       ? rowsOf(inner.items, `${path}[].`)
       : typeof inner.additionalProperties === 'object'
@@ -146,8 +169,52 @@ function rowsOf(input: JsonSchema, prefix = ''): Row[] {
   });
 }
 
+/**
+ * The fields of a discriminated union: the discriminator once, with every value, then each
+ * shape's other fields, marked with the value they belong to.
+ */
+function shapeRows(shapes: JsonSchema[], path: string): Row[] {
+  const key = discriminatorOf(shapes);
+  if (!key) return [];
+  const values = shapes.map((shape) => shape.properties?.[key]?.const);
+  const discriminator: Row = [
+    `${path}.${key}`,
+    'choice',
+    true,
+    `One of: ${values.map(code).join(', ')}`,
+  ];
+  const fields = shapes.flatMap((shape) => {
+    const when = `When \`${key}\` is ${code(shape.properties?.[key]?.const)}`;
+    return rowsOf(shape, `${path}.`)
+      .filter(([name]) => name !== `${path}.${key}`)
+      .map(([name, type, required, details]): Row => [
+        name,
+        type,
+        required,
+        [when, details].filter(Boolean).join('. '),
+      ]);
+  });
+  return [discriminator, ...fields];
+}
+
+const isTransformPipe = (schema: z.core.$ZodType): schema is z.core.$ZodPipe =>
+  schema._zod.def.type === 'pipe' &&
+  (schema as z.core.$ZodPipe)._zod.def.out._zod.def.type === 'transform';
+
 const jsonSchema = (schema: z.ZodType, io: 'input' | 'output'): JsonSchema =>
-  z.toJSONSchema(schema, { io, unrepresentable: 'any' }) as JsonSchema;
+  z.toJSONSchema(schema, {
+    io,
+    unrepresentable: 'any',
+    // A transform's result has no JSON schema. The contracts only use transforms that tidy a
+    // value (trim, '' to null), so the output is documented as the input before the transform.
+    override: (context) => {
+      if (io !== 'output' || !isTransformPipe(context.zodSchema)) return;
+      const before = z.toJSONSchema(context.zodSchema._zod.def.in, { io, unrepresentable: 'any' });
+      Object.assign(context.jsonSchema, before);
+      // The nested document's dialect line does not belong inside a property.
+      delete (context.jsonSchema as Record<string, unknown>).$schema;
+    },
+  }) as JsonSchema;
 
 function table(schema: z.ZodType, io: 'input' | 'output'): string {
   const rows = rowsOf(jsonSchema(schema, io));
@@ -167,6 +234,7 @@ function table(schema: z.ZodType, io: 'input' | 'output'): string {
 function sampleOf(input: JsonSchema): unknown {
   const { schema } = withoutNull(input);
   if (schema.const !== undefined) return schema.const;
+  if (schema.oneOf?.[0]) return sampleOf(schema.oneOf[0]);
   if (schema.enum) return schema.enum[0];
   if (schema.format === 'uuid') return '01900000-0000-7000-8000-000000000001';
   if (schema.format === 'date') return '2027-01-04';

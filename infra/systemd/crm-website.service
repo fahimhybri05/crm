@@ -1,0 +1,23 @@
+[Unit]
+Description=Public website
+After=network-online.target crm-api.service
+Wants=network-online.target
+
+[Service]
+User=crm
+Group=crm
+WorkingDirectory=/srv/crm/website
+Environment=NODE_ENV=production
+ExecStart=/srv/crm/node_modules/.bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3001
+Restart=always
+RestartSec=5
+TimeoutStopSec=35
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Next.js keeps generated files here.
+ReadWritePaths=/srv/crm/website/.next
+
+[Install]
+WantedBy=multi-user.target

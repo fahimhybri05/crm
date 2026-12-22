@@ -25,3 +25,35 @@ export const customerName = (customer: {
   legalName: string | null;
 }): string =>
   customer.legalName ?? [customer.firstName, customer.lastName].filter(Boolean).join(' ');
+
+/** How far the time zone's clock is ahead of UTC at an instant, in milliseconds. */
+function zoneOffsetMs(at: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(at);
+  const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
+  const local = Date.UTC(
+    part('year'),
+    part('month') - 1,
+    part('day'),
+    part('hour'),
+    part('minute'),
+    part('second'),
+  );
+  return local - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** The instant a business date starts: midnight in the business time zone. */
+export function businessDayStart(date: IsoDate, timeZone: string): Date {
+  const midnight = toDate(date).getTime();
+  // A second pass corrects the guess when a daylight-saving change falls in between.
+  const guess = midnight - zoneOffsetMs(new Date(midnight), timeZone);
+  return new Date(midnight - zoneOffsetMs(new Date(guess), timeZone));
+}

@@ -13,6 +13,7 @@ export interface AccessSettings {
   canViewCommission: boolean | null;
   canChangeStatus: boolean | null;
   canExport: boolean | null;
+  canViewLeads: boolean | null;
 }
 
 export const NO_ACCESS_SETTINGS: AccessSettings = {
@@ -20,6 +21,7 @@ export const NO_ACCESS_SETTINGS: AccessSettings = {
   canViewCommission: null,
   canChangeStatus: null,
   canExport: null,
+  canViewLeads: null,
 };
 
 /** Orders a user may see. An "own" scope without a linked agent matches no order. */
@@ -45,6 +47,7 @@ const TAKEN_AWAY = {
   ],
   canChangeStatus: ['orders.transition', 'orders.override'],
   canExport: ['reports.export'],
+  canViewLeads: ['leads.view', 'leads.manage'],
 } as const satisfies Record<string, readonly Permission[]>;
 
 /**
@@ -85,6 +88,7 @@ export function resolveAccess(input: {
     canViewCommission: showsCommission,
     canChangeStatus: settings.canChangeStatus ?? true,
     canExport: settings.canExport ?? true,
+    canViewLeads: settings.canViewLeads ?? true,
   };
   for (const [setting, permissions] of Object.entries(TAKEN_AWAY)) {
     if (!allowed[setting as keyof typeof allowed]) {

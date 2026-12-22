@@ -128,6 +128,7 @@ const accessSchema = z
     canViewCommission: z.boolean().nullable(),
     canChangeStatus: z.boolean().nullable(),
     canExport: z.boolean().nullable(),
+    canViewLeads: z.boolean().nullable(),
   })
   .describe(
     'The user’s own settings; null keeps what the roles give. A setting can take a permission away but never adds one.',

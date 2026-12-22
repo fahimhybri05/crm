@@ -226,6 +226,8 @@ model User {
   access         UserAccess?
   savedViews     SavedView[]
   assignedOrders Order[]     @relation("AssignedEmployee")
+  assignedLeads  Lead[]      @relation("LeadAssignee")
+  leadNotes      LeadNote[]
 
   @@map("users")
 }
@@ -239,6 +241,7 @@ model UserAccess {
   canViewCommission Boolean?    @map("can_view_commission")
   canChangeStatus   Boolean?    @map("can_change_status")
   canExport         Boolean?    @map("can_export")
+  canViewLeads      Boolean?    @map("can_view_leads")
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt         DateTime?   @map("deleted_at") @db.Timestamptz(3)
@@ -473,6 +476,7 @@ model Product {
   aliases                ProductAlias[]
   orderLines             OrderLine[]
   agentRates             AgentRate[]
+  pricingPlans           PricingPlan[]
   createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt              DateTime?        @map("deleted_at") @db.Timestamptz(3)
@@ -606,6 +610,7 @@ model Order {
   /// Agreement PDFs attached to the order.
   files                   StoredFile[]
   agreementItems          AgreementItem[]  @relation("AgreementItemOrder")
+  lead                    Lead?            @relation("LeadOrder")
   duplicateOfItems        AgreementItem[]  @relation("AgreementItemDuplicate")
 
   lines         OrderLine[]
@@ -1034,15 +1039,237 @@ model AuditLog {
 }
 
 model OutboxMessage {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  topic       String
-  payload     Json
-  attempts    Int       @default(0)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  id            String       @id @default(uuid(7)) @db.Uuid
+  topic         String
+  payload       Json
+  attempts      Int          @default(0)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(3)
+  status        OutboxStatus @default(pending)
+  /// Not tried again before this time: the claim of a running worker, or the backoff after a failure.
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError     String?      @map("last_error") @db.Text
 
   @@index([publishedAt, createdAt])
+  @@index([status, nextAttemptAt])
   @@map("outbox")
+}
+
+enum OutboxStatus {
+  /// Waiting to be sent, or to be tried again.
+  pending
+  sent
+  /// Not sent, on purpose: for example email while no mail server is set.
+  skipped
+  /// Failed on every attempt. Shown on the System page.
+  failed
+
+  @@map("outbox_status")
+}
+
+enum LeadStage {
+  new
+  working
+  converted
+  closed
+
+  @@map("lead_stage")
+}
+
+enum LeadChannel {
+  website
+  manual
+
+  @@map("lead_channel")
+}
+
+/// The status a lead shows. Its stage carries the meaning (ADR 0010).
+model LeadStatus {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  code        String     @unique
+  name        String
+  stage       LeadStage
+  /// Set on the one status the system uses for its stage; null on the others.
+  defaultFor  LeadStage? @unique @map("default_for")
+  tone        StatusTone @default(neutral)
+  sortOrder   Int        @default(0) @map("sort_order")
+  active      Boolean    @default(true)
+  leads       Lead[]
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?  @map("deleted_at") @db.Timestamptz(3)
+  createdById String     @map("created_by") @db.Uuid
+  version     Int        @default(1)
+
+  @@index([stage])
+  @@map("lead_statuses")
+}
+
+/// A person who asked to be contacted, from the website form or entered by hand (spec §9).
+model Lead {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  channel          LeadChannel
+  name             String
+  /// E.164.
+  phone            String
+  /// Lowercased.
+  email            String?
+  address          String?     @db.Text
+  /// A1A 1A1.
+  postalCode       String?     @map("postal_code")
+  serviceInterest  String?     @map("service_interest")
+  message          String?     @db.Text
+  /// Lowercased name, email and phone digits, for search.
+  searchText       String      @map("search_text") @db.Text
+  sourcePage       String?     @map("source_page") @db.Text
+  utmSource        String?     @map("utm_source")
+  utmMedium        String?     @map("utm_medium")
+  utmCampaign      String?     @map("utm_campaign")
+  utmTerm          String?     @map("utm_term")
+  utmContent       String?     @map("utm_content")
+  referrer         String?     @db.Text
+  /// The consent text the person agreed to, as shown to them, and when (CASL).
+  consentText      String?     @map("consent_text") @db.Text
+  consentAt        DateTime?   @map("consent_at") @db.Timestamptz(3)
+  statusId         String      @map("status_id") @db.Uuid
+  status           LeadStatus  @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  assignedUserId   String?     @map("assigned_user_id") @db.Uuid
+  assignedUser     User?       @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: Restrict)
+  followUpOn       DateTime?   @map("follow_up_on") @db.Date
+  convertedOrderId String?     @unique @map("converted_order_id") @db.Uuid
+  convertedOrder   Order?      @relation("LeadOrder", fields: [convertedOrderId], references: [id], onDelete: Restrict)
+  convertedAt      DateTime?   @map("converted_at") @db.Timestamptz(3)
+  /// The earliest lead with the same phone or email within the duplicate window.
+  duplicateOfId    String?     @map("duplicate_of_id") @db.Uuid
+  duplicateOf      Lead?       @relation("LeadDuplicate", fields: [duplicateOfId], references: [id], onDelete: Restrict)
+  duplicates       Lead[]      @relation("LeadDuplicate")
+  notes            LeadNote[]
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdById      String      @map("created_by") @db.Uuid
+  version          Int         @default(1)
+
+  @@index([statusId])
+  @@index([assignedUserId])
+  @@index([duplicateOfId])
+  @@index([phone, createdAt])
+  @@index([email, createdAt])
+  @@index([followUpOn])
+  @@index([createdAt])
+  @@map("leads")
+}
+
+/// Append-only: a note is never changed or removed.
+model LeadNote {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  leadId      String   @map("lead_id") @db.Uuid
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  body        String   @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById String   @map("created_by") @db.Uuid
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([leadId, createdAt])
+  @@index([createdById])
+  @@map("lead_notes")
+}
+
+enum PlanCategory {
+  internet
+  tv
+  bundle
+  business_internet
+  home_internet_5g
+  mobile
+  home_phone
+
+  @@map("plan_category")
+}
+
+/// A plan on the public website: the one place its price is kept (spec §4.2). Not an order product.
+model PricingPlan {
+  id                String       @id @default(uuid(7)) @db.Uuid
+  category          PlanCategory
+  name              String
+  /// Speed or short label, such as "1.5 Gbps" or "Popular channels".
+  label             String?
+  currency          String       @default("CAD") @db.Char(3)
+  monthlyPriceCents BigInt       @map("monthly_price_cents")
+  promoPriceCents   BigInt?      @map("promo_price_cents")
+  /// The promo price shows until this business date, inclusive.
+  promoEndsOn       DateTime?    @map("promo_ends_on") @db.Date
+  /// A list of short texts.
+  features          Json
+  badge             String?
+  sortOrder         Int          @default(0) @map("sort_order")
+  active            Boolean      @default(true)
+  /// The plan is hidden after this business date.
+  validUntil        DateTime?    @map("valid_until") @db.Date
+  productId         String?      @map("product_id") @db.Uuid
+  product           Product?     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime?    @map("deleted_at") @db.Timestamptz(3)
+  createdById       String       @map("created_by") @db.Uuid
+  version           Int          @default(1)
+
+  @@index([category, sortOrder])
+  @@index([productId])
+  @@map("pricing_plans")
+}
+
+/// Website settings. Append-only: each save adds a version, and the highest one is in force.
+/// A page of the public website. Its content is a list of blocks (spec §4.1); every save also
+/// writes a revision, so earlier content is never lost.
+model CmsPage {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  /// The path on the website: "home" is the front page.
+  slug            String            @unique
+  title           String
+  /// Shown in the website's menu when set.
+  navLabel        String?           @map("nav_label")
+  navOrder        Int               @default(0) @map("nav_order")
+  published       Boolean           @default(false)
+  seoTitle        String?           @map("seo_title")
+  metaDescription String?           @map("meta_description") @db.Text
+  ogImageUrl      String?           @map("og_image_url") @db.Text
+  canonicalUrl    String?           @map("canonical_url") @db.Text
+  /// The blocks, as packages/contracts validates them.
+  blocks          Json
+  revisions       CmsPageRevision[]
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt       DateTime?         @map("deleted_at") @db.Timestamptz(3)
+  createdById     String            @map("created_by") @db.Uuid
+  version         Int               @default(1)
+
+  @@index([published, navOrder])
+  @@map("cms_pages")
+}
+
+/// Every saved state of a page, append-only.
+model CmsPageRevision {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  pageId      String   @map("page_id") @db.Uuid
+  page        CmsPage  @relation(fields: [pageId], references: [id], onDelete: Restrict)
+  version     Int
+  /// The page's fields and blocks as saved.
+  content     Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById String   @map("created_by") @db.Uuid
+
+  @@unique([pageId, version])
+  @@map("cms_page_revisions")
+}
+
+model SiteSettingsVersion {
+  version     Int      @id
+  settings    Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById String   @map("created_by") @db.Uuid
+
+  @@map("site_settings_versions")
 }
 
 model Session {

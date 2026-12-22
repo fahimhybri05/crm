@@ -69,6 +69,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `agreement_not_ready` | 409 | The uploaded agreement is not in a state that allows this action. |
 | `batch_full` | 409 | The upload batch holds as many files as allowed. Start a new batch. |
 | `order_not_deletable` | 409 | Only a draft or cancelled order with no commission owed can be deleted. Cancel it first. |
+| `lead_converted` | 409 | The lead was converted to an order, so its status no longer changes. |
 | `import_already_uploaded` | 409 | The same file was already imported. |
 | `import_not_ready` | 409 | The import is not in a state that allows this action. |
 | `import_unconfirmed` | 409 | The import uses business meanings that are not confirmed yet. |
@@ -83,6 +84,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `status_is_default` | 422 | The default status of a stage must stay active. |
 | `step_needs_override` | 422 | A step against the stage line must be marked as needing an override. |
 | `invalid_file` | 422 | The file is not of the expected type or cannot be read. |
+| `captcha_failed` | 422 | The spam check failed. Reload the page and send the form again. |
 | `rate_limited` | 429 | There were too many requests. Wait and try again. |
 | `internal_error` | 500 | Something failed on the server. Use the request ID to find the log entry. |
 
@@ -170,6 +172,50 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/customers/:id` | [Read a customer and their orders](customers.md#read-a-customer-and-their-orders) | `customers.view` |
 | POST | `/customers/:id/reveal` | [Show a customer’s full contact details](customers.md#show-a-customers-full-contact-details) | `customers.unmask` |
 | PATCH | `/customers/:id` | [Change a customer](customers.md#change-a-customer) | `customers.edit` |
+
+### [leads](leads.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/leads` | [List leads, newest first](leads.md#list-leads-newest-first) | `leads.view` |
+| GET | `/leads/counts` | [Counters for the leads inbox](leads.md#counters-for-the-leads-inbox) | `leads.view` |
+| GET | `/leads/assignees` | [Users a lead can be assigned to](leads.md#users-a-lead-can-be-assigned-to) | `leads.view` |
+| GET | `/leads/:id` | [Read a lead with its notes](leads.md#read-a-lead-with-its-notes) | `leads.view` |
+| POST | `/leads` | [Enter a lead by hand, for example from a phone call](leads.md#enter-a-lead-by-hand-for-example-from-a-phone-call) | `leads.manage` |
+| PATCH | `/leads/:id` | [Change a lead: status, assignee, follow-up date or contact fields](leads.md#change-a-lead-status-assignee-follow-up-date-or-contact-fields) | `leads.manage` |
+| POST | `/leads/:id/reveal` | [Show a lead’s full contact details](leads.md#show-a-leads-full-contact-details) | `customers.unmask` |
+| POST | `/leads/:id/notes` | [Add a note to a lead](leads.md#add-a-note-to-a-lead) | `leads.manage` |
+| GET | `/lead-statuses` | [List lead statuses](leads.md#list-lead-statuses) | `leads.view` |
+| POST | `/lead-statuses` | [Add a lead status](leads.md#add-a-lead-status) | `reference.manage` |
+| PATCH | `/lead-statuses/:id` | [Rename, reorder, colour or retire a lead status](leads.md#rename-reorder-colour-or-retire-a-lead-status) | `reference.manage` |
+
+### [website](website.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/pricing-plans` | [List the website pricing plans](website.md#list-the-website-pricing-plans) | `cms.manage` |
+| POST | `/pricing-plans` | [Add a pricing plan](website.md#add-a-pricing-plan) | `cms.manage` |
+| PATCH | `/pricing-plans/:id` | [Change a pricing plan](website.md#change-a-pricing-plan) | `cms.manage` |
+| GET | `/site-settings` | [Read the website settings](website.md#read-the-website-settings) | `cms.manage` |
+| PUT | `/site-settings` | [Save the website settings as a new version](website.md#save-the-website-settings-as-a-new-version) | `cms.manage` |
+| GET | `/public/site` | [Website settings and the plans to show](website.md#website-settings-and-the-plans-to-show) | public |
+| GET | `/public/form-token` | [A signed token for the lead form](website.md#a-signed-token-for-the-lead-form) | public |
+| POST | `/public/leads` | [Send the website lead form](website.md#send-the-website-lead-form) | public |
+| GET | `/cms-pages` | [List the website pages](website.md#list-the-website-pages) | `cms.manage` |
+| GET | `/cms-pages/:id` | [Read a website page](website.md#read-a-website-page) | `cms.manage` |
+| POST | `/cms-pages` | [Add a website page](website.md#add-a-website-page) | `cms.manage` |
+| PUT | `/cms-pages/:id` | [Save a website page](website.md#save-a-website-page) | `cms.manage` |
+| GET | `/cms-pages/:id/revisions` | [List the saved revisions of a page, newest first](website.md#list-the-saved-revisions-of-a-page-newest-first) | `cms.manage` |
+| GET | `/cms-pages/:id/revisions/:version` | [Read one saved revision of a page](website.md#read-one-saved-revision-of-a-page) | `cms.manage` |
+| POST | `/cms-pages/starter` | [Add the starter pages that do not exist yet](website.md#add-the-starter-pages-that-do-not-exist-yet) | `cms.manage` |
+| GET | `/public/pages/:slug` | [A published website page](website.md#a-published-website-page) | public |
+
+### [outbox](outbox.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/outbox` | [Messages waiting to be sent, and the ones that failed](outbox.md#messages-waiting-to-be-sent-and-the-ones-that-failed) | `users.manage` |
+| POST | `/outbox/:id/retry` | [Try a failed message again](outbox.md#try-a-failed-message-again) | `users.manage` |
 
 ### [Exceptions](exceptions.md)
 

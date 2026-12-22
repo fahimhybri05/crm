@@ -1,8 +1,17 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { api } from '@crm/contracts';
-import { defaultInstallDate, inferOrderType, PROVINCES, type OrderType } from '@crm/domain';
+import { api, type ResponseOf } from '@crm/contracts';
+import {
+  defaultInstallDate,
+  inferOrderType,
+  normalizeName,
+  parseAddress,
+  PROVINCES,
+  WEBSITE_SOURCE_CODE,
+  type OrderType,
+} from '@crm/domain';
+import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -16,10 +25,10 @@ import {
   type UseFormRegister,
 } from 'react-hook-form';
 import { toast } from 'sonner';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { Page, Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
-import { ErrorNotice, Notice } from '@/components/ui/feedback';
+import { ErrorNotice, Loading, Notice } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { ApiProblem, useAction, useApi } from '@/lib/api';
 import { formatDate } from '@/lib/format';
@@ -39,26 +48,114 @@ export type OrderBody = z.output<typeof schema>;
 export function NewOrderPage() {
   const router = useRouter();
   const { today } = useSession();
-  const customerId = useSearchParams().get('customer');
-  const create = useAction(api.orders.create, ['orders', 'customers', 'exceptions'], (order) => {
-    toast.success('Order created');
-    router.push(`/orders/${order.id}`);
-  });
+  const params = useSearchParams();
+  const customerId = params.get('customer');
+  const leadId = z.uuid().safeParse(params.get('lead')).data ?? null;
+  const create = useAction(
+    api.orders.create,
+    ['orders', 'customers', 'exceptions', 'leads'],
+    (order) => {
+      toast.success(leadId ? 'Order created and the lead converted' : 'Order created');
+      router.push(`/orders/${order.id}`);
+    },
+  );
+  const { fromLead, error: leadError, retry } = useLeadDefaults(leadId);
+  if (leadId && leadError) {
+    return (
+      <Page title="New order" back={{ href: '/leads', label: 'Leads' }}>
+        <ErrorNotice error={leadError} onRetry={retry} />
+      </Page>
+    );
+  }
+  if (leadId && !fromLead) return <Loading label="Reading the lead" />;
   return (
-    <Page title="New order" back={{ href: '/orders', label: 'Orders' }}>
+    <Page
+      title={fromLead ? `New order for ${fromLead.name}` : 'New order'}
+      back={
+        leadId ? { href: `/leads/${leadId}`, label: 'Lead' } : { href: '/orders', label: 'Orders' }
+      }
+    >
       <OrderForm
         defaults={{
           status: 'booked',
           saleDate: today,
           lines: [{ productId: '', quantity: 1 }],
-          ...(customerId ? { customerId } : { customer: { type: 'person' } }),
+          ...(fromLead?.defaults ??
+            (customerId ? { customerId } : { customer: { type: 'person' } })),
         }}
-        submitLabel="Create order"
+        notes={fromLead?.notes}
+        startWithAddress={fromLead ? fromLead.hasAddress : undefined}
+        submitLabel={leadId ? 'Create order and convert the lead' : 'Create order'}
         action={create}
-        onSubmit={(body, onError) => create.mutate({ request: { body } }, { onError })}
+        onSubmit={(body, onError) =>
+          create.mutate({ request: { body: { ...body, ...(leadId && { leadId }) } } }, { onError })
+        }
       />
     </Page>
   );
+}
+
+/** What the lead page keeps for the order form: the contact details it showed in full. */
+export const leadContactKey = (leadId: string) => ['leads', 'convert', leadId] as const;
+export type LeadContact = ResponseOf<typeof api.leads.reveal>;
+
+/**
+ * Fills the order form from a lead. Contact details come only from the lead page's audited reveal,
+ * kept in memory; after a reload they are typed again.
+ */
+function useLeadDefaults(leadId: string | null) {
+  const queryClient = useQueryClient();
+  const lead = useApi(
+    api.leads.get,
+    { params: { id: leadId ?? '' } },
+    { enabled: leadId !== null },
+  );
+  const sources = useApi(api.reference.sources, {}, { enabled: leadId !== null });
+  const error = lead.error ?? sources.error;
+  const retry = () => {
+    if (lead.error) void lead.refetch();
+    if (sources.error) void sources.refetch();
+  };
+  return { fromLead: leadDefaults(leadId, lead.data, sources.data, queryClient), error, retry };
+}
+
+function leadDefaults(
+  leadId: string | null,
+  lead: ResponseOf<typeof api.leads.get> | undefined,
+  sourceList: ResponseOf<typeof api.reference.sources> | undefined,
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  if (!leadId || !lead || !sourceList) return null;
+  const contact = queryClient.getQueryData<LeadContact>(leadContactKey(leadId));
+  const name = normalizeName(lead.name);
+  const customer = name.ok ? name.value : { type: 'person' as const, lastName: lead.name };
+  const address = contact?.address ? parseAddress(contact.address) : null;
+  const province = PROVINCES.find((code) => code === address?.province);
+  const website = sourceList.items.find((source) => source.code === WEBSITE_SOURCE_CODE);
+  const postalCode = address?.postalCode ?? lead.postalCode;
+  return {
+    name: lead.name,
+    hasAddress: Boolean(address?.street ?? postalCode),
+    defaults: {
+      customer: {
+        ...customer,
+        ...(contact && { phone: contact.phone, email: contact.email ?? undefined }),
+      },
+      ...(lead.channel === 'website' && website && { sourceId: website.id }),
+      address: {
+        street: address?.street ?? undefined,
+        city: address?.city ?? undefined,
+        province,
+        postalCode: postalCode ?? undefined,
+      },
+    } satisfies DefaultValues<Values>,
+    notes: {
+      'customer.lastName': 'From the lead. Check the spelling.',
+      ...(!contact && {
+        'customer.phone': 'Open the lead and choose Convert to order to fill the contact details.',
+      }),
+    } satisfies FieldNotes,
+  };
 }
 
 /** Notes shown under fields, such as where a prefilled value came from. */

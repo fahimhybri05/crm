@@ -84,6 +84,7 @@ export const orderDetail = orderSummary.extend({
   portalLogin: z.string().nullable(),
   relatedOrderId: id.nullable(),
   linkType: z.enum(['renewal', 'add_on']).nullable(),
+  leadId: id.nullable().describe('The lead the order was converted from'),
   contact: z.object({
     phone: z.string().nullable().describe(masked),
     email: z.string().nullable().describe(masked),
@@ -149,6 +150,9 @@ export const orderCreateBody = z
       .min(1)
       .max(20),
     note: text(5000).nullish(),
+    leadId: id
+      .nullish()
+      .describe('The lead this order comes from. The lead becomes converted, linked to the order'),
   })
   .refine((o) => Boolean(o.customerId) !== Boolean(o.customer), {
     message: 'Send either customerId or customer',

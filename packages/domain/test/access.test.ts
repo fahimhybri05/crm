@@ -72,6 +72,19 @@ describe('resolveAccess', () => {
     expect(access.permissions).toContain('orders.edit');
   });
 
+  it('takes away the leads inbox', () => {
+    expect(resolve([role('employee')]).permissions).toContain('leads.manage');
+    const access = resolve([role('employee')], { canViewLeads: false });
+    expect(access.permissions).not.toContain('leads.view');
+    expect(access.permissions).not.toContain('leads.manage');
+  });
+
+  it('keeps the website editor with the owner', () => {
+    expect(resolve([role('super_admin')]).permissions).toContain('cms.manage');
+    expect(resolve([role('admin')]).permissions).not.toContain('cms.manage');
+    expect(resolve([role('agent')]).permissions).not.toContain('leads.view');
+  });
+
   it('drops whole-book permissions when the scope is narrowed', () => {
     const access = resolve([role('admin')], { orderScope: 'assigned' });
     expect(access.permissions).not.toContain('imports.upload');

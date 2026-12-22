@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +30,60 @@ import { JobsService } from '../src/modules/jobs.service.js';
 export const PASSWORD = 'a long test password';
 const ORIGIN = 'https://crm.example.com';
 export const SECOND_ORIGIN = 'http://192.168.1.10:3000';
+export const WEBSITE_ORIGIN = 'https://www.example.com';
+export const APP_SECRET = 'test-secret-test-secret-test-secret';
+/** The only Turnstile answer the stand-in for Cloudflare accepts. */
+export const TURNSTILE_PASS = 'turnstile-pass-token';
+
+export const REVALIDATE_SECRET = 'test-revalidate-secret-test-revalidate';
+
+/** A refresh request the website stand-in received. */
+export interface Revalidation {
+  secret: string | undefined;
+  paths: string[];
+}
+
+/**
+ * Stands in for the outside services: it answers Turnstile checks like Cloudflare does, and
+ * records the website's cache refresh requests, without the network.
+ */
+async function startStandIns(): Promise<{
+  turnstileUrl: string;
+  revalidateUrl: string;
+  revalidations: Revalidation[];
+  server: Server;
+}> {
+  const revalidations: Revalidation[] = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => (body += chunk.toString()));
+    request.on('end', () => {
+      response.setHeader('content-type', 'application/json');
+      if (request.url === '/revalidate') {
+        const secret = request.headers['x-revalidate-secret'];
+        revalidations.push({
+          secret: typeof secret === 'string' ? secret : undefined,
+          paths: (JSON.parse(body) as { paths: string[] }).paths,
+        });
+        response.end('{}');
+        return;
+      }
+      const form = new URLSearchParams(body);
+      const success =
+        form.get('secret') === 'test-turnstile-secret' && form.get('response') === TURNSTILE_PASS;
+      response.end(JSON.stringify({ success }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${port}`;
+  return {
+    turnstileUrl: `${base}/siteverify`,
+    revalidateUrl: `${base}/revalidate`,
+    revalidations,
+    server,
+  };
+}
 
 interface Reply<T> {
   status: number;
@@ -122,6 +178,7 @@ export interface UserSetup {
     canViewCommission?: boolean;
     canChangeStatus?: boolean;
     canExport?: boolean;
+    canViewLeads?: boolean;
   };
 }
 
@@ -132,12 +189,15 @@ export interface World {
   as(role: string, setup?: UserSetup): Promise<Client>;
   createUser(role: string, setup?: UserSetup): Promise<{ id: string; email: string }>;
   runJobs(): Promise<void>;
+  /** Cache refresh requests the website stand-in received, oldest first. */
+  revalidations: Revalidation[];
   stop(): Promise<void>;
 }
 
 export async function startWorld(provider: DatabaseProvider): Promise<World> {
   const server = await startServer(provider);
   const storageDir = mkdtempSync(join(tmpdir(), 'crm-files-'));
+  const standIns = await startStandIns();
   execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
     cwd: fileURLToPath(new URL('../../packages/db', import.meta.url)),
     env: { ...process.env, DATABASE_URL: server.url },
@@ -148,13 +208,18 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
       NODE_ENV: 'test',
       LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
       DATABASE_URL: server.url,
-      APP_SECRET: 'test-secret-test-secret-test-secret',
+      APP_SECRET,
       ADMIN_ORIGIN: `${ORIGIN},${SECOND_ORIGIN}`,
       METRICS_TOKEN: 'metrics-token-for-tests',
       FILE_STORAGE_DIR: storageDir,
       AGREEMENT_BATCH_LIMIT: '3',
       // Tests never depend on OCR being installed; the parser has its own tests.
       OCRMYPDF_PATH: 'crm-test-no-ocrmypdf',
+      WEBSITE_ORIGIN,
+      TURNSTILE_SECRET: 'test-turnstile-secret',
+      TURNSTILE_VERIFY_URL: standIns.turnstileUrl,
+      WEBSITE_REVALIDATE_URL: standIns.revalidateUrl,
+      WEBSITE_REVALIDATE_SECRET: REVALIDATE_SECRET,
     }),
   );
   const { prisma } = app;
@@ -192,9 +257,11 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
       return client;
     },
     runJobs: () => app.nest.get(JobsService).tick(),
+    revalidations: standIns.revalidations,
     stop: async () => {
       await app.close();
       await server.stop();
+      await new Promise((resolve) => standIns.server.close(resolve));
       rmSync(storageDir, { recursive: true, force: true });
     },
   };

@@ -35,6 +35,7 @@ const view = (user: Prisma.UserGetPayload<{ include: typeof include }>): UserVie
     canViewCommission: user.access?.canViewCommission ?? null,
     canChangeStatus: user.access?.canChangeStatus ?? null,
     canExport: user.access?.canExport ?? null,
+    canViewLeads: user.access?.canViewLeads ?? null,
   },
   twoFactorEnabled: user.totpEnabledAt !== null,
   createdAt: user.createdAt.toISOString(),

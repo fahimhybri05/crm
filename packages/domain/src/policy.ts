@@ -59,6 +59,13 @@ export const businessPolicySchema = z.strictObject({
         ),
     })
     .default({ startsOn: null, tierCountUnit: 'orders', tierMinimums: [0, 200, 250] }),
+  /** Website and inbox leads (spec §9). */
+  leads: z
+    .strictObject({
+      /** A lead with the phone or email of a lead from the last N days is flagged as a duplicate. */
+      duplicateWindowDays: z.int().min(0).max(365),
+    })
+    .default({ duplicateWindowDays: 30 }),
 });
 
 export type BusinessPolicy = z.infer<typeof businessPolicySchema>;
@@ -87,4 +94,5 @@ export const INITIAL_POLICY: BusinessPolicy = {
   agentCommission: { clawback: 'deduct' },
   installOffsetDays: { residential: 3, business: 7, mobile: 0, '5g': 0 },
   commission: { startsOn: null, tierCountUnit: 'orders', tierMinimums: [0, 200, 250] },
+  leads: { duplicateWindowDays: 30 },
 };

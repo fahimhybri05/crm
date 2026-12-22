@@ -40,6 +40,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].access.canViewCommission` | boolean or null |  |
 | `items[].access.canChangeStatus` | boolean or null |  |
 | `items[].access.canExport` | boolean or null |  |
+| `items[].access.canViewLeads` | boolean or null |  |
 | `items[].twoFactorEnabled` | boolean |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `nextCursor` | string or null | null on the last page |
@@ -78,7 +79,8 @@ Response shape, with example values:
         "orderScope": "all",
         "canViewCommission": true,
         "canChangeStatus": true,
-        "canExport": true
+        "canExport": true,
+        "canViewLeads": true
       },
       "twoFactorEnabled": true,
       "createdAt": "2027-01-04T17:30:00.000Z"
@@ -107,6 +109,7 @@ Response shape, with example values:
 | `access.canViewCommission` | boolean or null | no |  |
 | `access.canChangeStatus` | boolean or null | no |  |
 | `access.canExport` | boolean or null | no |  |
+| `access.canViewLeads` | boolean or null | no |  |
 
 ### Response 201
 
@@ -128,6 +131,7 @@ Response shape, with example values:
 | `user.access.canViewCommission` | boolean or null |  |
 | `user.access.canChangeStatus` | boolean or null |  |
 | `user.access.canExport` | boolean or null |  |
+| `user.access.canViewLeads` | boolean or null |  |
 | `user.twoFactorEnabled` | boolean |  |
 | `user.createdAt` | timestamp | UTC time, ISO 8601 |
 | `temporaryPassword` | string | Shown only once. The user must change it |
@@ -173,7 +177,8 @@ Response shape, with example values:
       "orderScope": "all",
       "canViewCommission": true,
       "canChangeStatus": true,
-      "canExport": true
+      "canExport": true,
+      "canViewLeads": true
     },
     "twoFactorEnabled": true,
     "createdAt": "2027-01-04T17:30:00.000Z"
@@ -214,6 +219,7 @@ Response shape, with example values:
 | `access.canViewCommission` | boolean or null | no |  |
 | `access.canChangeStatus` | boolean or null | no |  |
 | `access.canExport` | boolean or null | no |  |
+| `access.canViewLeads` | boolean or null | no |  |
 
 ### Response 200
 
@@ -234,6 +240,7 @@ Response shape, with example values:
 | `access.canViewCommission` | boolean or null |  |
 | `access.canChangeStatus` | boolean or null |  |
 | `access.canExport` | boolean or null |  |
+| `access.canViewLeads` | boolean or null |  |
 | `twoFactorEnabled` | boolean |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 
@@ -270,7 +277,8 @@ Response shape, with example values:
     "orderScope": "all",
     "canViewCommission": true,
     "canChangeStatus": true,
-    "canExport": true
+    "canExport": true,
+    "canViewLeads": true
   },
   "twoFactorEnabled": true,
   "createdAt": "2027-01-04T17:30:00.000Z"

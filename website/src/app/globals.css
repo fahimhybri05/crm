@@ -1,0 +1,128 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/atkinson-hyperlegible-next';
+@import '@fontsource-variable/bricolage-grotesque';
+
+/* Brand colours come from Website settings (--brand, --accent), set on <html>. */
+@theme {
+  --font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #1c2330;
+  --color-muted: #5a6577;
+  --color-paper: #f4f6f9;
+  --color-line: #dce2ea;
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+}
+
+:root {
+  --brand: #0b4f6c;
+  --accent: #f2a541;
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+body {
+  background: #fff;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* The address card: a mailing label, the one bold object on the page. */
+.label-card {
+  position: relative;
+  background: #fff;
+  border-radius: 1.25rem;
+  box-shadow:
+    0 1px 0 var(--color-line),
+    0 24px 48px -24px color-mix(in srgb, var(--brand) 45%, transparent);
+}
+.label-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0.5rem;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--brand) 0 14px,
+    #fff 14px 22px,
+    var(--accent) 22px 36px,
+    #fff 36px 44px
+  );
+}
+
+.field {
+  width: 100%;
+  border: 1.5px solid var(--color-line);
+  border-radius: 0.75rem;
+  background: #fff;
+  padding: 0.8rem 0.95rem;
+  font-size: 1rem;
+  color: var(--color-ink);
+}
+.field:focus {
+  border-color: var(--brand);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 20%, transparent);
+}
+.field[aria-invalid='true'] {
+  border-color: #b42318;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 999px;
+  padding: 0.85rem 1.5rem;
+  font-weight: 700;
+  background: var(--brand);
+  color: #fff;
+  transition: filter 0.15s;
+}
+.btn:hover {
+  filter: brightness(1.1);
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.btn-quiet {
+  background: transparent;
+  color: var(--brand);
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}

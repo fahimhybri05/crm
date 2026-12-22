@@ -205,6 +205,7 @@ Response shape, with example values:
 | `portalLogin` | string or null |  |
 | `relatedOrderId` | UUID or null |  |
 | `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `leadId` | UUID or null | The lead the order was converted from |
 | `contact` | object |  |
 | `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
@@ -292,6 +293,7 @@ Response shape, with example values:
   "portalLogin": "text",
   "relatedOrderId": "01900000-0000-7000-8000-000000000001",
   "linkType": "renewal",
+  "leadId": "01900000-0000-7000-8000-000000000001",
   "contact": {
     "phone": "text",
     "email": "text"
@@ -457,6 +459,7 @@ Response shape, with example values:
 | `lines[].quantity` | integer | no | minimum 1, maximum 100. Default: `1` |
 | `lines[].monthlyPriceCents` | integer or null | no | minimum 0 |
 | `note` | string or null | no | at most 5000 characters |
+| `leadId` | UUID or null | no | The lead this order comes from. The lead becomes converted, linked to the order |
 
 ### Response 201
 
@@ -504,6 +507,7 @@ Response shape, with example values:
 | `portalLogin` | string or null |  |
 | `relatedOrderId` | UUID or null |  |
 | `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `leadId` | UUID or null | The lead the order was converted from |
 | `contact` | object |  |
 | `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
@@ -618,6 +622,7 @@ Response shape, with example values:
   "portalLogin": "text",
   "relatedOrderId": "01900000-0000-7000-8000-000000000001",
   "linkType": "renewal",
+  "leadId": "01900000-0000-7000-8000-000000000001",
   "contact": {
     "phone": "text",
     "email": "text"
@@ -744,6 +749,7 @@ Response shape, with example values:
 | `portalLogin` | string or null |  |
 | `relatedOrderId` | UUID or null |  |
 | `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `leadId` | UUID or null | The lead the order was converted from |
 | `contact` | object |  |
 | `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
@@ -836,6 +842,7 @@ Response shape, with example values:
   "portalLogin": "text",
   "relatedOrderId": "01900000-0000-7000-8000-000000000001",
   "linkType": "renewal",
+  "leadId": "01900000-0000-7000-8000-000000000001",
   "contact": {
     "phone": "text",
     "email": "text"
@@ -1171,7 +1178,13 @@ Response shape, with example values:
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
 | `orderIds` | list of UUID | yes | at least 1 items, at most 200 items |
-| `change` | any | yes |  |
+| `change` | object, one of 3 shapes by `kind` | yes |  |
+| `change.kind` | choice | yes | One of: `status`, `installDate`, `assign` |
+| `change.toStatusId` | UUID | yes | When `kind` is `status` |
+| `change.installDate` | date | no | When `kind` is `status`. Business date, YYYY-MM-DD |
+| `change.reason` | string | no | When `kind` is `status`. at most 2000 characters |
+| `change.installDate` | date or null | yes | When `kind` is `installDate`. Business date, YYYY-MM-DD |
+| `change.assignedEmployeeId` | UUID or null | yes | When `kind` is `assign` |
 
 ### Response 200
 
@@ -1303,6 +1316,7 @@ Response shape, with example values:
 | `portalLogin` | string or null |  |
 | `relatedOrderId` | UUID or null |  |
 | `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `leadId` | UUID or null | The lead the order was converted from |
 | `contact` | object |  |
 | `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
@@ -1396,6 +1410,7 @@ Response shape, with example values:
   "portalLogin": "text",
   "relatedOrderId": "01900000-0000-7000-8000-000000000001",
   "linkType": "renewal",
+  "leadId": "01900000-0000-7000-8000-000000000001",
   "contact": {
     "phone": "text",
     "email": "text"
@@ -1542,6 +1557,7 @@ curl -X POST "$API/orders/01900000-0000-7000-8000-000000000001/delete" \
 | `portalLogin` | string or null |  |
 | `relatedOrderId` | UUID or null |  |
 | `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `leadId` | UUID or null | The lead the order was converted from |
 | `contact` | object |  |
 | `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
@@ -1629,6 +1645,7 @@ Response shape, with example values:
   "portalLogin": "text",
   "relatedOrderId": "01900000-0000-7000-8000-000000000001",
   "linkType": "renewal",
+  "leadId": "01900000-0000-7000-8000-000000000001",
   "contact": {
     "phone": "text",
     "email": "text"

@@ -12,7 +12,7 @@ const STEP_ERRORS = {
   set_up_two_factor: 'two_factor_setup_required',
 } as const satisfies Record<NextStep, string>;
 
-/** Order: website origin, session, pending sign-in step, permission. */
+/** Order: request origin, session, pending sign-in step, permission. */
 @Injectable()
 export class AccessGuard implements CanActivate {
   constructor(
@@ -20,12 +20,20 @@ export class AccessGuard implements CanActivate {
     @Inject(SessionService) private readonly sessions: SessionService,
   ) {}
 
+  /** The website may call public endpoints only; everything else is for the admin app. */
+  private originAllowed(origin: string, endpoint: Endpoint): boolean {
+    return (
+      this.config.adminOrigins.includes(origin) ||
+      (endpoint.access === 'public' && this.config.websiteOrigins.includes(origin))
+    );
+  }
+
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const endpoint = Reflect.getMetadata(ENDPOINT, context.getHandler()) as Endpoint | undefined;
     if (!endpoint) throw new Error('Every handler must use @Route');
     const request = context.switchToHttp().getRequest<ApiRequest>();
     const { origin } = request.headers;
-    if (request.method !== 'GET' && origin && !this.config.adminOrigins.includes(origin)) {
+    if (request.method !== 'GET' && origin && !this.originAllowed(origin, endpoint)) {
       throw new ApiError('origin_not_allowed');
     }
     if (endpoint.access === 'public') return true;

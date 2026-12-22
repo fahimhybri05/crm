@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { timingSafeEqual } from 'node:crypto';
 import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import type { Endpoint } from '@crm/contracts';
@@ -26,10 +27,18 @@ import { ContractInterceptor } from './common/contract.interceptor.js';
 import { PolicyService } from './common/policy.service.js';
 import { ProblemFilter } from './common/problem.filter.js';
 import { ENDPOINT } from './common/route.js';
-import { CONFIG, FILE_STORAGE, PRISMA } from './common/tokens.js';
+import { CONFIG, FILE_STORAGE, MAILER, PRISMA } from './common/tokens.js';
 import type { Config } from './config.js';
 import { FilesController } from './files/files.controller.js';
 import { LocalFileStorage } from './files/storage.js';
+import { LeadsController } from './leads/leads.controller.js';
+import { LeadsService } from './leads/leads.service.js';
+import { CmsController } from './cms/cms.controller.js';
+import { CmsService } from './cms/cms.service.js';
+import { createMailer } from './outbox/mailer.js';
+import { OutboxController } from './outbox/outbox.controller.js';
+import { OutboxRelay } from './outbox/outbox-relay.js';
+import { WebsiteController } from './website/website.controller.js';
 import { ImportProcessor } from './imports/import-processor.js';
 import { ImportsController } from './imports/imports.controller.js';
 import { CustomersController } from './modules/customers.controller.js';
@@ -85,11 +94,16 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       OrderStatusesController,
       SavedViewsController,
       GovernanceController,
+      LeadsController,
+      CmsController,
+      WebsiteController,
+      OutboxController,
     ],
     providers: [
       { provide: CONFIG, useValue: config },
       { provide: PRISMA, useValue: prisma },
       { provide: FILE_STORAGE, useValue: new LocalFileStorage(config.files.storageDir) },
+      { provide: MAILER, useValue: createMailer(config) },
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: APP_GUARD, useClass: AccessGuard },
       { provide: APP_INTERCEPTOR, useClass: ContractInterceptor },
@@ -110,6 +124,9 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       Reconciler,
       ImportProcessor,
       JobsService,
+      LeadsService,
+      CmsService,
+      OutboxRelay,
     ],
   };
 }
@@ -149,6 +166,22 @@ export async function createApp(config: Config): Promise<App> {
   nest.setGlobalPrefix('api/v1');
   await nest.register(cookie);
   await nest.register(helmet);
+  // The public website calls the public endpoints from the visitor's browser, so the form
+  // reaches the API with the visitor's own address. Nothing else is shared across origins:
+  // the admin app runs on its own origin through the same-origin rule and the session cookie.
+  await nest.register(cors, {
+    hook: 'preHandler',
+    delegator: (request, callback) => {
+      const isPublic = (request.url ?? '').startsWith('/api/v1/public/');
+      callback(null, {
+        origin: isPublic && config.websiteOrigins.length > 0 ? config.websiteOrigins : false,
+        methods: ['GET', 'POST'],
+        allowedHeaders: ['content-type'],
+        credentials: false,
+        maxAge: 600,
+      });
+    },
+  });
   await nest.register(multipart, {
     // Each upload endpoint checks its own, lower limit.
     limits: { files: 1, fields: 5, fileSize: config.files.agreementMaxBytes },

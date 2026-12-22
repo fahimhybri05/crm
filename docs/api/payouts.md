@@ -85,6 +85,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `portalLogin` | string or null |  |
 | `relatedOrderId` | UUID or null |  |
 | `linkType` | choice or null | One of: `renewal`, `add_on` |
+| `leadId` | UUID or null | The lead the order was converted from |
 | `contact` | object |  |
 | `contact.phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `contact.email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
@@ -179,6 +180,7 @@ Response shape, with example values:
   "portalLogin": "text",
   "relatedOrderId": "01900000-0000-7000-8000-000000000001",
   "linkType": "renewal",
+  "leadId": "01900000-0000-7000-8000-000000000001",
   "contact": {
     "phone": "text",
     "email": "text"
