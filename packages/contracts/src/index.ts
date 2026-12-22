@@ -10,6 +10,7 @@ import { orderStatuses } from './order-statuses.js';
 import { customers, orders } from './orders.js';
 import { leadStatuses, leads } from './leads.js';
 import { notifications } from './notifications.js';
+import { apiTokens } from './api-tokens.js';
 import { applicants, publicServices } from './public-services.js';
 import { savedViews } from './saved-views.js';
 import { audit, policies, reference } from './reference.js';
@@ -59,6 +60,7 @@ export const api = {
   publicSite,
   publicServices,
   applicants,
+  apiTokens,
   cmsPages,
   publicPages,
   outbox,

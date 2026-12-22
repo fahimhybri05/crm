@@ -215,7 +215,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/cms-pages/starter` | [Add the starter pages that do not exist yet](website.md#add-the-starter-pages-that-do-not-exist-yet) | `cms.manage` |
 | GET | `/public/pages/:slug` | [A published website page](website.md#a-published-website-page) | public |
 
-### [applicants](applicants.md)
+### [Applicants](applicants.md)
 
 | Method | Path | Purpose | Permission |
 | --- | --- | --- | --- |
@@ -224,6 +224,14 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/applicants/:id` | [Read an application with its notes](applicants.md#read-an-application-with-its-notes) | `applicants.view` |
 | PATCH | `/applicants/:id` | [Change the status, the assignee or the linked agent](applicants.md#change-the-status-the-assignee-or-the-linked-agent) | `applicants.manage` |
 | POST | `/applicants/:id/notes` | [Add a note to an application](applicants.md#add-a-note-to-an-application) | `applicants.manage` |
+
+### [API tokens](api-tokens.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/api-tokens` | [List API tokens, newest first](api-tokens.md#list-api-tokens-newest-first) | `api_tokens.manage` |
+| POST | `/api-tokens` | [Create an API token for yourself](api-tokens.md#create-an-api-token-for-yourself) | `api_tokens.manage` |
+| POST | `/api-tokens/:id/revoke` | [Revoke an API token](api-tokens.md#revoke-an-api-token) | `api_tokens.manage` |
 
 ### [outbox](outbox.md)
 

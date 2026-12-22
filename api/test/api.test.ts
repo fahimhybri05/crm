@@ -1,7 +1,8 @@
-import { api, allEndpoints, toHttpRequest, type ResponseOf } from '@crm/contracts';
+import { api, allEndpoints, toHttpRequest, type Endpoint, type ResponseOf } from '@crm/contracts';
 import { Prisma } from '@crm/db';
+import { apiTokenMayCall, PERMISSIONS, type ApiTokenScope } from '@crm/domain';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { totpAt, totpStep } from '../src/auth/crypto.js';
+import { sha256, totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
 import { issueFormToken } from '../src/website/form-token.js';
 import { CommissionEngine, StaleContext } from '../src/commission/engine.js';
@@ -3664,6 +3665,240 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         where: { action: 'applicant.updated', entityId: item.id },
       });
       expect(JSON.stringify(changed.diff)).toContain('accepted');
+    });
+  });
+
+  describe('API tokens', () => {
+    const bearer = async <E extends Endpoint>(
+      token: string,
+      endpoint: E,
+      request: Parameters<typeof toHttpRequest<E>>[1] = {},
+      client = world.client(),
+    ) => {
+      const http = toHttpRequest(endpoint, request);
+      return client.raw({
+        ...http,
+        headers: { ...http.headers, authorization: `Bearer ${token}` },
+      });
+    };
+    const issue = (scopes: ApiTokenScope[], name = `Token ${provider}`) =>
+      owner.ok(api.apiTokens.create, { body: { name, scopes, lifetimeDays: 30 } });
+
+    it('reads within its scopes and nothing more', async () => {
+      const { token, item } = await issue(['orders']);
+      expect(token).toMatch(/^crm_[\w-]{43}$/);
+      expect(item).toMatchObject({
+        state: 'active',
+        scopes: ['orders'],
+        hint: `crm_…${token.slice(-4)}`,
+      });
+      const stored = await world.app.prisma.apiToken.findUniqueOrThrow({ where: { id: item.id } });
+      expect(JSON.stringify(stored)).not.toContain(token);
+
+      const orders = await bearer(token, api.orders.list, { query: { limit: 5 } });
+      expect(orders.status).toBe(200);
+      const leads = await bearer(token, api.leads.list, { query: { limit: 5 } });
+      expect(leads.status).toBe(403);
+      const write = await bearer(token, api.orders.create, { body: orderBody({}) });
+      expect(write.status).toBe(403);
+      // A token cannot see the session, its own kind, or make another token.
+      expect((await bearer(token, api.auth.me)).status).toBe(403);
+      expect((await bearer(token, api.apiTokens.list, { query: { limit: 5 } })).status).toBe(403);
+      // With a token, the session cookie of the same request counts for nothing.
+      const mixed = await bearer(
+        'crm_not-a-real-token',
+        api.orders.list,
+        { query: { limit: 5 } },
+        owner,
+      );
+      expect(mixed.status).toBe(401);
+      expect((mixed.body as { code: string }).code).toBe('not_signed_in');
+
+      const used = await world.app.prisma.apiToken.findUniqueOrThrow({ where: { id: item.id } });
+      expect(used.lastUsedAt).not.toBeNull();
+    });
+
+    it('reveals contact details only with that scope, and audits the token', async () => {
+      const order = await createOrder();
+      const params = { id: order.customer.id };
+      const plain = await issue(['customers']);
+      expect((await bearer(plain.token, api.customers.reveal, { params })).status).toBe(403);
+      const masked = await bearer(plain.token, api.customers.get, { params });
+      expect(JSON.stringify(masked.body)).not.toContain('jane@example.com');
+
+      const revealing = await issue(['customers', 'contact_details']);
+      const shown = await bearer(revealing.token, api.customers.reveal, { params });
+      expect(shown.body).toMatchObject({ email: 'jane@example.com' });
+      const entry = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'customer.revealed', entityId: params.id },
+        orderBy: { at: 'desc' },
+      });
+      expect(entry.diff).toMatchObject({ apiTokenId: revealing.item.id });
+    });
+
+    it('stops when revoked or expired, and only its owner manages it', async () => {
+      const { token, item } = await issue(['orders']);
+      expect(
+        (
+          await dataEntry.fails(api.apiTokens.create, {
+            body: { name: 'Mine', scopes: ['orders'], lifetimeDays: 30 },
+          })
+        ).code,
+      ).toBe('forbidden');
+      const everyone = await owner.ok(api.apiTokens.list, { query: { limit: 50, owner: 'all' } });
+      expect(everyone.items.map((entry) => entry.id)).toContain(item.id);
+
+      const revoked = await owner.ok(
+        api.apiTokens.revoke,
+        { params: { id: item.id } },
+        { version: item.version },
+      );
+      expect(revoked).toMatchObject({ state: 'revoked', revokedBy: { id: expect.any(String) } });
+      const again = await owner.ok(
+        api.apiTokens.revoke,
+        { params: { id: item.id } },
+        { version: revoked.version },
+      );
+      expect(again.revokedAt).toBe(revoked.revokedAt);
+      expect((await bearer(token, api.orders.list, { query: { limit: 5 } })).status).toBe(401);
+      const listed = await owner.ok(api.apiTokens.list, { query: { limit: 50, state: 'revoked' } });
+      expect(listed.items.map((entry) => entry.id)).toContain(item.id);
+
+      const ending = await issue(['orders']);
+      await world.app.prisma.apiToken.update({
+        where: { id: ending.item.id },
+        data: { expiresAt: new Date(Date.now() - 1000), createdAt: new Date(Date.now() - 60_000) },
+      });
+      expect((await bearer(ending.token, api.orders.list, { query: { limit: 5 } })).status).toBe(
+        401,
+      );
+
+      const live = await issue(['orders']);
+      const stale = await owner.fails(
+        api.apiTokens.revoke,
+        { params: { id: live.item.id } },
+        { version: live.item.version + 5 },
+      );
+      expect(stale.code).toBe('version_conflict');
+      // A revoked token answers the same whatever version the caller read.
+      const unchanged = await owner.ok(
+        api.apiTokens.revoke,
+        { params: { id: item.id } },
+        { version: item.version },
+      );
+      expect(unchanged.state).toBe('revoked');
+
+      const invalid = await owner.fails(api.apiTokens.create, {
+        body: { name: 'Forever', scopes: ['orders'], lifetimeDays: 1000 as 30 },
+      });
+      expect(invalid.code).toBe('validation_failed');
+      const created = await world.app.prisma.auditLog.count({
+        where: { action: { in: ['api_token.created', 'api_token.revoked'] }, entityId: item.id },
+      });
+      expect(created).toBe(2);
+    });
+    it('is revoked when its owner is reset or deactivated, and pauses without the permission', async () => {
+      const { user } = await owner.ok(api.users.create, {
+        body: {
+          email: `token.owner.${provider}@example.com`,
+          displayName: 'Token Owner',
+          roles: ['super_admin'],
+        },
+      });
+      await world.app.prisma.user.update({
+        where: { id: user.id },
+        data: { mustChangePassword: false },
+      });
+      const versionOf = async () =>
+        (await world.app.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).version;
+      const mint = async (name: string) => {
+        const token = `crm_${name}-${provider}`.padEnd(47, 'x');
+        await world.app.prisma.apiToken.create({
+          data: {
+            userId: user.id,
+            name,
+            tokenHash: sha256(token),
+            hint: 'crm_…xxxx',
+            scopes: ['orders'],
+            expiresAt: new Date(Date.now() + 86_400_000),
+            createdById: user.id,
+          },
+        });
+        return token;
+      };
+      const status = async (token: string) =>
+        (await bearer(token, api.orders.list, { query: { limit: 1 } })).status;
+
+      const first = await mint('reset');
+      expect(await status(first)).toBe(200);
+      await owner.ok(
+        api.users.update,
+        { params: { id: user.id }, body: { roles: ['auditor'] } },
+        { version: await versionOf() },
+      );
+      expect(await status(first)).toBe(401);
+      await owner.ok(
+        api.users.update,
+        { params: { id: user.id }, body: { roles: ['super_admin'] } },
+        { version: await versionOf() },
+      );
+      expect(await status(first)).toBe(200);
+
+      await owner.ok(api.users.resetAccess, { params: { id: user.id } });
+      await world.app.prisma.user.update({
+        where: { id: user.id },
+        data: { mustChangePassword: false },
+      });
+      expect(await status(first)).toBe(401);
+      const reset = await world.app.prisma.apiToken.findFirstOrThrow({
+        where: { userId: user.id, name: 'reset' },
+      });
+      expect(reset.revokedAt).not.toBeNull();
+
+      const second = await mint('deactivated');
+      expect(await status(second)).toBe(200);
+      await owner.ok(
+        api.users.update,
+        { params: { id: user.id }, body: { active: false } },
+        { version: await versionOf() },
+      );
+      await owner.ok(
+        api.users.update,
+        { params: { id: user.id }, body: { active: true } },
+        { version: await versionOf() },
+      );
+      expect(await status(second)).toBe(401);
+      const owned = await world.app.prisma.apiToken.findMany({ where: { userId: user.id } });
+      const reasons = await world.app.prisma.auditLog.findMany({
+        where: { action: 'api_token.revoked', entityId: { in: owned.map((token) => token.id) } },
+      });
+      expect(reasons.map((entry) => (entry.diff as { reason: string }).reason).sort()).toEqual([
+        'access_reset',
+        'deactivated',
+      ]);
+    });
+
+    it('cannot search people by phone number or email', async () => {
+      const { token } = await issue(['customers', 'leads', 'contact_details']);
+      expect(
+        (await bearer(token, api.customers.list, { query: { limit: 5, phone: '604 555 0123' } }))
+          .status,
+      ).toBe(400);
+      expect(
+        (await bearer(token, api.leads.list, { query: { limit: 5, q: '6045550123' } })).status,
+      ).toBe(400);
+      expect((await bearer(token, api.leads.list, { query: { limit: 5, q: 'jane' } })).status).toBe(
+        200,
+      );
+    });
+
+    it('opens to tokens only GET endpoints and the reveals of contact details', () => {
+      const everything = new Set<string>(PERMISSIONS);
+      const open = allEndpoints
+        .filter((endpoint) => endpoint.access !== 'public' && apiTokenMayCall(endpoint, everything))
+        .filter((endpoint) => endpoint.method !== 'GET')
+        .map((endpoint) => `${endpoint.method} ${endpoint.path}`);
+      expect(open.sort()).toEqual(['POST /customers/:id/reveal', 'POST /leads/:id/reveal']);
     });
   });
 

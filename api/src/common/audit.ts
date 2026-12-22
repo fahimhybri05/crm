@@ -55,7 +55,9 @@ export async function audit(
   entityId: string,
   diff: Prisma.InputJsonObject = {},
 ): Promise<void> {
+  // An action through an API token names the token, so it can be told from the owner's own.
+  const recorded = actor.apiTokenId ? { ...diff, apiTokenId: actor.apiTokenId } : diff;
   await tx.auditLog.create({
-    data: { actorId: actor.userId, action, entity, entityId, diff, ip: actor.ip },
+    data: { actorId: actor.userId, action, entity, entityId, diff: recorded, ip: actor.ip },
   });
 }

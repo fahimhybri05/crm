@@ -2,6 +2,7 @@ import { api, type RequestOf, type ResponseOf } from '@crm/contracts';
 import type { Prisma, PrismaClient } from '@crm/db';
 import { SYSTEM_USER_ID } from '@crm/db';
 import { Controller, Inject } from '@nestjs/common';
+import { revokeTokensOf } from '../api-tokens/api-tokens.service.js';
 import { hashPassword } from '../auth/auth.service.js';
 import { randomCode } from '../auth/crypto.js';
 import type { Actor } from '../common/actor.js';
@@ -179,6 +180,7 @@ export class UsersController {
       if (changesAccess || body.active === false) {
         await tx.session.deleteMany({ where: { userId: id } });
       }
+      if (body.active === false) await revokeTokensOf(tx, id, actor, 'deactivated');
       await audit(tx, actor, 'user.updated', 'user', id, {
         ...(body.roles && { roles: body.roles }),
         ...(body.active !== undefined && { active: body.active }),
@@ -215,6 +217,7 @@ export class UsersController {
       });
       await tx.recoveryCode.deleteMany({ where: { userId: id } });
       await tx.session.deleteMany({ where: { userId: id } });
+      await revokeTokensOf(tx, id, actor, 'access_reset');
       await audit(tx, actor, 'user.access_reset', 'user', id);
     });
     return { temporaryPassword };

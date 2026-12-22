@@ -9,6 +9,8 @@ export interface Actor {
   agentId: string | null;
   scope: OrderScope;
   ip: string | null;
+  /** Set when the request came with an API token rather than a session. */
+  apiTokenId?: string;
 }
 
 export const SYSTEM_ACTOR: Actor = {

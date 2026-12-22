@@ -47,6 +47,8 @@ import { OutboxRelay } from './outbox/outbox-relay.js';
 import { WebsiteController } from './website/website.controller.js';
 import { ImportProcessor } from './imports/import-processor.js';
 import { ImportReportService } from './imports/import-report.service.js';
+import { ApiTokensController } from './api-tokens/api-tokens.controller.js';
+import { ApiTokensService } from './api-tokens/api-tokens.service.js';
 import { ApplicantsService } from './public-services/applicants.service.js';
 import { PublicServicesController } from './public-services/public-services.controller.js';
 import { PublicServicesService } from './public-services/public-services.service.js';
@@ -104,6 +106,7 @@ export function appModule(
       ExceptionsController,
       ImportsController,
       PublicServicesController,
+      ApiTokensController,
       AgreementsController,
       FilesController,
       ReportsController,
@@ -146,6 +149,7 @@ export function appModule(
       ImportProcessor,
       ImportReportService,
       ApplicantsService,
+      ApiTokensService,
       PublicServicesService,
       JobsService,
       LeadsService,

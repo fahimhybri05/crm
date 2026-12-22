@@ -41,6 +41,10 @@ export class CustomersController {
     @Input() { query }: RequestOf<typeof customers.list>,
     @CurrentActor() actor: Actor,
   ): Promise<ResponseOf<typeof customers.list>> {
+    // A token could test numbers one by one without the audit a reveal writes.
+    if (query.phone && actor.apiTokenId) {
+      throw invalid('phone', 'API tokens cannot search customers by phone number.');
+    }
     const phone = query.phone ? normalizePhone(query.phone) : null;
     if (phone && !phone.ok) throw invalid('phone', 'The phone number is not valid');
     const rows = await this.prisma.customer.findMany({

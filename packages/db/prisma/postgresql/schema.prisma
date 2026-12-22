@@ -230,6 +230,8 @@ model User {
   leadNotes      LeadNote[]
   assignedApplications AgentApplication[] @relation("ApplicantAssignee")
   applicationNotes     AgentApplicationNote[]
+  apiTokens            ApiToken[] @relation("ApiTokenOwner")
+  revokedApiTokens     ApiToken[] @relation("ApiTokenRevoker")
   notificationPreferences NotificationPreference[]
 
   @@map("users")
@@ -1243,6 +1245,35 @@ enum ApplicantStatus {
   declined
 
   @@map("applicant_status")
+}
+
+/// A public API token (spec Phase 3). It reads only, as its owner, within its scopes. The token
+/// itself is shown once; only its SHA-256 is kept.
+model ApiToken {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  user        User      @relation("ApiTokenOwner", fields: [userId], references: [id], onDelete: Restrict)
+  name        String    @db.VarChar(100)
+  tokenHash   String    @unique @map("token_hash") @db.Char(64)
+  /// The prefix and last four characters, so a person can tell tokens apart.
+  hint        String    @db.VarChar(20)
+  /// The scopes ticked when the token was made (API_TOKEN_SCOPES).
+  scopes      Json
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  /// Updated at most once a minute.
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokedById String?   @map("revoked_by") @db.Uuid
+  revokedBy   User?     @relation("ApiTokenRevoker", fields: [revokedById], references: [id], onDelete: Restrict)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdById String    @map("created_by") @db.Uuid
+  version     Int       @default(1)
+
+  @@index([userId, createdAt])
+  @@index([revokedById])
+  @@map("api_tokens")
 }
 
 /// Someone who applied on the website to sell as an agent (spec §15, Phase 3).

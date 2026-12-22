@@ -13,6 +13,14 @@ const directory = fileURLToPath(new URL('../../docs/api/', import.meta.url));
 const TAGS: Readonly<Record<string, [title: string, about: string]>> = {
   auth: ['Sign-in', 'Sessions, two-factor sign-in and your own password.'],
   users: ['Users and roles', 'User accounts and the permissions behind each role.'],
+  applicants: [
+    'Applicants',
+    'People who applied to sell as agents through the website, and how each is handled.',
+  ],
+  'api-tokens': [
+    'API tokens',
+    'Read-only tokens for other systems: send one as "Authorization: Bearer <token>". A token reads, as its owner, only what its scopes allow.',
+  ],
   orders: ['Orders', 'Sales from booking to install, with their full history.'],
   payouts: ['Payouts', 'Commission status and amounts.'],
   customers: ['Customers', 'People and businesses behind the orders.'],

@@ -193,6 +193,8 @@ sudo certbot --nginx -d YOUR-DOMAIN --redirect --hsts
 
 HTTPS is required. The sign-in cookie is not sent over plain HTTP in production.
 
+Other systems reach the API with API tokens (ADR 0012) at `https://YOUR-DOMAIN/api/v1/...`, with the header `Authorization: Bearer <token>`. Nginx passes that header unchanged; a proxy or load balancer added in front must too. The website's name sends only `/api/v1/public/` to the API, so tokens do not work there.
+
 Open the domain, sign in, and import the first monthly file under **Imports**.
 
 ### The public website

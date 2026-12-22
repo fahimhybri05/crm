@@ -2,6 +2,41 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.22.1] - 2026-12-22
+
+### Fixed
+
+- API tokens: an administrator deactivating a user, or resetting the user's sign-in, only paused the user's tokens, which worked again once the account was restored; tokens made by an intruder would have come back with it. Both now revoke every live token of the user in the same step, audited as `api_token.revoked` with the reason. A user changing their own password keeps their tokens.
+- API tokens: a token now pauses while its owner lacks `api_tokens.manage`, so someone who can no longer see or revoke their tokens cannot keep using them.
+- API tokens could search customers (`phone`) and leads (`q` with digits or `@`) by phone number or email, testing numbers one by one without the audit a reveal writes. Tokens now search by name only.
+- The two contact-detail reveals are the only POST endpoints open to tokens, now listed by path rather than by their permission, so a later POST with the same permission stays closed. A test checks this over every endpoint.
+- Revoking a revoked token with an older version answered `409`; it now changes nothing, as documented.
+- Admin, API tokens page: closing the new-token window before copying the token asks first, since it cannot be shown again; the token is also cleared from the page's memory on close. The owner and state filters are kept in the address, so a filtered list can be shared.
+
+### Upgrade
+
+1. Restart the API and the admin app. No migration, no new settings.
+2. Tokens of users already deactivated or reset before this release are not revoked by the upgrade; they stay paused while the user is inactive or must change a password. Revoke them on the API tokens page (Everyone's tokens) if such a user is restored.
+
+## [0.22.0] - 2026-12-22
+
+### Added
+
+- API tokens (spec Phase 3, ADR 0012). Another system can read from the CRM with a token sent as `Authorization: Bearer <token>`. A new API tokens page (Administration) lists your tokens and creates them: a name, the areas the token may read (orders, customers, leads, commission, reports, contact details) and when it ends (30 days, 90 days or 1 year; every token ends). The token is shown once, with a copy button; the CRM keeps only its SHA-256 and a hint such as `crm_…a1b2`. Revoking asks first and stops the token at once.
+- What a token may do: it only reads (GET), and only what its areas grant, never more than its owner may do at the time of each request. Contact details stay masked; with the contact details area, a token may reveal one customer's or lead's phone and email at a time, each reveal audited. It cannot write, see the session, or make another token. An administrator deactivating its owner or resetting the owner's sign-in revokes it (see 0.22.1).
+- Audit: `api_token.created`, `api_token.revoked`; every audit entry written during a token's request names the token (`apiTokenId`). Each token shows when it was last used.
+- Permission `api_tokens.manage`, given to the Super Admin role only. A user with `users.manage` as well sees and revokes everyone's tokens.
+- `api`: `GET /api-tokens`, `POST /api-tokens`, `POST /api-tokens/:id/revoke` (with `If-Match`). Every other endpoint accepts a token as described above; a bad token answers `401 not_signed_in`, a call outside its reach `403 forbidden`.
+- Database: table `api_tokens` (rows are never deleted).
+- API reference: the Applicants section, missing from the index in 0.21.0, now has its title and description.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261222112123_api_tokens` adds one table and grants `api_tokens.manage` to the Super Admin role; no existing table is locked.
+3. Restart the API, the worker and the admin app. No new environment settings. Nginx passes the `Authorization` header unchanged by default; check any other proxy does too.
+4. Rollback: deploy 0.21.0 again. It ignores the table and the permission, and tokens stop working because it does not read the header.
+
 ## [0.21.0] - 2026-12-22
 
 ### Added

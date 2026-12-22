@@ -34,6 +34,7 @@ import {
   UserPlus,
   Users,
   type LucideIcon,
+  KeyRound,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -112,6 +113,7 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
       { href: '/website', label: 'Website settings', icon: Globe, permission: 'cms.manage' },
       { href: '/rules', label: 'Business rules', icon: Settings2, permission: 'policies.manage' },
       { href: '/users', label: 'Users', icon: UserCog, permission: 'users.manage' },
+      { href: '/api-tokens', label: 'API tokens', icon: KeyRound, permission: 'api_tokens.manage' },
       {
         href: '/orders/deleted',
         label: 'Deleted orders',

@@ -454,6 +454,10 @@ export class LeadsService {
       if (!can(actor, 'customers.unmask') && /[\d@]/.test(query.q)) {
         throw invalid('q', 'Search leads by name. Phone and email are hidden from you.');
       }
+      // A token could test numbers one by one without the audit a reveal writes.
+      if (actor.apiTokenId && /[\d@]/.test(query.q)) {
+        throw invalid('q', 'API tokens search leads by name only.');
+      }
       const digits = query.q.replace(/\D/g, '');
       and.push({
         OR: [
