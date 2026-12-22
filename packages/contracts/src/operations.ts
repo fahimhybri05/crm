@@ -1,4 +1,4 @@
-import { daysBetween, IMPORT_FIELDS } from '@crm/domain';
+import { daysBetween, IMPORT_FIELDS, isIsoMonth } from '@crm/domain';
 import { z } from 'zod';
 import {
   cents,
@@ -122,10 +122,22 @@ const importStatus = z.enum([
   'failed',
   'rolled_back',
 ]);
+const fileMonth = z
+  .string()
+  .refine(isIsoMonth, 'Use YYYY-MM')
+  .describe('Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day');
+const countRow = z.object({
+  month: z.string().nullable().describe('YYYY-MM; null for rows without a usable sale date'),
+  status: z.string().describe('Lower case; blank when the cell was empty'),
+  source: z.int().describe('Rows of the file'),
+  imported: z.int().nullable().describe('Saved orders; null until the import is committed'),
+  matches: z.boolean().nullable(),
+});
 const importSchema = z.object({
   id,
   version,
   fileName: z.string(),
+  saleMonth: fileMonth.nullable(),
   status: importStatus.describe(
     'uploaded: being checked. parsed: columns need mapping. previewed: ready to commit.',
   ),
@@ -157,8 +169,10 @@ export const imports = {
       'Rows are stored in the database; the file itself is not kept.',
       'The worker checks the rows in the background. Poll GET /imports/:id until the status is "previewed".',
       'Upload one file a month. The "_all.csv" copy has the same rows in another column order.',
+      'Give "saleMonth" for a monthly export, such as a Notion database: the file then needs no sale date column.',
     ],
     permission: 'imports.upload',
+    query: z.object({ saleMonth: fileMonth.optional() }),
     upload: true,
     status: 202,
     response: importSchema,
@@ -219,10 +233,16 @@ export const imports = {
     path: '/imports/:id/mapping',
     tag: 'imports',
     summary: 'Set which column holds which field, then check again',
-    notes: ['Allowed while the status is "parsed" or "previewed".'],
+    notes: [
+      'Allowed while the status is "parsed" or "previewed".',
+      'Leave "saleMonth" out to keep the month; send null to remove it.',
+    ],
     permission: 'imports.upload',
     params: idParams,
-    body: z.object({ mapping: z.record(z.string(), z.enum(IMPORT_FIELDS)) }),
+    body: z.object({
+      mapping: z.record(z.string(), z.enum(IMPORT_FIELDS)),
+      saleMonth: fileMonth.nullable().optional(),
+    }),
     status: 202,
     response: importSchema,
     errors: ['not_found', 'import_not_ready'],
@@ -263,6 +283,70 @@ export const imports = {
     params: idParams,
     response: importSchema,
     errors: ['not_found', 'import_not_ready', 'import_changed_since'],
+  }),
+  report: endpoint({
+    method: 'GET',
+    path: '/imports/:id/report',
+    tag: 'imports',
+    summary: 'Read the dry-run report and, once committed, check the counts',
+    notes: [
+      'Available once the rows are checked. Nothing is saved until the import is committed.',
+      '"statuses" counts rows per sale month and status as written. "payouts" counts them per sale month and the commission status their payout maps to; an unknown payout is listed as written.',
+      'Once committed, "imported" counts the saved orders the same way, with their current statuses. Every pair must match for a migration to be signed off (spec AT-22).',
+      'A row that matched an order already in the CRM counts with that order, which keeps a status that is further along.',
+      '"duplicateRows" counts rows sharing an account or order number with another row of the file; "existingMatches" counts rows that match an order already in the CRM.',
+      'At most 100 unresolved values are listed. "placeholderCode" is the code a placeholder agent would get.',
+    ],
+    permission: 'imports.upload',
+    params: idParams,
+    response: z.object({
+      checked: z.boolean().describe('False while the rows are being checked; the lists are empty'),
+      committed: z.boolean(),
+      rowCount: z.int(),
+      errors: z.int(),
+      duplicateRows: z.int(),
+      existingMatches: z.int(),
+      statuses: z.array(countRow),
+      payouts: z.array(countRow),
+      matches: z
+        .boolean()
+        .nullable()
+        .describe('True when every count matches; null until the import is committed'),
+      unresolved: z.array(
+        z.object({
+          field: z.enum(['agent', 'source', 'status', 'payout', 'products']),
+          value: z.string(),
+          rows: z.int(),
+          placeholderCode: z.string().nullable(),
+        }),
+      ),
+    }),
+    errors: ['not_found'],
+  }),
+  createPlaceholderAgents: endpoint({
+    method: 'POST',
+    path: '/imports/:id/placeholder-agents',
+    tag: 'imports',
+    summary: 'Add inactive agents for agent names the file has but the CRM does not',
+    notes: [
+      'Only names the report lists as unresolved can be added. Each becomes an inactive agent with the code the report shows, and the name as written is kept as its folder alias when it differs.',
+      'Inactive agents cannot be chosen for new orders, and a placeholder earns no agent payout until someone changes that. Their imported history keeps them.',
+      'Needs "imports.upload" as well. Names that would share one code, or that an agent or alias registered since the check covers, are refused: add them as aliases on the Team page instead.',
+      'The import is checked again afterwards; poll GET /imports/:id. Allowed while the status is "previewed" and before any row is saved.',
+    ],
+    permission: 'reference.manage',
+    params: idParams,
+    body: z.object({
+      names: z
+        .array(z.string().trim().min(1).max(191))
+        .min(1)
+        .max(50)
+        .describe('Agent names as the report lists them'),
+    }),
+    status: 202,
+    response: importSchema,
+    errors: ['not_found', 'import_not_ready', 'invalid_reference', 'already_exists'],
+    example: { body: { names: ['ABED'] } },
   }),
 };
 

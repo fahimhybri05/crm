@@ -315,6 +315,14 @@ Response shape, with example values:
 | `settings.leadForm.successMessage` | string | at most 500 characters. Default: `Thank you. We will call you within one business day.` |
 | `settings.leadForm.notifyEmails` | list of string | Who gets the new-lead email. Empty: every active user who can manage users (the owner). at most 10 items. Default: `[]` |
 | `settings.turnstileSiteKey` | string or null | Cloudflare Turnstile site key. The form uses Turnstile only when the server also has TURNSTILE_SECRET. at most 100 characters. Default: `null` |
+| `settings.statusLookup` | object |  |
+| `settings.statusLookup.enabled` | boolean | Shows the order status page, where customers look up an order. Default: `false` |
+| `settings.statusLookup.intro` | string or null | A line above the form. at most 1000 characters. Default: `null` |
+| `settings.recruitment` | object |  |
+| `settings.recruitment.enabled` | boolean | Shows the "Become an agent" page and its form. Default: `false` |
+| `settings.recruitment.intro` | string or null | Text above the form: what the work is and who it suits. at most 4000 characters. Default: `null` |
+| `settings.recruitment.consentText` | string | at most 2000 characters. Default: `I agree to be contacted by phone, text or email about selling as an agent. I can withdraw this consent at any time.` |
+| `settings.recruitment.successMessage` | string | at most 500 characters. Default: `Thank you for applying. We will contact you within a few business days.` |
 | `updatedAt` | timestamp or null |  |
 
 ### Errors
@@ -373,7 +381,17 @@ Response shape, with example values:
         "text"
       ]
     },
-    "turnstileSiteKey": "text"
+    "turnstileSiteKey": "text",
+    "statusLookup": {
+      "enabled": true,
+      "intro": "text"
+    },
+    "recruitment": {
+      "enabled": true,
+      "intro": "text",
+      "consentText": "text",
+      "successMessage": "text"
+    }
   },
   "updatedAt": "2027-01-04T17:30:00.000Z"
 }
@@ -424,6 +442,14 @@ Response shape, with example values:
 | `leadForm.successMessage` | string | no | at most 500 characters. Default: `Thank you. We will call you within one business day.` |
 | `leadForm.notifyEmails` | list of string | no | Who gets the new-lead email. Empty: every active user who can manage users (the owner). at most 10 items. Default: `[]` |
 | `turnstileSiteKey` | string or null | no | Cloudflare Turnstile site key. The form uses Turnstile only when the server also has TURNSTILE_SECRET. at most 100 characters |
+| `statusLookup` | object | no | Default: `{}` |
+| `statusLookup.enabled` | boolean | no | Shows the order status page, where customers look up an order. Default: `false` |
+| `statusLookup.intro` | string or null | no | A line above the form. at most 1000 characters |
+| `recruitment` | object | no | Default: `{}` |
+| `recruitment.enabled` | boolean | no | Shows the "Become an agent" page and its form. Default: `false` |
+| `recruitment.intro` | string or null | no | Text above the form: what the work is and who it suits. at most 4000 characters |
+| `recruitment.consentText` | string | no | at most 2000 characters. Default: `I agree to be contacted by phone, text or email about selling as an agent. I can withdraw this consent at any time.` |
+| `recruitment.successMessage` | string | no | at most 500 characters. Default: `Thank you for applying. We will contact you within a few business days.` |
 
 ### Response 200
 
@@ -459,6 +485,14 @@ Response shape, with example values:
 | `settings.leadForm.successMessage` | string | at most 500 characters. Default: `Thank you. We will call you within one business day.` |
 | `settings.leadForm.notifyEmails` | list of string | Who gets the new-lead email. Empty: every active user who can manage users (the owner). at most 10 items. Default: `[]` |
 | `settings.turnstileSiteKey` | string or null | Cloudflare Turnstile site key. The form uses Turnstile only when the server also has TURNSTILE_SECRET. at most 100 characters. Default: `null` |
+| `settings.statusLookup` | object |  |
+| `settings.statusLookup.enabled` | boolean | Shows the order status page, where customers look up an order. Default: `false` |
+| `settings.statusLookup.intro` | string or null | A line above the form. at most 1000 characters. Default: `null` |
+| `settings.recruitment` | object |  |
+| `settings.recruitment.enabled` | boolean | Shows the "Become an agent" page and its form. Default: `false` |
+| `settings.recruitment.intro` | string or null | Text above the form: what the work is and who it suits. at most 4000 characters. Default: `null` |
+| `settings.recruitment.consentText` | string | at most 2000 characters. Default: `I agree to be contacted by phone, text or email about selling as an agent. I can withdraw this consent at any time.` |
+| `settings.recruitment.successMessage` | string | at most 500 characters. Default: `Thank you for applying. We will contact you within a few business days.` |
 | `updatedAt` | timestamp or null |  |
 
 ### Errors
@@ -518,7 +552,17 @@ Response shape, with example values:
         "text"
       ]
     },
-    "turnstileSiteKey": "text"
+    "turnstileSiteKey": "text",
+    "statusLookup": {
+      "enabled": true,
+      "intro": "text"
+    },
+    "recruitment": {
+      "enabled": true,
+      "intro": "text",
+      "consentText": "text",
+      "successMessage": "text"
+    }
   },
   "updatedAt": "2027-01-04T17:30:00.000Z"
 }
@@ -558,6 +602,14 @@ Response shape, with example values:
 | `settings.colours.accent` | string | #RRGGBB |
 | `settings.footerText` | string or null | at most 2000 characters. Default: `null` |
 | `settings.disclaimer` | string or null | at most 4000 characters. Default: `null` |
+| `settings.statusLookup` | object |  |
+| `settings.statusLookup.enabled` | boolean | Shows the order status page, where customers look up an order. Default: `false` |
+| `settings.statusLookup.intro` | string or null | A line above the form. at most 1000 characters. Default: `null` |
+| `settings.recruitment` | object |  |
+| `settings.recruitment.enabled` | boolean | Shows the "Become an agent" page and its form. Default: `false` |
+| `settings.recruitment.intro` | string or null | Text above the form: what the work is and who it suits. at most 4000 characters. Default: `null` |
+| `settings.recruitment.consentText` | string | at most 2000 characters. Default: `I agree to be contacted by phone, text or email about selling as an agent. I can withdraw this consent at any time.` |
+| `settings.recruitment.successMessage` | string | at most 500 characters. Default: `Thank you for applying. We will contact you within a few business days.` |
 | `settings.leadForm` | object |  |
 | `settings.leadForm.emailRequired` | boolean |  |
 | `settings.leadForm.services` | list of object |  |
@@ -624,6 +676,16 @@ Response shape, with example values:
     },
     "footerText": "text",
     "disclaimer": "text",
+    "statusLookup": {
+      "enabled": true,
+      "intro": "text"
+    },
+    "recruitment": {
+      "enabled": true,
+      "intro": "text",
+      "consentText": "text",
+      "successMessage": "text"
+    },
     "leadForm": {
       "emailRequired": true,
       "services": [
@@ -765,6 +827,132 @@ curl -X POST "$API/public/leads" \
     "medium": "cpc",
     "campaign": "winter"
   },
+  "formToken": "1798012345678.4f1c0b6a9e2d7c35a1b8"
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "message": "text"
+}
+```
+
+## Look up an order by account number and postal code
+
+`POST /api/v1/public/order-status`
+
+**Access:** Anyone, without a session.
+
+**Limit:** 10 requests a minute for each address.
+
+- No sign-in. Allowed from the addresses in WEBSITE_ORIGIN. Ten requests a minute per client address. Off (404) until Website settings turns it on.
+- Answers with the stage and install date of each order on the account whose service address has that postal code, newest first, at most the number set in Business rules (statusLookup.maxOrders, 5 to start). Drafts are left out. No name, product, address or amount is ever shown.
+- A wrong pair and an unknown account get the same answer, so the answer says nothing about which part was wrong.
+- Each try is counted before it is answered, refused tries included; a try that finds an order is not a failure. Past the failure limits in Business rules (statusLookup: 5 per account number, 20 per client address, within 60 minutes, to start), lookups for that number or from that address are refused with "rate_limited" until the failures of the window have passed. An IPv6 client counts by its /64.
+- Form tokens can be reused for 24 hours, so without Turnstile the failure limits are the only check on guessing.
+- Lookups are logged with keyed hashes of the account number and client address, never with what was typed.
+- A filled honeypot or a form token that is not valid gets the not-found answer and is not logged. When Turnstile is on, turnstileToken is required.
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `accountNumber` | string | yes | As on the bill: 099-1234-5678 or 9 digits. at most 30 characters |
+| `postalCode` | string | yes | Of the service address. at most 10 characters |
+| `website` | string or null | no | Honeypot: a hidden field that people leave empty. at most 500 characters |
+| `formToken` | string | yes | From GET /public/form-token, fetched when the form is shown. at most 200 characters |
+| `turnstileToken` | string or null | no | at most 4096 characters |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `found` | boolean |  |
+| `orders` | list of object |  |
+| `orders[].stage` | string | Such as "Installation booked" or "Installed" |
+| `orders[].installDate` | date or null | Shown while the installation is booked and once it is done |
+
+### Errors
+
+`validation_failed` (400), `origin_not_allowed` (403), `not_found` (404), `captcha_failed` (422), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/public/order-status" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "accountNumber": "099-1234-5678",
+  "postalCode": "V6B 1A1",
+  "formToken": "1798012345678.4f1c0b6a9e2d7c35a1b8"
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "found": true,
+  "orders": [
+    {
+      "stage": "text",
+      "installDate": "2027-01-04"
+    }
+  ]
+}
+```
+
+## Send the "Become an agent" form
+
+`POST /api/v1/public/agent-applications`
+
+**Access:** Anyone, without a session.
+
+**Limit:** 5 requests a minute for each address.
+
+- No sign-in. Allowed from the addresses in WEBSITE_ORIGIN. Five requests a minute per client address. Off (404) until Website settings turns it on.
+- A filled honeypot, or a form token that is not valid, is answered like a success and saved nowhere. When Turnstile is on, turnstileToken is required.
+- The consent text in force is saved with the application.
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `name` | string | yes | at most 191 characters |
+| `phone` | string | yes | at most 50 characters |
+| `email` | string | yes | at most 191 characters, email address |
+| `city` | string or null | no | at most 191 characters |
+| `experience` | string or null | no | Sales experience, in their words. at most 2000 characters |
+| `message` | string or null | no | at most 5000 characters |
+| `consent` | boolean | yes | One of: `true` |
+| `sourcePage` | string or null | no | at most 2000 characters |
+| `website` | string or null | no | Honeypot: a hidden field that people leave empty. at most 500 characters |
+| `formToken` | string | yes | From GET /public/form-token, fetched when the form is shown. at most 200 characters |
+| `turnstileToken` | string or null | no | at most 4096 characters |
+
+### Response 202
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `message` | string |  |
+
+### Errors
+
+`validation_failed` (400), `origin_not_allowed` (403), `not_found` (404), `captcha_failed` (422), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/public/agent-applications" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "name": "Sam Tester",
+  "phone": "604 555 0100",
+  "email": "sam@example.com",
+  "city": "Calgary",
+  "consent": true,
   "formToken": "1798012345678.4f1c0b6a9e2d7c35a1b8"
 }'
 ```

@@ -63,7 +63,7 @@ export async function callApi<E extends Endpoint>(
 export async function uploadFile<E extends Endpoint>(
   endpoint: E,
   file: File,
-  request: Pick<ClientRequestOf<E>, 'params'> = {},
+  request: Partial<Pick<ClientRequestOf<E>, 'params' | 'query'>> = {},
 ): Promise<ResponseOf<E>> {
   const body = new FormData();
   body.set('file', file);

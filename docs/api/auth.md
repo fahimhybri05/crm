@@ -34,7 +34,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
 | `agentId` | UUID or null | The agent this login belongs to |
 | `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
@@ -103,7 +103,7 @@ Response shape, with example values:
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
 | `agentId` | UUID or null | The agent this login belongs to |
 | `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
@@ -272,7 +272,7 @@ curl -X POST "$API/auth/change-password" \
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `audit.view` |
 | `agentId` | UUID or null | The agent this login belongs to |
 | `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
@@ -330,4 +330,102 @@ No body.
 ```bash
 curl -X POST "$API/auth/sign-out" \
   -b cookies.txt
+```
+
+## Your email notifications
+
+`GET /api/v1/auth/notifications`
+
+**Access:** Any signed-in user.
+
+- install_digest: the orders to install tomorrow, once a day from the hour in Business rules (notifications.installDigestHour). Needs orders.view.
+- status_changed: a status change on an order you sold or are assigned to, made by someone else. Offered to users who see only their own or their assigned orders.
+- payout_paid: your monthly payout was marked paid. Offered to agent logins that see their own commission.
+- lead_assigned: someone else assigned a lead to you. Needs leads.view.
+- lead_created: a new lead arrived. Offered to users who manage users; they get it only when Website settings name no other recipients.
+- Emails hold no customer name, phone, email or address: they say what happened and link to the CRM.
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `emailConfigured` | boolean | false: no mail server is set (SMTP_HOST), so no email is sent at all |
+| `items` | list of object | Only the kinds that can reach this user, from what they may see. Default: on |
+| `items[].kind` | choice | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created` |
+| `items[].email` | boolean | true: the user gets this email |
+
+### Errors
+
+`not_signed_in` (401), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/auth/notifications" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "emailConfigured": true,
+  "items": [
+    {
+      "kind": "install_digest",
+      "email": true
+    }
+  ]
+}
+```
+
+## Switch your email notifications on or off
+
+`PUT /api/v1/auth/notifications`
+
+**Access:** Any signed-in user.
+
+- Send the kinds to change; kinds left out keep their choice. A kind that cannot reach you is refused.
+- Each change is written to the audit log.
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `items` | list of object | yes | at least 1 items, at most 5 items |
+| `items[].kind` | choice | yes | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created` |
+| `items[].email` | boolean | yes | true: the user gets this email |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `emailConfigured` | boolean | false: no mail server is set (SMTP_HOST), so no email is sent at all |
+| `items` | list of object | Only the kinds that can reach this user, from what they may see. Default: on |
+| `items[].kind` | choice | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created` |
+| `items[].email` | boolean | true: the user gets this email |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `origin_not_allowed` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X PUT "$API/auth/notifications" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "emailConfigured": true,
+  "items": [
+    {
+      "kind": "install_digest",
+      "email": true
+    }
+  ]
+}
 ```

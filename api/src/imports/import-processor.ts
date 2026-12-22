@@ -1,12 +1,14 @@
 import type { ActivePolicy, Import, ImportRow, Prisma, PrismaClient } from '@crm/db';
 import {
   COMMISSION_TRANSITIONS,
+  createImportReport,
   inferOrderType,
   planImportRow,
   SERVICE_TRANSITIONS,
   catchUpPath,
   type ColumnMapping,
   type ImportIssue,
+  type ImportOptions,
   type ImportReferences,
   type PlannedOrder,
   type RowPlan,
@@ -14,7 +16,7 @@ import {
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { SYSTEM_ACTOR } from '../common/actor.js';
 import { audit } from '../common/audit.js';
-import { toDate } from '../common/format.js';
+import { toDate, toIsoDate } from '../common/format.js';
 import { PolicyService, type Today } from '../common/policy.service.js';
 import { PRISMA } from '../common/tokens.js';
 import { buildSearchText } from '../orders/order-view.js';
@@ -22,7 +24,7 @@ import { Reconciler } from '../orders/reconciler.js';
 import { toDbType } from '../orders/order-type.js';
 import { loadStatusBook, type StatusBook } from '../orders/status-book.js';
 import { setCommission, setService, updateOrder } from '../orders/status-writer.js';
-import { readMapping, type ImportStats, type RowResult } from './import-view.js';
+import { importOptions, readMapping, type ImportStats, type RowResult } from './import-view.js';
 
 const CHECK_CHUNK = 200;
 const COMMIT_CHUNK = 100;
@@ -36,6 +38,7 @@ const matchSelect = {
   statusId: true,
   commissionStatus: true,
   installDate: true,
+  saleDate: true,
   orderNumber: true,
   accountId: true,
   serviceAddressId: true,
@@ -45,6 +48,16 @@ const matchSelect = {
 type Match = Prisma.OrderGetPayload<{ select: typeof matchSelect }>;
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
+
+const savedAs = (
+  saleDate: Date | string,
+  service: string,
+  commission: string,
+): NonNullable<RowResult['saved']> => ({
+  month: (typeof saleDate === 'string' ? saleDate : toIsoDate(saleDate)).slice(0, 7),
+  service,
+  commission,
+});
 
 const contentHasNoContact = (mapping: ColumnMapping): boolean => {
   const fields = Object.values(mapping);
@@ -114,6 +127,8 @@ export class ImportProcessor {
 
   private async check(item: Import): Promise<void> {
     const mapping = readMapping(item.mapping);
+    const options = importOptions(item);
+    const report = createImportReport();
     const context = await this.policies.current(this.prisma);
     const references = await this.loadReferences();
     const stats: ImportStats = {
@@ -128,7 +143,8 @@ export class ImportProcessor {
       await this.prisma.$transaction(
         async (tx) => {
           for (const row of rows) {
-            const plan = this.plan(row, mapping, references, context.policy);
+            const plan = this.plan(row, mapping, options, references, context.policy);
+            report.add(plan.facts);
             const status = !plan.order ? 'error' : this.hasWarning(plan) ? 'warning' : 'valid';
             const action =
               plan.order && actionFor(await this.findMatch(tx, plan.order, item.id), plan.order);
@@ -155,7 +171,7 @@ export class ImportProcessor {
       where: { id: item.id },
       data: {
         status: 'previewed',
-        stats: json(stats),
+        stats: json({ ...stats, report: report.result() }),
         error: null,
         lockedUntil: null,
         version: { increment: 1 },
@@ -165,6 +181,7 @@ export class ImportProcessor {
 
   private async commit(item: Import): Promise<void> {
     const mapping = readMapping(item.mapping);
+    const options = importOptions(item);
     const context = await this.policies.current(this.prisma);
     const references = await this.loadReferences();
     for await (const rows of this.chunks(item.id, item.checkpointRow, COMMIT_CHUNK)) {
@@ -173,7 +190,7 @@ export class ImportProcessor {
         async (tx) => {
           const statuses = await loadStatusBook(tx);
           for (const row of rows) {
-            const plan = this.plan(row, mapping, references, context.policy);
+            const plan = this.plan(row, mapping, options, references, context.policy);
             if (!plan.order) continue;
             const result = await this.commitRow(tx, item, row, plan.order, plan.issues, {
               ...context,
@@ -356,7 +373,11 @@ export class ImportProcessor {
       },
       select: { id: true },
     });
-    return { action: 'create', orderId: order.id };
+    return {
+      action: 'create',
+      orderId: order.id,
+      saved: savedAs(planned.saleDate, planned.service, planned.commission),
+    };
   }
 
   private async updateMatch(
@@ -367,7 +388,13 @@ export class ImportProcessor {
     statuses: StatusBook,
   ): Promise<RowResult> {
     const action = actionFor(order, planned);
-    if (action === 'unchanged') return { action, orderId: order.id };
+    if (action === 'unchanged') {
+      return {
+        action,
+        orderId: order.id,
+        saved: savedAs(order.saleDate, order.serviceStatus, order.commissionStatus),
+      };
+    }
     const filled = blanks(order, planned);
     const fills = (field: string) => filled.includes(field);
     const createdById = SYSTEM_ACTOR.userId;
@@ -458,6 +485,7 @@ export class ImportProcessor {
     return {
       action,
       orderId: order.id,
+      saved: savedAs(order.saleDate, serviceStatus, commissionStatus),
       before: {
         service: order.serviceStatus,
         statusId: before.id,
@@ -544,10 +572,17 @@ export class ImportProcessor {
   private plan(
     row: ImportRow,
     mapping: ColumnMapping,
+    options: ImportOptions,
     references: ImportReferences,
     policy: ActivePolicy,
   ): RowPlan {
-    return planImportRow(row.raw as Record<string, string>, mapping, references, policy.config);
+    return planImportRow(
+      row.raw as Record<string, string>,
+      mapping,
+      references,
+      policy.config,
+      options,
+    );
   }
 
   private hasWarning(plan: RowPlan): boolean {

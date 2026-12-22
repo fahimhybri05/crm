@@ -7,12 +7,13 @@ import { can, type Actor } from '../common/actor.js';
 import { ApiError, invalid, isUniqueViolation } from '../common/api-error.js';
 import { audit } from '../common/audit.js';
 import { safeCell } from '../common/csv.js';
-import { businessToday, toDate, toIsoDate } from '../common/format.js';
+import { businessToday, formatCents, toDate, toIsoDate } from '../common/format.js';
 import { runOnce } from '../common/idempotent.js';
 import { payAgents } from '../common/scope.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { CommissionEngine, monthOrderWhere } from './engine.js';
+import { enqueue, OUTBOX_TOPICS } from '../outbox/outbox.js';
 
 type Api = (typeof api)['commission'];
 type Req<K extends keyof Api> = RequestOf<Api[K]>;
@@ -23,7 +24,6 @@ const cents = (value: bigint | null | undefined): number => Number(value ?? 0n);
 const toMonth = (date: Date): IsoMonth => toIsoDate(date).slice(0, 7);
 const at = (value: IsoMonth): Date => toDate(monthStart(value));
 const payoutKey = (agentId: string, value: IsoMonth): string => `${agentId}|${value}`;
-const dollars = (value: number): string => (value / 100).toFixed(2);
 
 const payoutInclude = { agent: { select: { id: true, displayName: true } } } as const;
 type PayoutRow = Prisma.AgentPayoutGetPayload<{ include: typeof payoutInclude }>;
@@ -180,6 +180,7 @@ export class PeriodsService {
             },
             include: payoutInclude,
           });
+          await enqueue(tx, OUTBOX_TOPICS.payoutPaid, { payoutId: row.id });
           await audit(tx, actor, 'commission.payout_marked', 'agent', body.agentId, {
             payoutId: row.id,
             month: body.month,
@@ -250,7 +251,7 @@ export class PeriodsService {
         query.month,
         safeCell(product.product.name),
         String(product.units),
-        dollars(product.amountCents),
+        formatCents(product.amountCents),
         '',
         '',
         '',
@@ -261,11 +262,11 @@ export class PeriodsService {
         query.month,
         'Total',
         String(item.products.reduce((sum, product) => sum + product.units, 0)),
-        dollars(item.owedCents),
-        dollars(item.owedCents),
-        item.payout ? dollars(item.payout.paidCents) : '',
+        formatCents(item.owedCents),
+        formatCents(item.owedCents),
+        item.payout ? formatCents(item.payout.paidCents) : '',
         item.payout?.paidOn ?? '',
-        item.varianceCents === null ? '' : dollars(item.varianceCents),
+        item.varianceCents === null ? '' : formatCents(item.varianceCents),
       ],
     ]);
     await audit(this.prisma, actor, 'commission.agent_report_exported', 'report', 'agents.csv', {

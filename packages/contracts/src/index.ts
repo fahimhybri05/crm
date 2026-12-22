@@ -1,3 +1,4 @@
+import { adSpend, multiplierSuggestions } from './ad-spend.js';
 import { agentPay } from './agent-pay.js';
 import { agreements, files } from './agreements.js';
 import { auth, users } from './auth.js';
@@ -8,12 +9,15 @@ import { exceptions, imports, reports, system } from './operations.js';
 import { orderStatuses } from './order-statuses.js';
 import { customers, orders } from './orders.js';
 import { leadStatuses, leads } from './leads.js';
+import { notifications } from './notifications.js';
+import { applicants, publicServices } from './public-services.js';
 import { savedViews } from './saved-views.js';
 import { audit, policies, reference } from './reference.js';
 import { outbox, pricingPlans, publicSite, siteSettingsApi } from './website.js';
 
 export * from './endpoint.js';
 export * from './errors.js';
+export { MAX_AD_SPEND_MONTHS } from './ad-spend.js';
 export { orderFilters } from './orders.js';
 export { AGREEMENT_ITEM_STATUSES } from './agreements.js';
 export { normalizeViewQuery } from './saved-views.js';
@@ -42,6 +46,7 @@ export {
 
 export const api = {
   auth,
+  notifications,
   users,
   orders,
   orderStatuses,
@@ -52,6 +57,8 @@ export const api = {
   pricingPlans,
   siteSettings: siteSettingsApi,
   publicSite,
+  publicServices,
+  applicants,
   cmsPages,
   publicPages,
   outbox,
@@ -62,6 +69,8 @@ export const api = {
   reports,
   agentPay,
   commission,
+  multiplierSuggestions,
+  adSpend,
   reference,
   policies,
   audit,

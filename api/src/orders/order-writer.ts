@@ -324,7 +324,13 @@ export class OrderWriter {
     });
   }
 
-  transition(id: string, input: TransitionInput, actor: Actor, key: string): Promise<OrderDetail> {
+  transition(
+    id: string,
+    input: TransitionInput,
+    actor: Actor,
+    key: string,
+    { notify = true }: { notify?: boolean } = {},
+  ): Promise<OrderDetail> {
     const idempotencyKey = `service:${actor.userId}:${key}`;
     return this.once(
       async () => {
@@ -375,7 +381,7 @@ export class OrderWriter {
             tx,
             { ...order, statusId: from.id },
             to,
-            { ...details, forced, idempotencyKey },
+            { ...details, forced, idempotencyKey, notify },
             { installDate: installDate ? toDate(installDate) : null },
           );
           // A step within a stage changes only the label; commission follows stages only.

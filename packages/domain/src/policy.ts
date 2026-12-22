@@ -1,5 +1,15 @@
 import { z } from 'zod';
 import { COMMISSION_STATUSES } from './lifecycle.js';
+import { NOTIFICATION_KINDS } from './notifications.js';
+
+/** Every email starts on; the owner may change this per kind in Business rules. */
+const EMAIL_DEFAULTS = {
+  install_digest: true,
+  status_changed: true,
+  payout_paid: true,
+  lead_assigned: true,
+  lead_created: true,
+};
 
 const legacyPayoutSchema = z.strictObject({
   commission: z.enum(COMMISSION_STATUSES),
@@ -12,6 +22,13 @@ const legacyPayoutSchema = z.strictObject({
  * Business decisions that may change. Each saved policy is an immutable version with an effective
  * date, so changing an answer never rewrites how earlier orders were handled.
  */
+const STATUS_LOOKUP_DEFAULTS = {
+  failuresPerAccount: 5,
+  failuresPerClient: 20,
+  windowMinutes: 60,
+  maxOrders: 5,
+};
+
 export const businessPolicySchema = z.strictObject({
   agentCredit: z.enum(['admin_decides', 'folder', 'portal_login']),
   bookingContact: z.enum(['phone_and_email', 'phone', 'either', 'none']),
@@ -57,8 +74,33 @@ export const businessPolicySchema = z.strictObject({
           (list) => list.every((value, index) => index === 0 || value > (list[index - 1] ?? 0)),
           'Each tier starts above the one before',
         ),
+      /**
+       * Bonus multipliers the CRM suggests when the team reaches an install count in a month
+       * (spec §7.4). A suggestion is applied only when the Super Admin confirms it.
+       */
+      multiplierSuggestions: z
+        .array(
+          z.strictObject({
+            fromInstalls: z.int().min(1).max(100_000),
+            basisPoints: z.int().min(1).max(100_000),
+            sourceCode: z.string().trim().min(1).max(50).nullable(),
+          }),
+        )
+        .max(20)
+        .refine(
+          (list) =>
+            new Set(list.map((rule) => `${rule.sourceCode ?? ''}|${rule.fromInstalls}`)).size ===
+            list.length,
+          'Each install count is listed once per source',
+        )
+        .default([]),
     })
-    .default({ startsOn: null, tierCountUnit: 'orders', tierMinimums: [0, 200, 250] }),
+    .default({
+      startsOn: null,
+      tierCountUnit: 'orders',
+      tierMinimums: [0, 200, 250],
+      multiplierSuggestions: [],
+    }),
   /** Website and inbox leads (spec §9). */
   leads: z
     .strictObject({
@@ -66,6 +108,41 @@ export const businessPolicySchema = z.strictObject({
       duplicateWindowDays: z.int().min(0).max(365),
     })
     .default({ duplicateWindowDays: 30 }),
+  /** The website's order status page (spec Phase 3): how much guessing it allows. */
+  statusLookup: z
+    .strictObject({
+      /** Failed lookups for one account number, from any address, before it is locked. */
+      failuresPerAccount: z.int().min(1).max(100),
+      /** Failed lookups from one address before it is locked. */
+      failuresPerClient: z.int().min(1).max(1000),
+      /** How long failures count, and so how long a lock lasts at most. */
+      windowMinutes: z.int().min(5).max(1440),
+      /** The most orders one lookup shows, newest sale first. */
+      maxOrders: z.int().min(1).max(20),
+    })
+    .default(STATUS_LOOKUP_DEFAULTS),
+  /** Emails the CRM sends (spec §15, Phase 2). */
+  notifications: z
+    .strictObject({
+      /**
+       * The hour, in business time, from which the install-tomorrow digest goes out. The digest
+       * is sent once a day, at the first worker pass after this hour.
+       */
+      installDigestHour: z.int().min(0).max(23),
+      /**
+       * Whether each email is on for a user who has not chosen. A user's own choice on Your
+       * account always wins.
+       */
+      emailDefaults: z
+        .strictObject(
+          Object.fromEntries(NOTIFICATION_KINDS.map((kind) => [kind, z.boolean()])) as Record<
+            (typeof NOTIFICATION_KINDS)[number],
+            z.ZodBoolean
+          >,
+        )
+        .default(EMAIL_DEFAULTS),
+    })
+    .default({ installDigestHour: 17, emailDefaults: EMAIL_DEFAULTS }),
 });
 
 export type BusinessPolicy = z.infer<typeof businessPolicySchema>;
@@ -93,6 +170,13 @@ export const INITIAL_POLICY: BusinessPolicy = {
   },
   agentCommission: { clawback: 'deduct' },
   installOffsetDays: { residential: 3, business: 7, mobile: 0, '5g': 0 },
-  commission: { startsOn: null, tierCountUnit: 'orders', tierMinimums: [0, 200, 250] },
+  commission: {
+    startsOn: null,
+    tierCountUnit: 'orders',
+    tierMinimums: [0, 200, 250],
+    multiplierSuggestions: [],
+  },
   leads: { duplicateWindowDays: 30 },
+  statusLookup: STATUS_LOOKUP_DEFAULTS,
+  notifications: { installDigestHour: 17, emailDefaults: EMAIL_DEFAULTS },
 };

@@ -6,14 +6,17 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { FileUp } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useRef } from 'react';
+import { useState } from 'react';
 import { DataTable } from '@/components/data-table';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Tag, type Tone } from '@/components/ui/feedback';
+import { TextField } from '@/components/ui/field';
 import { uploadFile, usePaginatedApi } from '@/lib/api';
 import { formatNumber, formatTime } from '@/lib/format';
 import { useFilters } from '@/lib/use-filters';
+import { formatMonth } from './agent-pay-parts';
 
 export type ImportItem = ResponseOf<typeof api.imports.get>;
 
@@ -56,6 +59,13 @@ const columns: ColumnDef<ImportItem>[] = [
     },
   },
   {
+    id: 'month',
+    header: 'Month',
+    accessorFn: (item) => (item.saleMonth ? formatMonth(item.saleMonth) : ''),
+    meta: { filterVariant: 'text' },
+    cell: ({ row }) => (row.original.saleMonth ? formatMonth(row.original.saleMonth) : '—'),
+  },
+  {
     id: 'rows',
     header: 'Rows',
     accessorKey: 'rowCount',
@@ -76,28 +86,20 @@ const VALID_LIMITS = new Set([25, 50, 100, 200]);
 
 export function ImportsPage() {
   const router = useRouter();
-  const queries = useQueryClient();
-  const input = useRef<HTMLInputElement>(null);
+  const [isUploading, setUploading] = useState(false);
   const { values, set } = useFilters(URL_KEYS);
   const parsedLimit = Number(values.limit);
   const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
   const filterKey = String(limit);
   const paged = usePaginatedApi(api.imports.list, { query: { limit } }, { filterKey });
-  const upload = useMutation({
-    mutationFn: (file: File) => uploadFile(api.imports.upload, file),
-    onSuccess: (item) => {
-      router.push(`/imports/${item.id}`);
-      return queries.invalidateQueries({ queryKey: ['imports'] });
-    },
-  });
   return (
     <ViewportPage>
-      <ErrorNotice error={upload.error} />
+      {isUploading && <UploadDialog onClose={() => setUploading(false)} />}
       <Panel flush fillHeight>
         <DataTable
           title="Imports"
           titleAs="h1"
-          subtitle="Upload the monthly orders CSV. Skip the copy whose name ends in _all."
+          subtitle="Upload a monthly orders CSV, such as a Notion export. Skip the copy whose name ends in _all."
           label="Imports"
           gridId="imports"
           fillHeight
@@ -110,30 +112,14 @@ export function ImportsPage() {
           scrollResetKey={paged.scrollResetKey}
           onRowClick={(item) => router.push(`/imports/${item.id}`)}
           toolbarExtra={
-            <>
-              <input
-                ref={input}
-                type="file"
-                accept=".csv,text/csv"
-                className="sr-only"
-                aria-label="CSV file"
-                tabIndex={-1}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) upload.mutate(file);
-                  event.target.value = '';
-                }}
-              />
-              <Button
-                variant="primary"
-                className="h-8 px-2.5 text-xs"
-                pending={upload.isPending}
-                onClick={() => input.current?.click()}
-              >
-                <FileUp aria-hidden />
-                Upload CSV
-              </Button>
-            </>
+            <Button
+              variant="primary"
+              className="h-8 px-2.5 text-xs"
+              onClick={() => setUploading(true)}
+            >
+              <FileUp aria-hidden />
+              Upload CSV
+            </Button>
           }
           pageSize={{
             value: limit,
@@ -149,5 +135,57 @@ export function ImportsPage() {
         />
       </Panel>
     </ViewportPage>
+  );
+}
+
+function UploadDialog({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
+  const queries = useQueryClient();
+  const upload = useMutation({
+    mutationFn: ({ file, saleMonth }: { file: File; saleMonth: string }) =>
+      uploadFile(api.imports.upload, file, { query: saleMonth ? { saleMonth } : {} }),
+    onSuccess: (item) => {
+      router.push(`/imports/${item.id}`);
+      return queries.invalidateQueries({ queryKey: ['imports'] });
+    },
+  });
+  return (
+    <Dialog
+      title="Upload orders CSV"
+      description="The rows are checked first. Nothing is saved until you choose Save as orders."
+      open
+      onClose={onClose}
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const file = form.get('file');
+          if (file instanceof File && file.size > 0) {
+            upload.mutate({ file, saleMonth: String(form.get('saleMonth') ?? '') });
+          }
+        }}
+      >
+        <TextField label="File" name="file" type="file" accept=".csv,text/csv" required />
+        <TextField
+          label="Month of the file"
+          name="saleMonth"
+          type="month"
+          pattern="\d{4}-\d{2}"
+          placeholder="YYYY-MM"
+          hint="For a monthly export, such as one Notion database. A row with a blank sale date gets the first day of this month, and the file then needs no sale date column."
+        />
+        <ErrorNotice error={upload.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" pending={upload.isPending}>
+            Upload and check
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

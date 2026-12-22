@@ -7,9 +7,21 @@ export const OUTBOX_TOPICS = {
   leadCreated: 'lead.created',
   /** Ask the website to refresh what it shows: a page, plan or setting changed. */
   websiteChanged: 'website.changed',
+  /** Email one user the orders to install on a date. */
+  installDigest: 'notify.install_digest',
+  /** Email the order's agent and assigned employee that its status changed. */
+  statusChanged: 'notify.status_changed',
+  /** Email an agent that their monthly payout was marked paid. */
+  payoutPaid: 'notify.payout_paid',
+  /** Email a user that a lead was assigned to them. */
+  leadAssigned: 'notify.lead_assigned',
 } as const;
 
 export const leadCreatedPayload = z.object({ leadId: z.uuid() });
+export const installDigestPayload = z.object({ userId: z.uuid(), date: z.iso.date() });
+export const statusChangedPayload = z.object({ eventId: z.uuid() });
+export const payoutPaidPayload = z.object({ payoutId: z.uuid() });
+export const leadAssignedPayload = z.object({ leadId: z.uuid(), userId: z.uuid() });
 export const websiteChangedPayload = z.object({
   paths: z.array(z.string().max(200)).max(50).describe('Website paths to refresh; empty: all'),
 });

@@ -9,7 +9,7 @@ import type { Actor } from './actor.js';
  * key such as "id" would replace the scope's own condition. They are wrapped in AND as well, so a
  * stray spread cannot widen the scope.
  */
-export function scopedOrders(actor: Actor): Prisma.OrderWhereInput {
+export function scopedOrders(actor: Pick<Actor, 'scope'>): Prisma.OrderWhereInput {
   const { scope } = actor;
   switch (scope.kind) {
     case 'all':

@@ -13,8 +13,8 @@ import { CmsService } from '../cms/cms.service.js';
 import { leadContact, LeadsService } from '../leads/leads.service.js';
 import { enqueue, OUTBOX_TOPICS } from '../outbox/outbox.js';
 import { loadSiteSettings, type SiteSettingsVersion } from './site-settings.js';
-import { formTokenValid, issueFormToken } from './form-token.js';
-import { verifyTurnstile } from './turnstile.js';
+import { issueFormToken } from './form-token.js';
+import { activeTurnstileKey, isBotSubmission, requireTurnstile } from './public-form.js';
 
 const { pricingPlans, siteSettings, publicSite } = api;
 type PlanView = ResponseOf<typeof pricingPlans.list>['items'][number];
@@ -243,7 +243,7 @@ export class WebsiteController {
       settings: {
         ...settings,
         leadForm,
-        turnstileSiteKey: this.turnstileKey(settings.turnstileSiteKey),
+        turnstileSiteKey: activeTurnstileKey(settings.turnstileSiteKey, this.config),
       },
       plans: plans.map((plan) => {
         const view = planView(plan, today);
@@ -278,17 +278,7 @@ export class WebsiteController {
     const { settings } = await loadSiteSettings(this.prisma, { strict: false });
     const reply = { message: settings.leadForm.successMessage };
     // Bots get the same answer as people, so they learn nothing from it.
-    if (
-      body.website ||
-      !formTokenValid(
-        body.formToken,
-        this.config.appSecret,
-        new Date(),
-        this.config.leads.minFillMs,
-      )
-    ) {
-      return reply;
-    }
+    if (isBotSubmission(body, this.config)) return reply;
 
     const form = settings.leadForm;
     if (form.emailRequired && !body.email) throw invalid('email', 'Required');
@@ -296,18 +286,7 @@ export class WebsiteController {
       throw invalid('serviceInterest', 'Choose a service from the list');
     }
     const contact = leadContact(body);
-    const siteKey = this.turnstileKey(settings.turnstileSiteKey);
-    if (siteKey && this.config.leads.turnstileSecret) {
-      const passed =
-        Boolean(body.turnstileToken) &&
-        (await verifyTurnstile(
-          this.config.leads.turnstileVerifyUrl,
-          this.config.leads.turnstileSecret,
-          body.turnstileToken ?? '',
-          ip,
-        ));
-      if (!passed) throw new ApiError('captcha_failed');
-    }
+    await requireTurnstile(body, settings.turnstileSiteKey, this.config, ip);
     await this.prisma.$transaction((tx) =>
       this.leads.insert(
         tx,
@@ -331,11 +310,6 @@ export class WebsiteController {
       ),
     );
     return reply;
-  }
-
-  /** The site key, only when this server can check the answers. */
-  private turnstileKey(siteKey: string | null): string | null {
-    return siteKey && this.config.leads.turnstileSecret ? siteKey : null;
   }
 
   private async checkProduct(

@@ -18,6 +18,13 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 - Rows are stored in the database; the file itself is not kept.
 - The worker checks the rows in the background. Poll GET /imports/:id until the status is "previewed".
 - Upload one file a month. The "_all.csv" copy has the same rows in another column order.
+- Give "saleMonth" for a monthly export, such as a Notion database: the file then needs no sale date column.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `saleMonth` | string | no | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 
 ### Body (multipart/form-data)
 
@@ -30,6 +37,7 @@ One field named `file` that holds the CSV file.
 | `id` | UUID |  |
 | `version` | integer | Send this value in If-Match when changing the record |
 | `fileName` | string |  |
+| `saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 | `status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
 | `mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
 | `missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
@@ -48,7 +56,7 @@ One field named `file` that holds the CSV file.
 
 ### Errors
 
-`not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `invalid_file` (422), `file_too_large` (413), `import_already_uploaded` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `invalid_file` (422), `file_too_large` (413), `import_already_uploaded` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -65,6 +73,7 @@ Response shape, with example values:
   "id": "01900000-0000-7000-8000-000000000001",
   "version": 1,
   "fileName": "text",
+  "saleMonth": "text",
   "status": "uploaded",
   "mapping": {
     "key": "name"
@@ -109,6 +118,7 @@ Response shape, with example values:
 | `items[].id` | UUID |  |
 | `items[].version` | integer | Send this value in If-Match when changing the record |
 | `items[].fileName` | string |  |
+| `items[].saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 | `items[].status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
 | `items[].mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
 | `items[].missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
@@ -146,6 +156,7 @@ Response shape, with example values:
       "id": "01900000-0000-7000-8000-000000000001",
       "version": 1,
       "fileName": "text",
+      "saleMonth": "text",
       "status": "uploaded",
       "mapping": {
         "key": "name"
@@ -191,6 +202,7 @@ Response shape, with example values:
 | `id` | UUID |  |
 | `version` | integer | Send this value in If-Match when changing the record |
 | `fileName` | string |  |
+| `saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 | `status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
 | `mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
 | `missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
@@ -225,6 +237,7 @@ Response shape, with example values:
   "id": "01900000-0000-7000-8000-000000000001",
   "version": 1,
   "fileName": "text",
+  "saleMonth": "text",
   "status": "uploaded",
   "mapping": {
     "key": "name"
@@ -330,6 +343,7 @@ Response shape, with example values:
 **Access:** Permission `imports.upload`. Starting roles: Super Admin, Admin, Data Entry.
 
 - Allowed while the status is "parsed" or "previewed".
+- Leave "saleMonth" out to keep the month; send null to remove it.
 
 ### Path
 
@@ -342,6 +356,7 @@ Response shape, with example values:
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
 | `mapping` | map | yes | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
+| `saleMonth` | string or null | no | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 
 ### Response 202
 
@@ -350,6 +365,7 @@ Response shape, with example values:
 | `id` | UUID |  |
 | `version` | integer | Send this value in If-Match when changing the record |
 | `fileName` | string |  |
+| `saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 | `status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
 | `mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
 | `missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
@@ -391,6 +407,7 @@ Response shape, with example values:
   "id": "01900000-0000-7000-8000-000000000001",
   "version": 1,
   "fileName": "text",
+  "saleMonth": "text",
   "status": "uploaded",
   "mapping": {
     "key": "name"
@@ -447,6 +464,7 @@ Response shape, with example values:
 | `id` | UUID |  |
 | `version` | integer | Send this value in If-Match when changing the record |
 | `fileName` | string |  |
+| `saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 | `status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
 | `mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
 | `missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
@@ -481,6 +499,7 @@ Response shape, with example values:
   "id": "01900000-0000-7000-8000-000000000001",
   "version": 1,
   "fileName": "text",
+  "saleMonth": "text",
   "status": "uploaded",
   "mapping": {
     "key": "name"
@@ -527,6 +546,7 @@ Response shape, with example values:
 | `id` | UUID |  |
 | `version` | integer | Send this value in If-Match when changing the record |
 | `fileName` | string |  |
+| `saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
 | `status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
 | `mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
 | `missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
@@ -561,6 +581,201 @@ Response shape, with example values:
   "id": "01900000-0000-7000-8000-000000000001",
   "version": 1,
   "fileName": "text",
+  "saleMonth": "text",
+  "status": "uploaded",
+  "mapping": {
+    "key": "name"
+  },
+  "missingColumns": [
+    "name"
+  ],
+  "rowCount": 1,
+  "committedRows": 1,
+  "counts": {
+    "create": 1,
+    "update": 1,
+    "unchanged": 1,
+    "warnings": 1,
+    "errors": 1
+  },
+  "usesUnconfirmedPolicy": true,
+  "error": "text",
+  "createdAt": "2027-01-04T17:30:00.000Z",
+  "committedAt": "2027-01-04T17:30:00.000Z"
+}
+```
+
+## Read the dry-run report and, once committed, check the counts
+
+`GET /api/v1/imports/:id/report`
+
+**Access:** Permission `imports.upload`. Starting roles: Super Admin, Admin, Data Entry.
+
+- Available once the rows are checked. Nothing is saved until the import is committed.
+- "statuses" counts rows per sale month and status as written. "payouts" counts them per sale month and the commission status their payout maps to; an unknown payout is listed as written.
+- Once committed, "imported" counts the saved orders the same way, with their current statuses. Every pair must match for a migration to be signed off (spec AT-22).
+- A row that matched an order already in the CRM counts with that order, which keeps a status that is further along.
+- "duplicateRows" counts rows sharing an account or order number with another row of the file; "existingMatches" counts rows that match an order already in the CRM.
+- At most 100 unresolved values are listed. "placeholderCode" is the code a placeholder agent would get.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `checked` | boolean | False while the rows are being checked; the lists are empty |
+| `committed` | boolean |  |
+| `rowCount` | integer |  |
+| `errors` | integer |  |
+| `duplicateRows` | integer |  |
+| `existingMatches` | integer |  |
+| `statuses` | list of object |  |
+| `statuses[].month` | string or null | YYYY-MM; null for rows without a usable sale date |
+| `statuses[].status` | string | Lower case; blank when the cell was empty |
+| `statuses[].source` | integer | Rows of the file |
+| `statuses[].imported` | integer or null | Saved orders; null until the import is committed |
+| `statuses[].matches` | boolean or null |  |
+| `payouts` | list of object |  |
+| `payouts[].month` | string or null | YYYY-MM; null for rows without a usable sale date |
+| `payouts[].status` | string | Lower case; blank when the cell was empty |
+| `payouts[].source` | integer | Rows of the file |
+| `payouts[].imported` | integer or null | Saved orders; null until the import is committed |
+| `payouts[].matches` | boolean or null |  |
+| `matches` | boolean or null | True when every count matches; null until the import is committed |
+| `unresolved` | list of object |  |
+| `unresolved[].field` | choice | One of: `agent`, `source`, `status`, `payout`, `products` |
+| `unresolved[].value` | string |  |
+| `unresolved[].rows` | integer |  |
+| `unresolved[].placeholderCode` | string or null |  |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/imports/01900000-0000-7000-8000-000000000001/report" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "checked": true,
+  "committed": true,
+  "rowCount": 1,
+  "errors": 1,
+  "duplicateRows": 1,
+  "existingMatches": 1,
+  "statuses": [
+    {
+      "month": "text",
+      "status": "text",
+      "source": 1,
+      "imported": 1,
+      "matches": true
+    }
+  ],
+  "payouts": [
+    {
+      "month": "text",
+      "status": "text",
+      "source": 1,
+      "imported": 1,
+      "matches": true
+    }
+  ],
+  "matches": true,
+  "unresolved": [
+    {
+      "field": "agent",
+      "value": "text",
+      "rows": 1,
+      "placeholderCode": "text"
+    }
+  ]
+}
+```
+
+## Add inactive agents for agent names the file has but the CRM does not
+
+`POST /api/v1/imports/:id/placeholder-agents`
+
+**Access:** Permission `reference.manage`. Starting roles: Super Admin, Admin.
+
+- Only names the report lists as unresolved can be added. Each becomes an inactive agent with the code the report shows, and the name as written is kept as its folder alias when it differs.
+- Inactive agents cannot be chosen for new orders, and a placeholder earns no agent payout until someone changes that. Their imported history keeps them.
+- Needs "imports.upload" as well. Names that would share one code, or that an agent or alias registered since the check covers, are refused: add them as aliases on the Team page instead.
+- The import is checked again afterwards; poll GET /imports/:id. Allowed while the status is "previewed" and before any row is saved.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `names` | list of string | yes | Agent names as the report lists them. at least 1 items, at most 50 items |
+
+### Response 202
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `id` | UUID |  |
+| `version` | integer | Send this value in If-Match when changing the record |
+| `fileName` | string |  |
+| `saleMonth` | string or null | Month the file belongs to, YYYY-MM. A row with a blank sale date gets its first day |
+| `status` | choice | uploaded: being checked. parsed: columns need mapping. previewed: ready to commit. One of: `uploaded`, `parsed`, `previewed`, `committing`, `committed`, `failed`, `rolled_back` |
+| `mapping` | map | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
+| `missingColumns` | list of choice | One of: `name`, `status`, `products`, `payout`, `accountNumber`, `orderNumber`, `phone`, `installDate`, `saleDate`, `email`, `address`, `agent`, `source`, `ref`, `notes` |
+| `rowCount` | integer |  |
+| `committedRows` | integer |  |
+| `counts` | object |  |
+| `counts.create` | integer |  |
+| `counts.update` | integer |  |
+| `counts.unchanged` | integer |  |
+| `counts.warnings` | integer |  |
+| `counts.errors` | integer |  |
+| `usesUnconfirmedPolicy` | boolean |  |
+| `error` | string or null |  |
+| `createdAt` | timestamp | UTC time, ISO 8601 |
+| `committedAt` | timestamp or null | UTC time, ISO 8601 |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `import_not_ready` (409), `invalid_reference` (422), `already_exists` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/imports/01900000-0000-7000-8000-000000000001/placeholder-agents" \
+  -b cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{
+  "names": [
+    "ABED"
+  ]
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "id": "01900000-0000-7000-8000-000000000001",
+  "version": 1,
+  "fileName": "text",
+  "saleMonth": "text",
   "status": "uploaded",
   "mapping": {
     "key": "name"

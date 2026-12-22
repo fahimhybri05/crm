@@ -8,6 +8,7 @@ import { businessToday, toDate } from '../common/format.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { ImportProcessor } from '../imports/import-processor.js';
+import { Notifier } from '../notifications/notifier.js';
 import { OutboxRelay } from '../outbox/outbox-relay.js';
 import { Reconciler } from '../orders/reconciler.js';
 import { backfillOrderTypes } from '../orders/order-type.js';
@@ -32,6 +33,7 @@ export class JobsService {
     @Inject(CommissionEngine) private readonly commission: CommissionEngine,
     @Inject(AgreementsService) private readonly agreements: AgreementsService,
     @Inject(OutboxRelay) private readonly outbox: OutboxRelay,
+    @Inject(Notifier) private readonly notifier: Notifier,
   ) {}
 
   /** Does everything that is due now. */
@@ -41,6 +43,14 @@ export class JobsService {
       this.logger.log(`Checked ${result.checked} orders, changed ${result.changed}`);
     });
     await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
+    // Once a day, from the hour in Business rules: before it, the job is not started at all.
+    // Once it has run today, the policy is not read again on every pass.
+    if (!(await this.doneToday('install-digest')) && (await this.notifier.digestDue())) {
+      await this.daily('install-digest', async () => {
+        const queued = await this.notifier.queueInstallDigests();
+        if (queued > 0) this.logger.log(`Queued the install-tomorrow email for ${queued} users`);
+      });
+    }
     // Early in the pass, so a new-lead email does not wait behind imports and scans.
     await this.outbox.relay();
     while (await this.imports.runNext());
@@ -77,6 +87,16 @@ export class JobsService {
         error instanceof Error ? error.stack : error,
       );
     }
+  }
+
+  /** Whether a daily job has finished for the current business date. */
+  private async doneToday(job: string): Promise<boolean> {
+    const runDate = toDate(businessToday(this.config.businessTimeZone));
+    const run = await this.prisma.jobRun.findUnique({
+      where: { job_runDate: { job, runDate } },
+      select: { finishedAt: true },
+    });
+    return Boolean(run?.finishedAt);
   }
 
   /** Runs a job once per business date, with up to five attempts. */

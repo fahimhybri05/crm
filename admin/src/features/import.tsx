@@ -16,9 +16,12 @@ import { CheckField, TextField } from '@/components/ui/field';
 import { useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatNumber, plural } from '@/lib/format';
 import { useSession } from '@/lib/session';
+import { formatMonth } from './agent-pay-parts';
 import { IMPORT_STATUS, type ImportItem } from './imports';
 
 type Row = ResponseOf<typeof api.imports.rows>['items'][number];
+type Report = ResponseOf<typeof api.imports.report>;
+type CountRow = Report['statuses'][number];
 
 const isWorking = (status: ImportItem['status']) =>
   status === 'uploaded' || status === 'committing';
@@ -124,10 +127,17 @@ export function ImportPage({ id }: { id: string }) {
   useEffect(() => {
     const previous = prevStatus.current;
     prevStatus.current = status;
-    if (previous !== undefined && previous !== 'committed' && status === 'committed') {
+    if (previous === undefined || previous === status) return;
+    if (status === 'committed') {
       for (const tag of AFFECTED) void queries.invalidateQueries({ queryKey: [tag] });
     }
   }, [queries, status]);
+  const itemVersion = item?.version;
+  // A re-check can finish between two polls without a visible change of status, so follow the version.
+  useEffect(() => {
+    if (itemVersion === undefined) return;
+    void queries.invalidateQueries({ queryKey: ['imports', api.imports.report.path] });
+  }, [queries, itemVersion]);
   if (error && !item) {
     return (
       <Page title="Import" back={{ href: '/imports', label: 'Imports' }}>
@@ -145,6 +155,7 @@ export function ImportPage({ id }: { id: string }) {
         <span className="flex items-center gap-2">
           <Tag tone={tone}>{label}</Tag>
           {plural(item.rowCount, 'row')}
+          {item.saleMonth && <span>for {formatMonth(item.saleMonth)}</span>}
         </span>
       }
       actions={<RollbackButton item={item} />}
@@ -159,6 +170,7 @@ export function ImportPage({ id }: { id: string }) {
       )}
       {item.status === 'parsed' && <Mapping key={item.version} item={item} />}
       {['previewed', 'committing', 'committed'].includes(item.status) && <Result item={item} />}
+      {['previewed', 'committed'].includes(item.status) && <DryRunReport item={item} />}
       {!isWorking(item.status) && item.status !== 'parsed' && (
         <Rows key={item.status} importId={item.id} />
       )}
@@ -221,6 +233,205 @@ function Result({ item }: { item: ImportItem }) {
         <ErrorNotice error={commit.error} />
       </div>
     </Panel>
+  );
+}
+
+const UNRESOLVED_LABELS: Readonly<Record<Report['unresolved'][number]['field'], string>> = {
+  agent: 'Agent',
+  source: 'Source',
+  status: 'Service status',
+  payout: 'Pay status',
+  products: 'Product',
+};
+
+const statusLabel = (status: string): string =>
+  status === '' ? 'Blank' : (status.charAt(0).toUpperCase() + status.slice(1)).replace(/_/g, ' ');
+
+/** Counts per month and status, and what the file has that the CRM does not know. */
+function DryRunReport({ item }: { item: ImportItem }) {
+  const { data: report, error, refetch } = useApi(api.imports.report, { params: { id: item.id } });
+  if (error && !report) return <ErrorNotice error={error} onRetry={() => void refetch()} />;
+  if (!report?.checked) return null;
+  return (
+    <Panel title={report.committed ? 'Count check' : 'Dry-run report'}>
+      <div className="grid gap-5">
+        {report.committed &&
+          (report.matches ? (
+            <Notice tone="good">Every count matches the file.</Notice>
+          ) : (
+            <Notice tone="warning">
+              Some counts differ from the file. Skipped rows, and rows that matched an order already
+              further along, explain most differences. Check them before signing off.
+            </Notice>
+          ))}
+        <ul className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          <li>
+            {plural(report.duplicateRows, 'row')} share an account or order number with another row
+          </li>
+          <li>{plural(report.existingMatches, 'row')} match an order already in the CRM</li>
+        </ul>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <CountTable caption="By service status" rows={report.statuses} />
+          <CountTable caption="By pay status" rows={report.payouts} />
+        </div>
+        {report.unresolved.length > 0 && <Unresolved item={item} report={report} />}
+      </div>
+    </Panel>
+  );
+}
+
+function CountTable({ caption, rows }: { caption: string; rows: CountRow[] }) {
+  const saved = rows.some((row) => row.imported !== null);
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full text-sm">
+        <caption className="px-3 pt-2 text-left font-semibold">{caption}</caption>
+        <thead className="text-left text-xs text-muted">
+          <tr>
+            <th className="px-3 py-2 font-medium">Sale month</th>
+            <th className="px-3 py-2 font-medium">Status</th>
+            <th className="px-3 py-2 text-right font-medium">In file</th>
+            {saved && <th className="px-3 py-2 text-right font-medium">Saved</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={`${row.month}|${row.status}`} className="border-t">
+              <td className="px-3 py-1.5">{row.month ? formatMonth(row.month) : 'No date'}</td>
+              <td className="px-3 py-1.5">{statusLabel(row.status)}</td>
+              <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(row.source)}</td>
+              {saved && (
+                <td className="px-3 py-1.5 text-right tabular-nums">
+                  {row.matches === false ? (
+                    <Tag tone="critical">{formatNumber(row.imported ?? 0)}</Tag>
+                  ) : (
+                    formatNumber(row.imported ?? 0)
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Lists values the CRM does not know, and offers placeholder agents for unknown agent names. */
+function Unresolved({ item, report }: { item: ImportItem; report: Report }) {
+  const { can } = useSession();
+  const [chosen, setChosen] = useState<readonly string[]>([]);
+  const [isConfirming, setConfirming] = useState(false);
+  const create = useAction(api.imports.createPlaceholderAgents, ['imports', 'reference'], () => {
+    setConfirming(false);
+    setChosen([]);
+    toast.success('Agents added. The rows are being checked again.');
+  });
+  const mayAdd =
+    can('reference.manage') &&
+    can('imports.upload') &&
+    item.status === 'previewed' &&
+    item.committedRows === 0;
+  const agents = report.unresolved.filter(
+    (entry) => entry.field === 'agent' && entry.placeholderCode,
+  );
+  return (
+    <div className="grid gap-3">
+      <h3 className="font-semibold">Not found in the CRM</h3>
+      <p className="max-w-prose text-sm text-muted">
+        Rows with an unknown agent, source or status are skipped. Add the missing records, or fix
+        the file and upload it again. Unknown products and pay statuses only open a check.
+      </p>
+      <div className="max-h-80 overflow-y-auto rounded-xl border">
+        <table className="w-full text-sm">
+          <caption className="sr-only">Values of the file that match nothing in the CRM</caption>
+          <thead className="text-left text-xs text-muted">
+            <tr>
+              {mayAdd && agents.length > 0 && (
+                <th className="w-10 px-3 py-2 font-medium">
+                  <span className="sr-only">Add</span>
+                </th>
+              )}
+              <th className="px-3 py-2 font-medium">Field</th>
+              <th className="px-3 py-2 font-medium">Value in the file</th>
+              <th className="px-3 py-2 text-right font-medium">Rows</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.unresolved.map((entry) => {
+              const isAgent = entry.field === 'agent' && entry.placeholderCode !== null;
+              return (
+                <tr key={`${entry.field}|${entry.value}`} className="border-t">
+                  {mayAdd && agents.length > 0 && (
+                    <td className="px-3 py-1.5">
+                      {isAgent && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Add ${entry.value} as an inactive agent`}
+                          checked={chosen.includes(entry.value)}
+                          onChange={(event) =>
+                            setChosen((current) =>
+                              event.target.checked
+                                ? [...current, entry.value]
+                                : current.filter((value) => value !== entry.value),
+                            )
+                          }
+                        />
+                      )}
+                    </td>
+                  )}
+                  <td className="px-3 py-1.5">{UNRESOLVED_LABELS[entry.field]}</td>
+                  <td className="px-3 py-1.5">{entry.value || 'Blank'}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">
+                    {formatNumber(entry.rows)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {mayAdd && agents.length > 0 && (
+        <Button
+          className="justify-self-start"
+          disabled={chosen.length === 0}
+          onClick={() => setConfirming(true)}
+        >
+          Add as inactive agents
+        </Button>
+      )}
+      <Dialog
+        title={`Add ${plural(chosen.length, 'inactive agent')}?`}
+        description="Each name becomes an agent that cannot be chosen for new orders. Its imported orders keep it, and the rows are checked again."
+        open={isConfirming}
+        onClose={() => setConfirming(false)}
+      >
+        <ul className="grid gap-1 text-sm">
+          {agents
+            .filter((entry) => chosen.includes(entry.value))
+            .map((entry) => (
+              <li key={entry.value}>
+                {entry.value} <span className="text-muted">as code {entry.placeholderCode}</span>
+              </li>
+            ))}
+        </ul>
+        <ErrorNotice error={create.error} />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setConfirming(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            pending={create.isPending}
+            onClick={() =>
+              create.mutate({ request: { params: { id: item.id }, body: { names: [...chosen] } } })
+            }
+          >
+            Add agents
+          </Button>
+        </div>
+      </Dialog>
+    </div>
   );
 }
 
@@ -290,13 +501,29 @@ function Mapping({ item }: { item: ImportItem }) {
               return column ? [[column, field] as const] : [];
             }),
           );
-          save.mutate({ request: { params: { id: item.id }, body: { mapping } } });
+          const saleMonth = String(form.get('saleMonth') ?? '');
+          save.mutate({
+            request: {
+              params: { id: item.id },
+              body: { mapping, saleMonth: saleMonth === '' ? null : saleMonth },
+            },
+          });
         }}
       >
         <p className="max-w-prose">
           Not found in the file: {item.missingColumns.map((f) => FIELD_LABELS[f]).join(', ')}. Type
           the column name exactly as it is in the first row of the file.
         </p>
+        <TextField
+          label="Month of the file"
+          name="saleMonth"
+          type="month"
+          pattern="\d{4}-\d{2}"
+          placeholder="YYYY-MM"
+          defaultValue={item.saleMonth ?? ''}
+          className="max-w-xs"
+          hint="Fill this in when the file has no sale date column, such as a Notion export. Rows get the first day of the month."
+        />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {IMPORT_FIELDS.map((field) => (
             <TextField
@@ -304,7 +531,7 @@ function Mapping({ item }: { item: ImportItem }) {
               label={FIELD_LABELS[field]}
               name={field}
               defaultValue={columnOf[field] ?? ''}
-              required={REQUIRED_IMPORT_FIELDS.includes(field)}
+              required={field !== 'saleDate' && REQUIRED_IMPORT_FIELDS.includes(field)}
             />
           ))}
         </div>

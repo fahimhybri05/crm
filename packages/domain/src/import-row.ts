@@ -64,8 +64,23 @@ export function detectMapping(headers: readonly string[]): ColumnMapping {
   return mapping;
 }
 
-export const missingColumns = (mapping: ColumnMapping): ImportField[] =>
-  REQUIRED_IMPORT_FIELDS.filter((field) => !Object.values(mapping).includes(field));
+/** Options chosen for a whole file. */
+export interface ImportOptions {
+  /**
+   * First day of the month the file belongs to, such as the month of a Notion database. A row
+   * with a blank sale date takes this date, and the file then needs no sale date column.
+   */
+  saleMonth?: IsoDate | null;
+}
+
+export const missingColumns = (
+  mapping: ColumnMapping,
+  options: ImportOptions = {},
+): ImportField[] =>
+  REQUIRED_IMPORT_FIELDS.filter(
+    (field) =>
+      !Object.values(mapping).includes(field) && !(field === 'saleDate' && options.saleMonth),
+  );
 
 export const REDACTED_NOTE = '[Removed: the note appeared to contain sign-in details]';
 
@@ -113,11 +128,34 @@ export interface PlannedOrder {
   note: string | null;
 }
 
+/** A value of the file that matches nothing registered in the CRM. */
+export interface UnresolvedValue {
+  field: 'agent' | 'source' | 'status' | 'payout' | 'products';
+  value: string;
+}
+
+/** What the import report counts about a row, whether or not the row can be saved. */
+export interface RowFacts {
+  /** YYYY-MM of the sale date the row would get, or null when it has none. */
+  month: string | null;
+  /** The status as written, in lower case. */
+  status: string;
+  /**
+   * The commission status the row is saved with. A blank or unknown payout is saved as not due,
+   * and an unknown one is also listed as unresolved.
+   */
+  payout: CommissionStatus;
+  unresolved: UnresolvedValue[];
+  /** Account and order numbers the row would be saved with. */
+  identifiers: string[];
+}
+
 export interface RowPlan {
   order: PlannedOrder | null;
   issues: ImportIssue[];
   /** Uses a business meaning nobody has confirmed yet. */
   usesUnconfirmedPolicy: boolean;
+  facts: RowFacts;
 }
 
 const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
@@ -128,6 +166,7 @@ export function planImportRow(
   mapping: ColumnMapping,
   references: ImportReferences,
   policy: BusinessPolicy,
+  options: ImportOptions = {},
 ): RowPlan {
   const values = new Map<ImportField, string>();
   for (const [header, field] of Object.entries(mapping))
@@ -143,15 +182,29 @@ export function planImportRow(
     issues.push({ code, severity, field, message });
   };
   let usesUnconfirmedPolicy = false;
+  const unresolved: UnresolvedValue[] = [];
 
   const name = normalizeName(get('name'));
   if (!name.ok) report('error', 'NAME_BLANK', 'name', 'The name is blank.');
 
   const service = SERVICE_STATUSES.find((status) => status === get('status').toLowerCase());
-  if (!service) report('error', 'STATUS_UNKNOWN', 'status', 'The status is not recognised.');
+  if (!service) {
+    report('error', 'STATUS_UNKNOWN', 'status', 'The status is not recognised.');
+    unresolved.push({ field: 'status', value: get('status') });
+  }
 
-  const sale = parseBusinessDate(get('saleDate'));
+  const fromMonth = get('saleDate') === '' ? (options.saleMonth ?? null) : null;
+  const sale = fromMonth
+    ? ({ ok: true, value: { date: fromMonth, timeStripped: false } } as const)
+    : parseBusinessDate(get('saleDate'));
   if (!sale.ok) report('error', 'SALE_DATE_INVALID', 'saleDate', 'The sale date is not a date.');
+  if (fromMonth)
+    report(
+      'info',
+      'SALE_DATE_FROM_MONTH',
+      'saleDate',
+      "The sale date is blank, so the first day of the file's month is used.",
+    );
   let installDate: IsoDate | null = null;
   if (get('installDate') === '') {
     if (service === 'installed' || service === 'scheduled')
@@ -170,9 +223,15 @@ export function planImportRow(
   }
 
   const agentId = references.agents.get(get('agent').toUpperCase());
-  if (!agentId) report('error', 'AGENT_UNKNOWN', 'agent', 'The agent is not registered.');
+  if (!agentId) {
+    report('error', 'AGENT_UNKNOWN', 'agent', 'The agent is not registered.');
+    unresolved.push({ field: 'agent', value: get('agent') });
+  }
   const sourceId = references.sources.get(get('source').toUpperCase().replace(/\s+/g, '_'));
-  if (!sourceId) report('error', 'SOURCE_UNKNOWN', 'source', 'The lead source is not registered.');
+  if (!sourceId) {
+    report('error', 'SOURCE_UNKNOWN', 'source', 'The lead source is not registered.');
+    unresolved.push({ field: 'source', value: get('source') });
+  }
 
   let orderNumber: string | null = null;
   let account: PlannedOrder['account'] = null;
@@ -244,6 +303,7 @@ export function planImportRow(
   const products = parseProducts(get('products'), references.products);
   if (products.codes.length === 0)
     report('warning', 'PRODUCT_BLANK', 'products', 'No known product is listed.');
+  for (const value of products.unknown) unresolved.push({ field: 'products', value });
   if (products.unknown.length > 0)
     report(
       'warning',
@@ -257,6 +317,7 @@ export function planImportRow(
   if (service) {
     const payout = mapLegacyPayout(get('payout'), service, policy);
     if (!payout.ok) {
+      if (payout.error !== 'blank') unresolved.push({ field: 'payout', value: get('payout') });
       report(
         'warning',
         payout.error === 'blank' ? 'PAYOUT_BLANK' : 'PAYOUT_UNKNOWN',
@@ -301,9 +362,16 @@ export function planImportRow(
   const refText = get('ref').toLowerCase();
   const refFlag = refText === 'yes' ? true : refText === 'no' ? false : null;
 
+  const facts: RowFacts = {
+    month: sale.ok ? sale.value.date.slice(0, 7) : null,
+    status: get('status').toLowerCase(),
+    payout: commission,
+    unresolved,
+    identifiers: [...(account ? [account.number] : []), ...(orderNumber ? [orderNumber] : [])],
+  };
   const blocked = issues.some((issue) => issue.severity === 'error');
   if (blocked || !name.ok || !service || !sale.ok || !agentId || !sourceId)
-    return { order: null, issues, usesUnconfirmedPolicy };
+    return { order: null, issues, usesUnconfirmedPolicy, facts };
   return {
     order: {
       customer: { ...name.value, phone, email },
@@ -325,5 +393,6 @@ export function planImportRow(
     },
     issues,
     usesUnconfirmedPolicy,
+    facts,
   };
 }

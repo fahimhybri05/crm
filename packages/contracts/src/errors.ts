@@ -25,6 +25,10 @@ export const ERROR_CODES = {
     'The commission month is closed. Changes go to the current open month.',
   ],
   commission_month_open: [409, 'Close the commission month first.'],
+  suggestion_changed: [
+    409,
+    'The suggestion changed since it was shown, for example the install count or the rules. Reload it.',
+  ],
   commission_month_paid: [
     409,
     'An agent payout of this month is marked paid. Unmark it before reopening the month.',

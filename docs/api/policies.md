@@ -39,12 +39,29 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
 | `items[].config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
 | `items[].config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
-| `items[].config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250]}` |
+| `items[].config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[]}` |
 | `items[].config.commission.startsOn` | date or null |  |
 | `items[].config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
 | `items[].config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
+| `items[].config.commission.multiplierSuggestions` | list of object | at most 20 items. Default: `[]` |
+| `items[].config.commission.multiplierSuggestions[].fromInstalls` | integer | minimum 1, maximum 100000 |
+| `items[].config.commission.multiplierSuggestions[].basisPoints` | integer | minimum 1, maximum 100000 |
+| `items[].config.commission.multiplierSuggestions[].sourceCode` | string or null | at most 50 characters |
 | `items[].config.leads` | object | Default: `{"duplicateWindowDays":30}` |
 | `items[].config.leads.duplicateWindowDays` | integer | minimum 0, maximum 365 |
+| `items[].config.statusLookup` | object | Default: `{"failuresPerAccount":5,"failuresPerClient":20,"windowMinutes":60,"maxOrders":5}` |
+| `items[].config.statusLookup.failuresPerAccount` | integer | minimum 1, maximum 100 |
+| `items[].config.statusLookup.failuresPerClient` | integer | minimum 1, maximum 1000 |
+| `items[].config.statusLookup.windowMinutes` | integer | minimum 5, maximum 1440 |
+| `items[].config.statusLookup.maxOrders` | integer | minimum 1, maximum 20 |
+| `items[].config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
+| `items[].config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
+| `items[].config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
+| `items[].config.notifications.emailDefaults.install_digest` | boolean |  |
+| `items[].config.notifications.emailDefaults.status_changed` | boolean |  |
+| `items[].config.notifications.emailDefaults.payout_paid` | boolean |  |
+| `items[].config.notifications.emailDefaults.lead_assigned` | boolean |  |
+| `items[].config.notifications.emailDefaults.lead_created` | boolean |  |
 | `items[].reason` | string |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].createdBy` | string |  |
@@ -98,10 +115,33 @@ Response shape, with example values:
           "tierCountUnit": "orders",
           "tierMinimums": [
             1
+          ],
+          "multiplierSuggestions": [
+            {
+              "fromInstalls": 1,
+              "basisPoints": 1,
+              "sourceCode": "text"
+            }
           ]
         },
         "leads": {
           "duplicateWindowDays": 1
+        },
+        "statusLookup": {
+          "failuresPerAccount": 1,
+          "failuresPerClient": 1,
+          "windowMinutes": 1,
+          "maxOrders": 1
+        },
+        "notifications": {
+          "installDigestHour": 1,
+          "emailDefaults": {
+            "install_digest": true,
+            "status_changed": true,
+            "payout_paid": true,
+            "lead_assigned": true,
+            "lead_created": true
+          }
         }
       },
       "reason": "text",
@@ -147,12 +187,29 @@ Response shape, with example values:
 | `config.installOffsetDays.business` | integer | yes | minimum 0, maximum 365 |
 | `config.installOffsetDays.mobile` | integer | yes | minimum 0, maximum 365 |
 | `config.installOffsetDays.5g` | integer | yes | minimum 0, maximum 365 |
-| `config.commission` | object | no | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250]}` |
+| `config.commission` | object | no | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[]}` |
 | `config.commission.startsOn` | date or null | yes |  |
 | `config.commission.tierCountUnit` | choice | yes | One of: `orders`, `lines` |
 | `config.commission.tierMinimums` | list of integer | yes | at least 1 items, at most 10 items |
+| `config.commission.multiplierSuggestions` | list of object | no | at most 20 items. Default: `[]` |
+| `config.commission.multiplierSuggestions[].fromInstalls` | integer | yes | minimum 1, maximum 100000 |
+| `config.commission.multiplierSuggestions[].basisPoints` | integer | yes | minimum 1, maximum 100000 |
+| `config.commission.multiplierSuggestions[].sourceCode` | string or null | yes | at most 50 characters |
 | `config.leads` | object | no | Default: `{"duplicateWindowDays":30}` |
 | `config.leads.duplicateWindowDays` | integer | yes | minimum 0, maximum 365 |
+| `config.statusLookup` | object | no | Default: `{"failuresPerAccount":5,"failuresPerClient":20,"windowMinutes":60,"maxOrders":5}` |
+| `config.statusLookup.failuresPerAccount` | integer | yes | minimum 1, maximum 100 |
+| `config.statusLookup.failuresPerClient` | integer | yes | minimum 1, maximum 1000 |
+| `config.statusLookup.windowMinutes` | integer | yes | minimum 5, maximum 1440 |
+| `config.statusLookup.maxOrders` | integer | yes | minimum 1, maximum 20 |
+| `config.notifications` | object | no | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
+| `config.notifications.installDigestHour` | integer | yes | minimum 0, maximum 23 |
+| `config.notifications.emailDefaults` | object | no | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
+| `config.notifications.emailDefaults.install_digest` | boolean | yes |  |
+| `config.notifications.emailDefaults.status_changed` | boolean | yes |  |
+| `config.notifications.emailDefaults.payout_paid` | boolean | yes |  |
+| `config.notifications.emailDefaults.lead_assigned` | boolean | yes |  |
+| `config.notifications.emailDefaults.lead_created` | boolean | yes |  |
 | `reason` | string | yes | at most 1000 characters |
 
 ### Response 201
@@ -180,12 +237,29 @@ Response shape, with example values:
 | `config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
 | `config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
 | `config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
-| `config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250]}` |
+| `config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[]}` |
 | `config.commission.startsOn` | date or null |  |
 | `config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
 | `config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
+| `config.commission.multiplierSuggestions` | list of object | at most 20 items. Default: `[]` |
+| `config.commission.multiplierSuggestions[].fromInstalls` | integer | minimum 1, maximum 100000 |
+| `config.commission.multiplierSuggestions[].basisPoints` | integer | minimum 1, maximum 100000 |
+| `config.commission.multiplierSuggestions[].sourceCode` | string or null | at most 50 characters |
 | `config.leads` | object | Default: `{"duplicateWindowDays":30}` |
 | `config.leads.duplicateWindowDays` | integer | minimum 0, maximum 365 |
+| `config.statusLookup` | object | Default: `{"failuresPerAccount":5,"failuresPerClient":20,"windowMinutes":60,"maxOrders":5}` |
+| `config.statusLookup.failuresPerAccount` | integer | minimum 1, maximum 100 |
+| `config.statusLookup.failuresPerClient` | integer | minimum 1, maximum 1000 |
+| `config.statusLookup.windowMinutes` | integer | minimum 5, maximum 1440 |
+| `config.statusLookup.maxOrders` | integer | minimum 1, maximum 20 |
+| `config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
+| `config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
+| `config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
+| `config.notifications.emailDefaults.install_digest` | boolean |  |
+| `config.notifications.emailDefaults.status_changed` | boolean |  |
+| `config.notifications.emailDefaults.payout_paid` | boolean |  |
+| `config.notifications.emailDefaults.lead_assigned` | boolean |  |
+| `config.notifications.emailDefaults.lead_created` | boolean |  |
 | `reason` | string |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `createdBy` | string |  |
@@ -236,10 +310,33 @@ Response shape, with example values:
       "tierCountUnit": "orders",
       "tierMinimums": [
         1
+      ],
+      "multiplierSuggestions": [
+        {
+          "fromInstalls": 1,
+          "basisPoints": 1,
+          "sourceCode": "text"
+        }
       ]
     },
     "leads": {
       "duplicateWindowDays": 1
+    },
+    "statusLookup": {
+      "failuresPerAccount": 1,
+      "failuresPerClient": 1,
+      "windowMinutes": 1,
+      "maxOrders": 1
+    },
+    "notifications": {
+      "installDigestHour": 1,
+      "emailDefaults": {
+        "install_digest": true,
+        "status_changed": true,
+        "payout_paid": true,
+        "lead_assigned": true,
+        "lead_created": true
+      }
     }
   },
   "reason": "text",

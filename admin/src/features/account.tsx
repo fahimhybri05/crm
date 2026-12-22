@@ -9,6 +9,7 @@ import { TwoFactorSetup } from '@/components/two-factor-setup';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { useSession } from '@/lib/session';
+import { NotificationSettings } from './notification-settings';
 
 export function AccountPage() {
   const router = useRouter();
@@ -44,6 +45,7 @@ export function AccountPage() {
             </div>
           )}
         </Panel>
+        <NotificationSettings />
       </div>
       <Dialog title="Turn on two-factor" open={isSettingUp} onClose={() => setSettingUp(false)}>
         <TwoFactorSetup

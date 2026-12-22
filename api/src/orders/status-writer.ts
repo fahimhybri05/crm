@@ -1,6 +1,7 @@
 import type { EventOrigin, Prisma } from '@crm/db';
 import type { CommissionStatus, ServiceStatus } from '@crm/domain';
 import { ApiError } from '../common/api-error.js';
+import { enqueue, OUTBOX_TOPICS } from '../outbox/outbox.js';
 
 interface EventDetails {
   actorId: string;
@@ -10,6 +11,8 @@ interface EventDetails {
   reason?: string | null;
   forced?: boolean;
   idempotencyKey?: string | null;
+  /** False for changes made many at a time, such as a bulk change, which would flood inboxes. */
+  notify?: boolean;
 }
 
 export interface PayoutDetails extends EventDetails {
@@ -63,7 +66,7 @@ export async function setService(
     serviceStatus: to.stage,
     statusId: to.id,
   });
-  await tx.serviceEvent.create({
+  const event = await tx.serviceEvent.create({
     data: {
       ...common(details),
       orderId: order.id,
@@ -72,7 +75,13 @@ export async function setService(
       fromStatusId: order.statusId,
       toStatusId: to.id,
     },
+    select: { id: true },
   });
+  // People are told of changes people made one at a time; imports, system steps and bulk
+  // changes would flood them.
+  if (details.origin === 'user' && details.notify !== false) {
+    await enqueue(tx, OUTBOX_TOPICS.statusChanged, { eventId: event.id });
+  }
   return version;
 }
 

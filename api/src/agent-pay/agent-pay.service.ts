@@ -16,7 +16,7 @@ import type { Actor } from '../common/actor.js';
 import { ApiError, invalid, isUniqueViolation } from '../common/api-error.js';
 import { audit } from '../common/audit.js';
 import { safeCell } from '../common/csv.js';
-import { businessToday, customerName, toDate, toIsoDate } from '../common/format.js';
+import { businessToday, customerName, formatCents, toDate, toIsoDate } from '../common/format.js';
 import { afterId, toPage } from '../common/paging.js';
 import { PolicyService } from '../common/policy.service.js';
 import { payAgents } from '../common/scope.js';
@@ -45,7 +45,6 @@ type EntryRow = Prisma.AgentLedgerEntryGetPayload<{ include: typeof entryInclude
 
 const toMonth = (period: Date): IsoMonth => toIsoDate(period).slice(0, 7);
 const cents = (value: bigint): number => Number(value);
-const dollars = (value: number): string => (value / 100).toFixed(2);
 
 function toBalances(row: Omit<ReturnType<typeof monthlyStatement>[number], 'month'>): Balances {
   return {
@@ -258,12 +257,12 @@ export class AgentPayService {
       'Payable',
     ];
     const money = (b: Balances) => [
-      dollars(b.openingCents),
-      dollars(b.earnedCents),
-      dollars(b.clawbackCents),
-      dollars(b.adjustmentCents),
-      dollars(b.paidCents),
-      dollars(b.closingCents),
+      formatCents(b.openingCents),
+      formatCents(b.earnedCents),
+      formatCents(b.clawbackCents),
+      formatCents(b.adjustmentCents),
+      formatCents(b.paidCents),
+      formatCents(b.closingCents),
     ];
     const rows = [
       ...items.map((item) => [

@@ -29,6 +29,20 @@ export function Footer({ site }: { site: Site }) {
                 </Link>
               </li>
             ))}
+            {settings.statusLookup.enabled && (
+              <li>
+                <Link className="hover:text-white" href="/order-status">
+                  Check your order
+                </Link>
+              </li>
+            )}
+            {settings.recruitment.enabled && (
+              <li>
+                <Link className="hover:text-white" href="/become-an-agent">
+                  Become an agent
+                </Link>
+              </li>
+            )}
           </ul>
         </nav>
         <div>

@@ -26,12 +26,17 @@ export const pageSlug = z
   .string()
   .trim()
   .toLowerCase()
-  .regex(
-    PAGE_SLUG_PATTERN,
-    'Lowercase letters, digits and single hyphens, such as tv-plans',
-  )
+  .regex(PAGE_SLUG_PATTERN, 'Lowercase letters, digits and single hyphens, such as tv-plans')
   .max(80)
   .describe('The page path without the slash; "home" is the front page');
+
+/** Paths the website serves itself, so no CMS page may take them. */
+export const RESERVED_PAGE_SLUGS = ['order-status', 'become-an-agent', 'api', 'sitemap', 'robots'];
+
+const editablePageSlug = pageSlug.refine(
+  (slug) => !RESERVED_PAGE_SLUGS.includes(slug),
+  'The website uses this path for its own page; choose another',
+);
 
 const heading = text(200);
 const intro = optionalText(1000);
@@ -121,7 +126,7 @@ export const PAGE_BLOCK_TYPES = pageBlock.options.map((option) => option.shape.t
 
 /** A page as the editor saves it: the whole page each time. */
 export const pageBody = z.object({
-  slug: pageSlug,
+  slug: editablePageSlug,
   // 191: the longest text a MySQL column of this kind holds.
   title: text(191),
   navLabel: optionalText(50).describe('Shown in the website menu when set'),
@@ -156,7 +161,9 @@ const pageSummary = z.object({
 const cmsPage = pageSummary.extend({
   droppedBlocks: z
     .int()
-    .describe('Saved blocks this release no longer reads. They stay in the revisions; a save drops them'),
+    .describe(
+      'Saved blocks this release no longer reads. They stay in the revisions; a save drops them',
+    ),
   seoTitle: z.string().nullable(),
   metaDescription: z.string().nullable(),
   ogImageUrl: z.string().nullable(),

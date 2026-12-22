@@ -166,6 +166,7 @@ export class LeadsService {
       ...(earlier && { duplicateOf: earlier.duplicateOfId ?? earlier.id }),
     });
     await enqueue(tx, OUTBOX_TOPICS.leadCreated, { leadId: id });
+    await notifyAssignee(tx, id, extra.assignedUserId ?? null, actor);
     return id;
   }
 
@@ -293,6 +294,9 @@ export class LeadsService {
       });
       if (count === 0) throw new ApiError('version_conflict');
       await audit(tx, actor, 'lead.updated', 'lead', id, changes(lead, data, LEAD_PERSONAL_FIELDS));
+      if (body.assignedUserId && body.assignedUserId !== lead.assignedUserId) {
+        await notifyAssignee(tx, id, body.assignedUserId, actor);
+      }
       return this.get(id, actor, tx);
     });
   }
@@ -460,4 +464,15 @@ export class LeadsService {
     }
     return { AND: and };
   }
+}
+
+/** Tells a user that someone else gave them a lead. Taking a lead yourself sends nothing. */
+async function notifyAssignee(
+  tx: Prisma.TransactionClient,
+  leadId: string,
+  userId: string | null,
+  actor: Actor,
+): Promise<void> {
+  if (!userId || userId === actor.userId) return;
+  await enqueue(tx, OUTBOX_TOPICS.leadAssigned, { leadId, userId });
 }

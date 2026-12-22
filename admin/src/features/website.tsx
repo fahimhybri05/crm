@@ -398,6 +398,16 @@ function SettingsForm({ version, settings }: { version: number; settings: SiteSe
                   notifyEmails: lines(read('notifyEmails')),
                 },
                 turnstileSiteKey: orNull('turnstileSiteKey'),
+                statusLookup: {
+                  enabled: form.has('statusLookupEnabled'),
+                  intro: orNull('statusLookupIntro'),
+                },
+                recruitment: {
+                  enabled: form.has('recruitmentEnabled'),
+                  intro: orNull('recruitmentIntro'),
+                  consentText: read('recruitmentConsent'),
+                  successMessage: read('recruitmentSuccess'),
+                },
               },
             },
             version,
@@ -546,7 +556,57 @@ function SettingsForm({ version, settings }: { version: number; settings: SiteSe
               label="Cloudflare Turnstile site key"
               name="turnstileSiteKey"
               defaultValue={settings.turnstileSiteKey ?? ''}
-              hint="Turnstile works only when the server also has TURNSTILE_SECRET. Clear it to turn the check off."
+              hint="Turnstile works only when the server also has TURNSTILE_SECRET. Clear it to turn the check off. It protects every form on the website."
+            />
+          </div>
+        </Panel>
+        <Panel title="Order status page">
+          <div className="grid gap-4">
+            <CheckField
+              label="Customers can look up an order"
+              name="statusLookupEnabled"
+              defaultChecked={settings.statusLookup.enabled}
+            />
+            <p className="max-w-prose text-sm text-muted">
+              Shows the page /order-status. A customer types the account number and the postal code
+              of the service address, and sees only the stage and the install date. Five wrong tries
+              for one account lock it for an hour.
+            </p>
+            <TextArea
+              label="Text above the form"
+              name="statusLookupIntro"
+              defaultValue={settings.statusLookup.intro ?? ''}
+            />
+          </div>
+        </Panel>
+        <Panel title="Become an agent">
+          <div className="grid gap-4">
+            <CheckField
+              label="Take applications from people who want to sell"
+              name="recruitmentEnabled"
+              defaultChecked={settings.recruitment.enabled}
+            />
+            <p className="max-w-prose text-sm text-muted">
+              Shows the page /become-an-agent. Applications arrive in Applicants.
+            </p>
+            <TextArea
+              label="Text above the form"
+              name="recruitmentIntro"
+              defaultValue={settings.recruitment.intro ?? ''}
+              hint="What the work is, how it pays and who it suits."
+            />
+            <TextArea
+              label="Consent text"
+              name="recruitmentConsent"
+              defaultValue={settings.recruitment.consentText}
+              hint="Shown beside the checkbox. Each application keeps the text the person agreed to."
+              required
+            />
+            <TextField
+              label="Message after sending"
+              name="recruitmentSuccess"
+              defaultValue={settings.recruitment.successMessage}
+              required
             />
           </div>
         </Panel>

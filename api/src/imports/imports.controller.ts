@@ -12,6 +12,7 @@ import { sha256 } from '../auth/crypto.js';
 import { can, SYSTEM_ACTOR, type Actor } from '../common/actor.js';
 import { ApiError, invalid, isUniqueViolation } from '../common/api-error.js';
 import { audit } from '../common/audit.js';
+import { toDate, toIsoDate } from '../common/format.js';
 import { decodeCursor, encodeCursor, afterId, toPage } from '../common/paging.js';
 import { PolicyService } from '../common/policy.service.js';
 import { CurrentActor, Input, Route, type UploadedFile } from '../common/route.js';
@@ -19,12 +20,14 @@ import { PRISMA } from '../common/tokens.js';
 import { loadStatusBook, type StatusBook } from '../orders/status-book.js';
 import { setCommission, setService, updateOrder } from '../orders/status-writer.js';
 import {
+  importOptions,
   readMapping,
   rowResultSchema,
   statsSchema,
   viewImport,
   type ImportView,
 } from './import-view.js';
+import { ImportReportService } from './import-report.service.js';
 import { readCsv } from './read-csv.js';
 
 const { imports } = api;
@@ -33,21 +36,25 @@ const ROLLBACK_MS = 7 * 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 120_000;
 const MAX_CSV_BYTES = 10 * 1024 * 1024;
 
+const monthStart = (month: string): Date => toDate(`${month}-01`);
+
 @Controller()
 export class ImportsController {
   constructor(
     @Inject(PRISMA) private readonly prisma: PrismaClient,
     @Inject(PolicyService) private readonly policies: PolicyService,
+    @Inject(ImportReportService) private readonly reports: ImportReportService,
   ) {}
 
   @Route(imports.upload)
   async upload(
-    @Input() { file }: { file: UploadedFile },
+    @Input() { file, query }: RequestOf<typeof imports.upload> & { file: UploadedFile },
     @CurrentActor() actor: Actor,
   ): Promise<ImportView> {
     if (file.content.length > MAX_CSV_BYTES) throw new ApiError('file_too_large');
     const { headers, rows } = readCsv(file.content);
     const mapping = detectMapping(headers);
+    const saleMonth = query.saleMonth ? monthStart(query.saleMonth) : null;
     const createdById = actor.userId;
     try {
       return await this.prisma.$transaction(
@@ -57,8 +64,12 @@ export class ImportsController {
               fileName: file.name.slice(0, 500),
               fileHash: sha256(file.content),
               mapping,
+              saleMonth,
               rowCount: rows.length,
-              status: missingColumns(mapping).length > 0 ? 'parsed' : 'uploaded',
+              status:
+                missingColumns(mapping, importOptions({ saleMonth })).length > 0
+                  ? 'parsed'
+                  : 'uploaded',
               createdById,
             },
           });
@@ -73,7 +84,10 @@ export class ImportsController {
               })),
             });
           }
-          await audit(tx, actor, 'import.uploaded', 'import', item.id, { rows: rows.length });
+          await audit(tx, actor, 'import.uploaded', 'import', item.id, {
+            rows: rows.length,
+            saleMonth: query.saleMonth ?? null,
+          });
           return viewImport(item);
         },
         { timeout: TIMEOUT_MS },
@@ -146,11 +160,17 @@ export class ImportsController {
     if (new Set(fields).size !== fields.length) {
       throw invalid('mapping', 'Two columns cannot hold the same field');
     }
-    const missing = missingColumns(body.mapping);
-    if (missing.length > 0) throw invalid('mapping', `Missing: ${missing.join(', ')}`);
     return this.prisma.$transaction(async (tx) => {
       const item = await this.find(tx, params.id);
       if (item.checkpointRow > 0) throw new ApiError('import_not_ready');
+      const saleMonth =
+        body.saleMonth === undefined
+          ? item.saleMonth
+          : body.saleMonth === null
+            ? null
+            : monthStart(body.saleMonth);
+      const missing = missingColumns(body.mapping, importOptions({ saleMonth }));
+      if (missing.length > 0) throw invalid('mapping', `Missing: ${missing.join(', ')}`);
       const first = await tx.importRow.findFirst({ where: { importId: item.id } });
       const headers = Object.keys((first?.raw ?? {}) as object);
       const unknown = Object.keys(body.mapping).filter((header) => !headers.includes(header));
@@ -158,8 +178,12 @@ export class ImportsController {
       await this.move(tx, item, ['parsed', 'previewed'], {
         status: 'uploaded',
         mapping: body.mapping,
+        saleMonth,
       });
-      await audit(tx, actor, 'import.mapped', 'import', item.id, { mapping: body.mapping });
+      await audit(tx, actor, 'import.mapped', 'import', item.id, {
+        mapping: body.mapping,
+        saleMonth: saleMonth && toIsoDate(saleMonth).slice(0, 7),
+      });
       return viewImport(await this.find(tx, item.id));
     });
   }
@@ -235,6 +259,21 @@ export class ImportsController {
       },
       { timeout: TIMEOUT_MS },
     );
+  }
+
+  @Route(imports.report)
+  report(
+    @Input() { params }: RequestOf<typeof imports.report>,
+  ): Promise<ResponseOf<typeof imports.report>> {
+    return this.reports.report(params.id);
+  }
+
+  @Route(imports.createPlaceholderAgents)
+  createPlaceholderAgents(
+    @Input() input: RequestOf<typeof imports.createPlaceholderAgents>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ImportView> {
+    return this.reports.createPlaceholderAgents(input, actor);
   }
 
   private async removeOrders(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {

@@ -26,6 +26,7 @@ import { hashPassword } from '../src/auth/auth.service.js';
 import { totpAt, totpStep } from '../src/auth/crypto.js';
 import { parseConfig } from '../src/config.js';
 import { JobsService } from '../src/modules/jobs.service.js';
+import type { Email } from '../src/outbox/mailer.js';
 
 export const PASSWORD = 'a long test password';
 const ORIGIN = 'https://crm.example.com';
@@ -191,6 +192,8 @@ export interface World {
   runJobs(): Promise<void>;
   /** Cache refresh requests the website stand-in received, oldest first. */
   revalidations: Revalidation[];
+  /** Emails the API sent, oldest first. Tests may empty it. */
+  mail: Email[];
   stop(): Promise<void>;
 }
 
@@ -203,6 +206,7 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
     env: { ...process.env, DATABASE_URL: server.url },
     stdio: 'pipe',
   });
+  const mail: Email[] = [];
   const app = await createApp(
     parseConfig({
       NODE_ENV: 'test',
@@ -216,11 +220,14 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
       // Tests never depend on OCR being installed; the parser has its own tests.
       OCRMYPDF_PATH: 'crm-test-no-ocrmypdf',
       WEBSITE_ORIGIN,
+      // As behind the usual reverse proxy, so a test can stand for several client addresses.
+      TRUST_PROXY: 'true',
       TURNSTILE_SECRET: 'test-turnstile-secret',
       TURNSTILE_VERIFY_URL: standIns.turnstileUrl,
       WEBSITE_REVALIDATE_URL: standIns.revalidateUrl,
       WEBSITE_REVALIDATE_SECRET: REVALIDATE_SECRET,
     }),
+    { mailer: { send: async (email) => void mail.push(email) } },
   );
   const { prisma } = app;
   await seed(prisma);
@@ -258,6 +265,7 @@ export async function startWorld(provider: DatabaseProvider): Promise<World> {
     },
     runJobs: () => app.nest.get(JobsService).tick(),
     revalidations: standIns.revalidations,
+    mail,
     stop: async () => {
       await app.close();
       await server.stop();

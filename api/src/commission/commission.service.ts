@@ -706,7 +706,7 @@ export class CommissionService {
 }
 
 /** One live multiplier per agent, month and source (unique in the database). */
-const multiplierKey = (agentId: string, value: IsoMonth, sourceId: string | null): string =>
+export const multiplierKey = (agentId: string, value: IsoMonth, sourceId: string | null): string =>
   `${agentId}|${value}|${sourceId ?? 'any'}`;
 
 /** What a plan would write for one order, in a stable form. */
@@ -729,7 +729,7 @@ const activeMissing = (at: Date): Prisma.CommissionLineWhereInput => ({
   reversedBy: { is: null },
 });
 
-async function requireOpen(db: Prisma.TransactionClient, value: IsoMonth): Promise<void> {
+export async function requireOpen(db: Prisma.TransactionClient, value: IsoMonth): Promise<void> {
   const period = await db.commissionPeriod.findUnique({
     where: { month: toDate(monthStart(value)) },
     select: { status: true },

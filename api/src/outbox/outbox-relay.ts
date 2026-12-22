@@ -1,7 +1,9 @@
-import { SYSTEM_USER_ID, type PrismaClient } from '@crm/db';
+import type { PrismaClient } from '@crm/db';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CONFIG, MAILER, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { BadPayload, Notifier, type Outcome } from '../notifications/notifier.js';
 import { loadSiteSettings } from '../website/site-settings.js';
 import type { Email, Mailer } from './mailer.js';
 import { leadCreatedPayload, OUTBOX_TOPICS, websiteChangedPayload } from './outbox.js';
@@ -13,8 +15,6 @@ const PER_PASS = 50;
 
 /** A message that can never be sent, such as an unknown topic: it fails at once. */
 class Undeliverable extends Error {}
-
-type Outcome = { status: 'sent' } | { status: 'skipped'; reason: string };
 
 /**
  * Sends outbox messages after their transaction committed (CLAUDE.md rule 2). Delivery is at least
@@ -28,6 +28,8 @@ export class OutboxRelay {
     @Inject(PRISMA) private readonly prisma: PrismaClient,
     @Inject(CONFIG) private readonly config: Config,
     @Inject(MAILER) private readonly mailer: Mailer | null,
+    @Inject(Notifier) private readonly notifier: Notifier,
+    @Inject(NotificationsService) private readonly notifications: NotificationsService,
   ) {}
 
   /** Sends what is due, a bounded number per pass. Returns how many messages were handled. */
@@ -87,7 +89,8 @@ export class OutboxRelay {
       });
     } catch (error) {
       const reason = errorReason(error);
-      const final = error instanceof Undeliverable || attempt >= MAX_ATTEMPTS;
+      const final =
+        error instanceof Undeliverable || error instanceof BadPayload || attempt >= MAX_ATTEMPTS;
       this.logger.error(`Outbox ${message.topic} ${id} failed on attempt ${attempt}: ${reason}`);
       await this.prisma.outboxMessage.updateMany({
         where: { id, attempts: attempt },
@@ -108,8 +111,11 @@ export class OutboxRelay {
         return this.leadCreated(payload);
       case OUTBOX_TOPICS.websiteChanged:
         return this.websiteChanged(payload);
-      default:
-        throw new Undeliverable(`Unknown topic ${topic}`);
+      default: {
+        const outcome = await this.notifier.deliver(topic, payload);
+        if (!outcome) throw new Undeliverable(`Unknown topic ${topic}`);
+        return outcome;
+      }
     }
   }
 
@@ -152,23 +158,14 @@ export class OutboxRelay {
     return { status: 'sent' };
   }
 
-  /** The addresses in Website settings, or else every active user who manages users. */
+  /**
+   * The addresses in Website settings, or else every active user who manages users and has not
+   * switched the new-lead email off.
+   */
   private async leadRecipients(): Promise<string[]> {
     const { settings } = await loadSiteSettings(this.prisma, { strict: false });
     if (settings.leadForm.notifyEmails.length > 0) return settings.leadForm.notifyEmails;
-    const owners = await this.prisma.user.findMany({
-      where: {
-        active: true,
-        deletedAt: null,
-        id: { not: SYSTEM_USER_ID },
-        roles: {
-          some: {
-            role: { deletedAt: null, permissions: { some: { permission: 'users.manage' } } },
-          },
-        },
-      },
-      select: { email: true },
-    });
+    const owners = await this.notifications.recipients(this.prisma, 'lead_created');
     return owners.map((owner) => owner.email);
   }
 

@@ -14,6 +14,7 @@ import {
   Inbox,
   HandCoins,
   ListOrdered,
+  Megaphone,
   LogOut,
   CalendarDays,
   ListChecks,
@@ -30,6 +31,7 @@ import {
   Tags,
   Trash2,
   UserCog,
+  UserPlus,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -69,6 +71,7 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
         permission: 'commission.view_dealer',
       },
       { href: '/agent-pay', label: 'Agent pay', icon: HandCoins, permission: 'payouts.view' },
+      { href: '/ad-spend', label: 'Ad spend', icon: Megaphone, permission: 'ad_spend.view' },
       {
         href: '/exceptions',
         label: 'Exceptions',
@@ -76,6 +79,12 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
         permission: 'exceptions.view',
       },
       { href: '/leads', label: 'Leads', icon: Inbox, permission: 'leads.view' },
+      {
+        href: '/applicants',
+        label: 'Applicants',
+        icon: UserPlus,
+        permission: 'applicants.view',
+      },
       { href: '/customers', label: 'Customers', icon: BookUser, permission: 'customers.view' },
       { href: '/agreements', label: 'Agreements', icon: FileText, permission: 'orders.create' },
       { href: '/imports', label: 'Imports', icon: FileUp, permission: 'imports.upload' },

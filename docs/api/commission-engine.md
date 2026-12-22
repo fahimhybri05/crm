@@ -1223,3 +1223,121 @@ curl -X GET "$API/commission/reports/agents.csv" \
   -b cookies.txt \
   -o orders.csv
 ```
+
+## Bonus multipliers suggested by the team install count
+
+`GET /api/v1/commission/months/:month/multiplier-suggestions`
+
+**Access:** Permission `commission.rates`. Starting roles: Super Admin.
+
+- From the rules in Business rules (commission.multiplierSuggestions). Per source, only the highest install count reached is suggested.
+- Nothing is applied until a suggestion is confirmed. A closed month has no suggestions.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `month` | string | yes | Business month, YYYY-MM |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `installCount` | integer |  |
+| `items` | list of object |  |
+| `items[].fromInstalls` | integer |  |
+| `items[].basisPoints` | integer | 10000 is ×1 |
+| `items[].source` | object or null | null: every source |
+| `items[].source.id` | UUID |  |
+| `items[].source.name` | string |  |
+| `items[].agents` | list of object | Agents who earn a payout and have no multiplier for this source |
+| `items[].agents[].id` | UUID |  |
+| `items[].agents[].name` | string |  |
+| `unknownSources` | list of string | Source codes in the rules that match no active lead source |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/commission/months/01900000-0000-7000-8000-000000000001/multiplier-suggestions" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "installCount": 1,
+  "items": [
+    {
+      "fromInstalls": 1,
+      "basisPoints": 1,
+      "source": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      },
+      "agents": [
+        {
+          "id": "01900000-0000-7000-8000-000000000001",
+          "name": "text"
+        }
+      ]
+    }
+  ],
+  "unknownSources": [
+    "text"
+  ]
+}
+```
+
+## Confirm a suggested multiplier for the agents shown
+
+`POST /api/v1/commission/months/:month/multiplier-suggestions`
+
+**Access:** Permission `commission.rates`. Starting roles: Super Admin.
+
+- Creates one multiplier per agent, in one transaction, each audited with the rule it came from and the policy version. The rules in force for the month are used: those of its last day, or of today for the current month.
+- Sending the same confirmation again creates nothing and answers "created": 0. If the offer changed in the meantime, the answer is "suggestion_changed".
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `month` | string | yes | Business month, YYYY-MM |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `fromInstalls` | integer | yes | minimum 1 |
+| `basisPoints` | integer | yes | minimum 1 |
+| `sourceId` | UUID or null | yes |  |
+| `agentIds` | list of UUID | yes | at least 1 items, at most 500 items |
+
+### Response 201
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `created` | integer |  |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `suggestion_changed` (409), `commission_month_closed` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/commission/months/01900000-0000-7000-8000-000000000001/multiplier-suggestions" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "created": 1
+}
+```

@@ -444,6 +444,7 @@ function Multipliers({ month, canChange }: { month: string; canChange: boolean }
       className="min-h-0 overflow-y-auto"
     >
       <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
+      {canChange && <Suggestions month={month} />}
       {items.length === 0 && !query.isPending ? (
         <p className="text-sm text-muted">Every agent is paid at ×1 this month.</p>
       ) : (
@@ -511,6 +512,105 @@ function Multipliers({ month, canChange }: { month: string; canChange: boolean }
         </Dialog>
       )}
     </Panel>
+  );
+}
+
+type Suggestion = ResponseOf<typeof api.multiplierSuggestions.list>['items'][number];
+
+/**
+ * Bonus multipliers the team's install count has reached under Business rules. Nothing is applied
+ * until the Super Admin confirms one, in a dialog that names every agent it applies to.
+ */
+function Suggestions({ month }: { month: string }) {
+  const query = useApi(api.multiplierSuggestions.list, { params: { month } });
+  const [confirming, setConfirming] = useState<Suggestion | null>(null);
+  const apply = useAction(api.multiplierSuggestions.apply, REFRESH, (result) => {
+    setConfirming(null);
+    toast.success(
+      `${result.created} ${result.created === 1 ? 'multiplier' : 'multipliers'} added. The month is repriced within a minute.`,
+    );
+  });
+  const data = query.data;
+  if (query.error) {
+    return <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />;
+  }
+  if (!data || (data.items.length === 0 && data.unknownSources.length === 0)) return null;
+  return (
+    <div className="mb-3 grid gap-2">
+      {data.items.map((item) => (
+        <div
+          key={`${item.source?.id ?? 'any'}-${item.fromInstalls}`}
+          role="status"
+          className="grid gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2.5"
+        >
+          <p className="text-sm">
+            The team reached {item.fromInstalls.toLocaleString('en-CA')} installs (
+            {data.installCount.toLocaleString('en-CA')} now). Business rules suggest{' '}
+            <span className="font-semibold">{formatMultiplier(item.basisPoints)}</span>
+            {item.source ? ` on ${item.source.name}` : ' on every source'} for {item.agents.length}{' '}
+            {item.agents.length === 1 ? 'agent' : 'agents'}.
+          </p>
+          <div>
+            <Button
+              variant="secondary"
+              className="h-8 px-2.5 text-xs"
+              onClick={() => {
+                apply.reset();
+                setConfirming(item);
+              }}
+            >
+              Review and apply
+            </Button>
+          </div>
+        </div>
+      ))}
+      {data.unknownSources.length > 0 && (
+        <Notice tone="warning">
+          Business rules name {data.unknownSources.length === 1 ? 'a source' : 'sources'} that no
+          active lead source has: {data.unknownSources.join(', ')}. Those rules are not suggested.
+        </Notice>
+      )}
+      {confirming && (
+        <Dialog
+          title={`Apply ${formatMultiplier(confirming.basisPoints)} to ${confirming.agents.length} ${confirming.agents.length === 1 ? 'agent' : 'agents'}?`}
+          description={`${confirming.source ? confirming.source.name : 'Every source'}, ${formatMonth(month)}. Each agent gets a multiplier, audited, and their lines of the month are repriced within a minute. You can remove any of them afterwards.`}
+          open
+          onClose={() => setConfirming(null)}
+        >
+          <ul className="max-h-60 overflow-y-auto rounded-xl border px-3 py-2 text-sm">
+            {confirming.agents.map((agent) => (
+              <li key={agent.id}>{agent.name}</li>
+            ))}
+          </ul>
+          {/* Applying again retries; a changed suggestion asks for a reload in its message. */}
+          <ErrorNotice error={apply.error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirming(null)}>
+              Not now
+            </Button>
+            <Button
+              variant="primary"
+              pending={apply.isPending}
+              onClick={() =>
+                apply.mutate({
+                  request: {
+                    params: { month },
+                    body: {
+                      fromInstalls: confirming.fromInstalls,
+                      basisPoints: confirming.basisPoints,
+                      sourceId: confirming.source?.id ?? null,
+                      agentIds: confirming.agents.map((agent) => agent.id),
+                    },
+                  },
+                })
+              }
+            >
+              Apply multiplier
+            </Button>
+          </div>
+        </Dialog>
+      )}
+    </div>
   );
 }
 

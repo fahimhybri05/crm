@@ -1,7 +1,12 @@
 'use client';
 
 import { api, type ResponseOf } from '@crm/contracts';
-import { COMMISSION_STATUSES, type BusinessPolicy, type OrderType } from '@crm/domain';
+import {
+  COMMISSION_STATUSES,
+  NOTIFICATION_KINDS,
+  type BusinessPolicy,
+  type OrderType,
+} from '@crm/domain';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
@@ -10,10 +15,11 @@ import { COMMISSION_LABELS } from '@/components/line-status';
 import { Page, Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Empty, ErrorNotice, Loading, Tag } from '@/components/ui/feedback';
-import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
+import { CheckField, SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { useAction, useApi } from '@/lib/api';
 import { formatDate, formatTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
+import { NOTIFICATION_LABELS } from './notification-settings';
 import { ORDER_TYPE_OPTIONS } from './order-board-tools';
 
 type Version = ResponseOf<typeof api.policies.list>['items'][number];
@@ -149,13 +155,13 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
               onChange={(event) => change({ [name]: event.target.value })}
             />
           ))}
-          <DaysField
+          <WholeNumberField
             label="Commission is missing after (days from install)"
             value={config.missingAfterDays}
             disabled={!canEdit}
             onChange={(missingAfterDays) => change({ missingAfterDays })}
           />
-          <DaysField
+          <WholeNumberField
             label="Warn when not installed after (days from sale)"
             value={config.stalledInstallAfterDays}
             disabled={!canEdit}
@@ -185,7 +191,7 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
       >
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {ORDER_TYPE_OPTIONS.map(([type, label]) => (
-            <DaysField
+            <WholeNumberField
               key={type}
               label={`${label} (days after sale)`}
               min={0}
@@ -196,6 +202,102 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
               }
             />
           ))}
+        </div>
+      </Panel>
+      <Panel
+        title="Leads and emails"
+        description="A lead with the phone or email of a lead from the last days set here is flagged as a possible duplicate. The install-tomorrow email goes out once a day, from the hour set here (business time). Each user can still switch any email on or off under Your account."
+      >
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <WholeNumberField
+            label="Duplicate window (days)"
+            min={0}
+            value={config.leads.duplicateWindowDays}
+            disabled={!canEdit}
+            onChange={(days) => change({ leads: { duplicateWindowDays: days } })}
+          />
+          <SelectField
+            label="Install-tomorrow email from"
+            value={String(config.notifications.installDigestHour)}
+            disabled={!canEdit}
+            options={HOURS}
+            onChange={(event) =>
+              change({
+                notifications: {
+                  ...config.notifications,
+                  installDigestHour: Number(event.target.value),
+                },
+              })
+            }
+          />
+        </div>
+        <fieldset className="mt-5 grid gap-3">
+          <legend className="mb-2 text-sm font-semibold">
+            Emails on for users who have not chosen
+          </legend>
+          {NOTIFICATION_KINDS.map((kind) => (
+            <CheckField
+              key={kind}
+              label={NOTIFICATION_LABELS[kind].label}
+              checked={config.notifications.emailDefaults[kind]}
+              disabled={!canEdit}
+              onChange={(event) =>
+                change({
+                  notifications: {
+                    ...config.notifications,
+                    emailDefaults: {
+                      ...config.notifications.emailDefaults,
+                      [kind]: event.target.checked,
+                    },
+                  },
+                })
+              }
+            />
+          ))}
+        </fieldset>
+      </Panel>
+      <Panel
+        title="Order status page"
+        description="How much guessing the website's order status page allows. Every try counts, including refused ones; a try that finds an order is not a failure. Past a limit, lookups for that account number, or from that address, are refused until the failures of the window have passed. Someone typing a customer's number with wrong postal codes locks that customer out too, so keep the account limit low but not tiny."
+      >
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <WholeNumberField
+            label="Failed tries per account number"
+            max={100}
+            value={config.statusLookup.failuresPerAccount}
+            disabled={!canEdit}
+            onChange={(value) =>
+              change({ statusLookup: { ...config.statusLookup, failuresPerAccount: value } })
+            }
+          />
+          <WholeNumberField
+            label="Failed tries per address"
+            max={1000}
+            value={config.statusLookup.failuresPerClient}
+            disabled={!canEdit}
+            onChange={(value) =>
+              change({ statusLookup: { ...config.statusLookup, failuresPerClient: value } })
+            }
+          />
+          <WholeNumberField
+            label="Window (minutes)"
+            min={5}
+            max={1440}
+            value={config.statusLookup.windowMinutes}
+            disabled={!canEdit}
+            onChange={(value) =>
+              change({ statusLookup: { ...config.statusLookup, windowMinutes: value } })
+            }
+          />
+          <WholeNumberField
+            label="Orders shown at most"
+            max={20}
+            value={config.statusLookup.maxOrders}
+            disabled={!canEdit}
+            onChange={(value) =>
+              change({ statusLookup: { ...config.statusLookup, maxOrders: value } })
+            }
+          />
         </div>
       </Panel>
       <CommissionRules
@@ -337,20 +439,126 @@ function CommissionRules({
             </div>
           )}
         </fieldset>
+        <SuggestionRules
+          rules={value.multiplierSuggestions}
+          canEdit={canEdit}
+          onChange={(multiplierSuggestions) => onChange({ ...value, multiplierSuggestions })}
+        />
       </div>
     </Panel>
   );
 }
 
-function DaysField({
+type SuggestionRule = CommissionPolicy['multiplierSuggestions'][number];
+const MAX_SUGGESTION_RULES = 20;
+
+/**
+ * Bonus multipliers to suggest when the team reaches an install count (spec §7.4). They only
+ * show a banner on the Commission month page; the Super Admin still confirms each one there.
+ */
+function SuggestionRules({
+  rules,
+  canEdit,
+  onChange,
+}: {
+  rules: readonly SuggestionRule[];
+  canEdit: boolean;
+  onChange: (rules: SuggestionRule[]) => void;
+}) {
+  const sources = useApi(api.reference.sources, {}, { staleTime: 5 * 60_000 });
+  const sourceOptions = useMemo<Option[]>(
+    () => (sources.data?.items ?? []).map((source) => [source.code, source.name] as const),
+    [sources.data],
+  );
+  const set = (index: number, change: Partial<SuggestionRule>) =>
+    onChange(rules.map((rule, at) => (at === index ? { ...rule, ...change } : rule)));
+  return (
+    <fieldset className="grid gap-3">
+      <legend className="mb-1 text-sm font-medium">Suggested bonus multipliers</legend>
+      <p className="text-sm text-muted">
+        When the month&apos;s install count reaches a number below, the Commission month page
+        suggests the multiplier for every agent who earns a payout. Nothing is applied until someone
+        confirms it there. Per source, only the highest number reached is suggested.
+      </p>
+      {rules.length === 0 && <p className="text-sm text-muted">No suggestions are set.</p>}
+      {rules.map((rule, index) => (
+        <div
+          key={index}
+          className="grid items-end gap-3 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]"
+        >
+          <TextField
+            label="From installs"
+            type="number"
+            min={1}
+            required
+            disabled={!canEdit}
+            value={Number.isNaN(rule.fromInstalls) ? '' : rule.fromInstalls}
+            onChange={(event) => set(index, { fromInstalls: event.target.valueAsNumber })}
+          />
+          <TextField
+            label="Multiply pay by"
+            type="number"
+            step="0.0001"
+            min="0.0001"
+            max="10"
+            required
+            disabled={!canEdit}
+            value={Number.isNaN(rule.basisPoints) ? '' : rule.basisPoints / 10_000}
+            onChange={(event) =>
+              set(index, { basisPoints: Math.round(event.target.valueAsNumber * 10_000) })
+            }
+          />
+          <SelectField
+            label="Source"
+            options={sourceOptions}
+            empty="Every source"
+            disabled={!canEdit}
+            value={rule.sourceCode ?? ''}
+            onChange={(event) => set(index, { sourceCode: event.target.value || null })}
+          />
+          {canEdit && (
+            <Button
+              aria-label={`Remove the suggestion from ${rule.fromInstalls} installs`}
+              onClick={() => onChange(rules.filter((_, at) => at !== index))}
+            >
+              Remove
+            </Button>
+          )}
+        </div>
+      ))}
+      {canEdit && (
+        <div>
+          <Button
+            disabled={rules.length >= MAX_SUGGESTION_RULES}
+            onClick={() =>
+              onChange([...rules, { fromInstalls: 250, basisPoints: 15_000, sourceCode: null }])
+            }
+          >
+            Add a suggestion
+          </Button>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+/** 0 to 23 as "12 a.m." … "11 p.m.". */
+const HOURS: [string, string][] = Array.from({ length: 24 }, (_, hour) => [
+  String(hour),
+  `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? 'a.m.' : 'p.m.'}`,
+]);
+
+function WholeNumberField({
   label,
   min = 1,
+  max = 365,
   value,
   disabled,
   onChange,
 }: {
   label: string;
   min?: number;
+  max?: number;
   value: number;
   disabled: boolean;
   onChange: (value: number) => void;
@@ -360,7 +568,7 @@ function DaysField({
       label={label}
       type="number"
       min={min}
-      max={365}
+      max={max}
       required
       disabled={disabled}
       value={Number.isNaN(value) ? '' : value}

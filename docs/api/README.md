@@ -65,6 +65,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `request_in_progress` | 409 | A request with this Idempotency-Key is still running. Retry shortly. |
 | `commission_month_closed` | 409 | The commission month is closed. Changes go to the current open month. |
 | `commission_month_open` | 409 | Close the commission month first. |
+| `suggestion_changed` | 409 | The suggestion changed since it was shown, for example the install count or the rules. Reload it. |
 | `commission_month_paid` | 409 | An agent payout of this month is marked paid. Unmark it before reopening the month. |
 | `agreement_not_ready` | 409 | The uploaded agreement is not in a state that allows this action. |
 | `batch_full` | 409 | The upload batch holds as many files as allowed. Start a new batch. |
@@ -101,6 +102,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/auth/change-password` | [Change your own password](auth.md#change-your-own-password) | partial |
 | GET | `/auth/session` | [Read the current session](auth.md#read-the-current-session) | partial |
 | POST | `/auth/sign-out` | [Sign out](auth.md#sign-out) | partial |
+| GET | `/auth/notifications` | [Your email notifications](auth.md#your-email-notifications) | full |
+| PUT | `/auth/notifications` | [Switch your email notifications on or off](auth.md#switch-your-email-notifications-on-or-off) | full |
 
 ### [Users and roles](users.md)
 
@@ -201,6 +204,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/public/site` | [Website settings and the plans to show](website.md#website-settings-and-the-plans-to-show) | public |
 | GET | `/public/form-token` | [A signed token for the lead form](website.md#a-signed-token-for-the-lead-form) | public |
 | POST | `/public/leads` | [Send the website lead form](website.md#send-the-website-lead-form) | public |
+| POST | `/public/order-status` | [Look up an order by account number and postal code](website.md#look-up-an-order-by-account-number-and-postal-code) | public |
+| POST | `/public/agent-applications` | [Send the "Become an agent" form](website.md#send-the-become-an-agent-form) | public |
 | GET | `/cms-pages` | [List the website pages](website.md#list-the-website-pages) | `cms.manage` |
 | GET | `/cms-pages/:id` | [Read a website page](website.md#read-a-website-page) | `cms.manage` |
 | POST | `/cms-pages` | [Add a website page](website.md#add-a-website-page) | `cms.manage` |
@@ -209,6 +214,16 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/cms-pages/:id/revisions/:version` | [Read one saved revision of a page](website.md#read-one-saved-revision-of-a-page) | `cms.manage` |
 | POST | `/cms-pages/starter` | [Add the starter pages that do not exist yet](website.md#add-the-starter-pages-that-do-not-exist-yet) | `cms.manage` |
 | GET | `/public/pages/:slug` | [A published website page](website.md#a-published-website-page) | public |
+
+### [applicants](applicants.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/applicants` | [List agent applications, newest first](applicants.md#list-agent-applications-newest-first) | `applicants.view` |
+| GET | `/applicants/assignees` | [Users an application can be assigned to](applicants.md#users-an-application-can-be-assigned-to) | `applicants.view` |
+| GET | `/applicants/:id` | [Read an application with its notes](applicants.md#read-an-application-with-its-notes) | `applicants.view` |
+| PATCH | `/applicants/:id` | [Change the status, the assignee or the linked agent](applicants.md#change-the-status-the-assignee-or-the-linked-agent) | `applicants.manage` |
+| POST | `/applicants/:id/notes` | [Add a note to an application](applicants.md#add-a-note-to-an-application) | `applicants.manage` |
 
 ### [outbox](outbox.md)
 
@@ -236,6 +251,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | PUT | `/imports/:id/mapping` | [Set which column holds which field, then check again](imports.md#set-which-column-holds-which-field-then-check-again) | `imports.upload` |
 | POST | `/imports/:id/commit` | [Save the rows as orders](imports.md#save-the-rows-as-orders) | `imports.run` |
 | POST | `/imports/:id/rollback` | [Undo a committed import](imports.md#undo-a-committed-import) | `imports.run` |
+| GET | `/imports/:id/report` | [Read the dry-run report and, once committed, check the counts](imports.md#read-the-dry-run-report-and-once-committed-check-the-counts) | `imports.upload` |
+| POST | `/imports/:id/placeholder-agents` | [Add inactive agents for agent names the file has but the CRM does not](imports.md#add-inactive-agents-for-agent-names-the-file-has-but-the-crm-does-not) | `reference.manage` |
 
 ### [Agreements](agreements.md)
 
@@ -300,6 +317,19 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | PATCH | `/commission/payouts/:id` | [Unmark a payout](commission-engine.md#unmark-a-payout) | `commission.pay` |
 | GET | `/commission/reports/dealer` | [Dealer P&L by month: dealer commission, agent payouts, kept and tier](commission-engine.md#dealer-pl-by-month-dealer-commission-agent-payouts-kept-and-tier) | `commission.view_dealer` |
 | GET | `/commission/reports/agents.csv` | [Monthly agent commission report as CSV](commission-engine.md#monthly-agent-commission-report-as-csv) | `payouts.view` |
+| GET | `/commission/months/:month/multiplier-suggestions` | [Bonus multipliers suggested by the team install count](commission-engine.md#bonus-multipliers-suggested-by-the-team-install-count) | `commission.rates` |
+| POST | `/commission/months/:month/multiplier-suggestions` | [Confirm a suggested multiplier for the agents shown](commission-engine.md#confirm-a-suggested-multiplier-for-the-agents-shown) | `commission.rates` |
+
+### [ad-spend](ad-spend.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/ad-spend` | [Ad spend per source and month](ad-spend.md#ad-spend-per-source-and-month) | `ad_spend.view` |
+| POST | `/ad-spend` | [Record what was spent on ads for a source in a month](ad-spend.md#record-what-was-spent-on-ads-for-a-source-in-a-month) | `ad_spend.manage` |
+| PATCH | `/ad-spend/:id` | [Change or remove an ad spend amount](ad-spend.md#change-or-remove-an-ad-spend-amount) | `ad_spend.manage` |
+| POST | `/ad-spend/import` | [Read ad spend from a CSV file, then apply it](ad-spend.md#read-ad-spend-from-a-csv-file-then-apply-it) | `ad_spend.manage` |
+| GET | `/reports/ad-performance` | [Ad spend against sales and installs, per source and month](ad-spend.md#ad-spend-against-sales-and-installs-per-source-and-month) | `ad_spend.view` |
+| GET | `/reports/ad-performance.csv` | [The ad performance report as CSV](ad-spend.md#the-ad-performance-report-as-csv) | `ad_spend.view` |
 
 ### [Business policies](policies.md)
 

@@ -211,13 +211,19 @@ These answers are provisional. Each is stored as versioned policy and can be cha
 
 **Blocking M4**
 
-4. Please supply a sample commission statement.
+4. Please supply a sample commission statement. **Still open on 2026-12-22, and now blocking the Inspire reconciliation of spec §8 (M7).** Decided so far, to build when a sample arrives:
+   - Column mapping per sender, remembered, so a changed layout needs no code.
+   - Matching by account or order number, then phone, then by hand.
+   - A $0 line sets its pay status from two keyword lists in Business rules: cancelled (such as "cancel", "cxl") and clawback (such as "disconnect", "chargeback"), case ignored. A $0 line that matches neither is listed as "$0, no reason" for review, never as paid or missing.
+   - A negative line is a clawback. An order installed in the month and absent from the file is missing; $0 lines are listed separately in the Missing Sales report.
+   - Matching only previews. The Super Admin applies the changes in one step; each is an audited commission event tagged with the import, and re-running an import changes nothing already applied.
+   - Gaps to close with the sample: the column names and whether the header row moves; how a business line shows (short name, phone only); whether one order can have several lines; the memo wording for cancels and clawbacks; the amount format (sign, currency, thousands separators); and which month a line belongs to.
 5. How much commission is due per product? Is there a deadline for disputing a missing payment?
 
 **Before go-live**
 
 6. Where are the orders sold since November 1?
-7. How long must customer data be kept after a cancellation?
+7. How long must customer data be kept after a cancellation? The answer also sets the retention of agent applications and of the order status page's lookup log (`status_lookups`, added in 0.21.0). That log holds keyed hashes of the account number and the visitor's IP address; only the last hour is ever read, but the table is append-only, so purging it needs a migration that swaps its append-only trigger for one allowing only that purge (planned with M8c).
 8. What does `Ref` mean? All Sales call and Referral rows say Yes; Facebook rows are split 42 Yes, 74 No.
 
 ## 7. Main risks

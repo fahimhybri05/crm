@@ -20,6 +20,8 @@ Version: 0.17.1.
 4. [How a page is rendered](#4-how-a-page-is-rendered)
 5. [Blocks](#5-blocks)
 6. [The lead form](#6-the-lead-form)
+   - [6a. The order status page](#6a-the-order-status-page)
+   - [6b. The agent application page](#6b-the-agent-application-page)
 7. [API: public endpoints](#7-api-public-endpoints)
 8. [API: CRM endpoints (signed in)](#8-api-crm-endpoints-signed-in)
 9. [Caching and refresh](#9-caching-and-refresh)
@@ -109,6 +111,8 @@ All routes are served by `website/` on port 3001.
 | `/home` | `src/app/[slug]/page.tsx` | Redirect | 308 permanent redirect to `/`, so the front page has one address |
 | `/sitemap.xml` | `src/app/sitemap.ts` | Dynamic | Every published page, `/` with priority 1, others 0.7, `lastmod` from the page's last save |
 | `/robots.txt` | `src/app/robots.ts` | Static | Allows everything except `/api/`; points to the sitemap |
+| `/order-status` | `src/app/order-status/page.tsx` | Dynamic | "Check your order": a customer enters their account number and the postal code of the service address and sees each order's stage and install date (section 6a). 404 while the page is switched off. Not indexed by search engines, not in the sitemap |
+| `/become-an-agent` | `src/app/become-an-agent/page.tsx` | Dynamic | "Become an agent": the application form (section 6b). 404 while the page is switched off. In the sitemap with priority 0.5 when on |
 | `POST /api/revalidate` | `src/app/api/revalidate/route.ts` | Route handler | Cache refresh hook for the CRM's worker (section 9). 401 without the right secret |
 | any other path | `src/app/not-found.tsx` | — | "This page is not here", with a link home |
 | render error | `src/app/error.tsx`, `global-error.tsx` | — | An error page with a retry button; the CRM being down lands here |
@@ -117,6 +121,11 @@ Page addresses (slugs) are lowercase letters, digits and single hyphens, at most
 (`PAGE_SLUG_PATTERN` in `packages/contracts/src/cms.ts`). `pagePath(slug)` turns a slug into its
 path: `home` becomes `/`, anything else `/<slug>`. Both the website and the admin use that
 function, so links always agree.
+
+The website serves `order-status` and `become-an-agent` itself, and keeps `api`, `sitemap` and
+`robots`. A CMS page cannot take one of those slugs (`RESERVED_PAGE_SLUGS`, refused with
+`validation_failed` on `slug`), because the website's own route would hide it. When either page is
+switched on, the footer's Pages list links to it.
 
 ### Starter pages
 
@@ -316,7 +325,9 @@ After a refused send the form fetches a new token and resets Turnstile.
 
 ### The form token
 
-- Fetched once when the form appears, and again after a refused send.
+- Fetched once when the form appears, and kept for every send from that form, retries included.
+  Never fetch a new one after a send: a token younger than `LEAD_MIN_FILL_SECONDS` makes the
+  send count as a bot, which is answered as if it worked and then dropped.
 - Fetched again before sending when the one held is older than 23 hours (the API refuses tokens
   older than 24 hours).
 - Format: `<13-digit issue time in ms>.<32 hex characters>`, an HMAC-SHA256 of the issue time with
@@ -331,6 +342,83 @@ Turnstile is on only when both are set: the site key in Website settings and `TU
 on the API. Otherwise `GET /public/site` returns `turnstileSiteKey: null` and the widget does not
 load. The script (`challenges.cloudflare.com/turnstile/v0/api.js`) loads only on the contact step.
 The widget is removed and its token cleared when the form leaves that step.
+
+## 6a. The order status page
+
+Switched on in the admin under Website, Settings, "Order status page" (`statusLookup.enabled`,
+off by default), with an optional intro line (`statusLookup.intro`).
+
+The customer types the account number from their bill (`099-1234-5678`, `09912345678` or a
+9-digit number) and the postal code of the service address. The browser checks the shape of both,
+then sends them with the form token, the honeypot and the Turnstile answer to
+`POST /public/order-status`.
+
+What the answer shows, for at most 5 orders, newest sale first:
+
+| Stage in the CRM | Shown as | Install date shown |
+| --- | --- | --- |
+| Draft | Not shown at all | — |
+| Booked | Order received | No |
+| Scheduled | Installation booked | Yes |
+| Installed | Installed | Yes |
+| Cancelled | Cancelled | No |
+| Disconnected | Service ended | Yes |
+
+Nothing else leaves the CRM: no name, address, products, agent, order number or money. Both the
+account number and the postal code must match the same order; a mismatch answers "not found",
+exactly as an unknown number does, so the page never says which of the two was wrong.
+
+Guessing is limited three ways:
+
+1. The per-IP rate limit of the endpoint (10 a minute).
+2. Failed lookups for one account number, from any address, within the window: past the limit,
+   that number is refused.
+3. Failed lookups from one address within the window: past the limit, that address is refused.
+   An IPv6 address counts by its /64, because one host usually holds the whole block.
+
+The limits are Business rules, `statusLookup` (admin: Business rules, "Order status page"):
+`failuresPerAccount` (5 to start), `failuresPerClient` (20), `windowMinutes` (60) and `maxOrders`
+(5, the most orders one answer shows). A locked lookup answers `429 rate_limited`, and the page
+asks the customer to wait and try again, or call.
+
+How tries are counted: every try writes a row to `status_lookups` before anything is counted, and
+a try that finds an order writes a second row marking it found. Failures are tries minus finds
+within the window, the try being decided included. Because each try is written first, tries sent
+at the same moment see each other and cannot all slip under the limit. A refused try counts too,
+so a lock lasts until the window has passed since the last tries.
+
+Trade-off to know: someone who types a customer's account number with wrong postal codes locks
+that number for everyone, the real customer included, until the window passes. A found answer
+cannot bypass the lock, because that would tell a guesser which postal code is right.
+
+Form tokens can be reused for 24 hours, so without Turnstile these limits are the only check on
+guessing. The per-address limit needs the real client address: run the API behind the reverse
+proxy on the same machine with `TRUST_PROXY=true` (see `docs/DEPLOYMENT.md`). Without it, or
+behind a proxy or CDN on another machine, every visitor shares one address, and one visitor's
+failures lock the page for all.
+
+The account number and the IP address are stored only as keyed hashes (HMAC-SHA256 with
+`APP_SECRET`), never as written, so the log can count tries without holding either. The table is
+append-only and grows by one or two rows per lookup. Only the last window of rows is ever read;
+removing older ones comes with the PII retention work (M8c), which must replace the table's
+append-only trigger with one that allows that purge only.
+
+## 6b. The agent application page
+
+Switched on under Website, Settings, "Become an agent" (`recruitment.enabled`, off by default).
+The settings also hold the intro text above the form (`recruitment.intro`), the consent sentence
+the applicant ticks (`recruitment.consentText`) and the message shown after sending
+(`recruitment.successMessage`).
+
+The form asks for a name, phone, email, and optionally the city, sales experience and a message.
+It carries the same spam protection as the lead form: the form token, the `website` honeypot and
+Turnstile when a site key is set. A bot that fills the honeypot is answered as if the application
+was received, and nothing is saved.
+
+`POST /public/agent-applications` validates the phone (E.164, Canada by default) and email,
+stores the application with the consent text as shown and the time it was given, and writes the
+audit entry `applicant.received`. It answers `202` with the success message. No email is sent for
+a new application yet; applicants show in the admin's Applicants inbox.
 
 ## 7. API: public endpoints
 
@@ -458,6 +546,40 @@ curl -s -X POST http://127.0.0.1:4000/api/v1/public/leads \
 
 Use synthetic names and numbers only when testing.
 
+### `POST /public/order-status`
+
+Rate limit: 10 a minute per IP. Answers `404 not_found` while the page is switched off.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `accountNumber` | string | As on the bill; spaces and hyphens are ignored |
+| `postalCode` | string | Canadian postal code, any spacing or case |
+| `formToken` | string | From `GET /public/form-token` |
+| `website` | string or null | The honeypot; must stay empty |
+| `turnstileToken` | string or null | Required when Turnstile is on |
+
+Answer `200`: `{ "found": true, "orders": [{ "stage": "Installation booked", "installDate": "2026-12-28" }] }`,
+or `{ "found": false, "orders": [] }`. `installDate` is a business date or null. Errors:
+`validation_failed`, `captcha_failed`, `not_found`, `rate_limited` (also after too many failed
+lookups, section 6a).
+
+### `POST /public/agent-applications`
+
+Rate limit: 5 a minute per IP. Answers `404 not_found` while the page is switched off.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Required |
+| `phone` | string | Required; must parse as a phone number |
+| `email` | string | Required |
+| `city`, `experience`, `message` | string or null | Optional |
+| `consent` | `true` | Required |
+| `sourcePage` | string or null | The page address the form was sent from |
+| `formToken`, `website`, `turnstileToken` | | As for the lead form |
+
+Answer `202`: `{ "message": "<the success message from the settings>" }`. Errors:
+`validation_failed`, `captcha_failed`, `not_found`, `rate_limited`.
+
 ### Errors
 
 All errors are RFC 9457 problem+json with a stable `code`:
@@ -540,6 +662,23 @@ from the new-order screen (`/orders/new?lead=<id>`); the order and lead link bot
 deleting that order reopens the lead.
 
 The full reference, with every field and error code, is in `docs/api/leads.md`.
+
+### Applicants (`applicants.view`, `applicants.manage`)
+
+| Method and path | Permission | What it does |
+| --- | --- | --- |
+| `GET /applicants` | `applicants.view` | Newest first, cursor-paginated. Filters: `status`, `open` (true: new, reviewing, interview), `assignee` (`me`, `none` or a user id), `q` (name, phone or email) |
+| `GET /applicants/assignees` | `applicants.view` | Users who may handle applicants (their role has `applicants.manage`) |
+| `GET /applicants/:id` | `applicants.view` | One application with its latest 200 notes, consent and linked agent |
+| `PATCH /applicants/:id` | `applicants.manage` | Status, assignee, or the agent created for the applicant (`If-Match`). An agent can be linked only once the status is `accepted`, and to one application only |
+| `POST /applicants/:id/notes` | `applicants.manage` | Add a note (append-only) |
+
+Statuses: `new`, `reviewing`, `interview`, `accepted`, `declined`. Any status may follow any
+other, on purpose: the inbox is a working list, not a workflow with rules. Moving an application
+away from `accepted` must also unlink its agent (`agentId: null`); the admin does that for you. Super Admin and Admin have both
+permissions; Auditor can view. Applications are never deleted (soft delete only, enforced by a
+database trigger), and every change is audited (`applicant.updated`, `applicant.note_added`). The
+agent itself is created on the Agents and sources page as usual, then linked here.
 
 ### Outbox (`users.manage`)
 
@@ -833,5 +972,5 @@ tests, fixtures or logs.
 | Changes take up to a minute to show | The refresh settings are not set, or the worker is stopped. Check the outbox list for `website.changed` messages |
 | Outbox shows `website.changed` failed | The worker cannot reach `WEBSITE_REVALIDATE_URL`, or the secret differs between the API and the website. Both read the same `.env` |
 | The API does not start: "Set both WEBSITE_REVALIDATE_URL and WEBSITE_REVALIDATE_SECRET, or neither" | Only one of the two is set |
-| No new-lead email | `SMTP_HOST` is not set (the message is `skipped`), or the SMTP login failed (`failed`, with the reason, in the outbox list) |
+| No new-lead email | `SMTP_HOST` is not set (the message is `skipped`), the SMTP login failed (`failed`, with the reason, in the outbox list), or the owner switched "New lead from the website" off under Your account, Email notifications, and no new-lead email list is set |
 | "Too many tries from your connection" | More than 5 sends a minute from one address. Behind Nginx, check `TRUST_PROXY=true`, or every visitor shares Nginx's address |

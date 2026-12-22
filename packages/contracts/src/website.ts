@@ -110,6 +110,27 @@ export const siteSettings = z.object({
   turnstileSiteKey: optionalText(100).describe(
     'Cloudflare Turnstile site key. The form uses Turnstile only when the server also has TURNSTILE_SECRET',
   ),
+  statusLookup: z
+    .object({
+      enabled: z
+        .boolean()
+        .default(false)
+        .describe('Shows the order status page, where customers look up an order'),
+      intro: optionalText(1000).describe('A line above the form'),
+    })
+    .prefault({}),
+  recruitment: z
+    .object({
+      enabled: z.boolean().default(false).describe('Shows the "Become an agent" page and its form'),
+      intro: optionalText(4000).describe('Text above the form: what the work is and who it suits'),
+      consentText: text(2000).default(
+        'I agree to be contacted by phone, text or email about selling as an agent. I can withdraw this consent at any time.',
+      ),
+      successMessage: text(500).default(
+        'Thank you for applying. We will contact you within a few business days.',
+      ),
+    })
+    .prefault({}),
 });
 export type SiteSettings = z.output<typeof siteSettings>;
 export const DEFAULT_SITE_SETTINGS: SiteSettings = siteSettings.parse({});

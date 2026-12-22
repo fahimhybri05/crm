@@ -7,6 +7,12 @@ export const toIsoDate = (date: Date): IsoDate => date.toISOString().slice(0, 10
 export const businessToday = (timeZone: string, now = new Date()): IsoDate =>
   new Intl.DateTimeFormat('en-CA', { timeZone, dateStyle: 'short' }).format(now);
 
+/** The hour of the day, 0 to 23, in the business time zone. */
+export const businessHour = (timeZone: string, now = new Date()): number =>
+  Number(
+    new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' }).format(now),
+  ) % 24;
+
 export const addDays = (date: IsoDate, days: number): IsoDate =>
   toIsoDate(new Date(toDate(date).getTime() + days * 86_400_000));
 
@@ -56,4 +62,13 @@ export function businessDayStart(date: IsoDate, timeZone: string): Date {
   // A second pass corrects the guess when a daylight-saving change falls in between.
   const guess = midnight - zoneOffsetMs(new Date(midnight), timeZone);
   return new Date(midnight - zoneOffsetMs(new Date(guess), timeZone));
+}
+
+/** Cents as "1234.56" for CSV files, by whole-number division so no float rounding creeps in. */
+export function formatCents(cents: number | bigint | null): string {
+  if (cents === null) return '';
+  const value = BigInt(cents);
+  const sign = value < 0n ? '-' : '';
+  const abs = value < 0n ? -value : value;
+  return `${sign}${abs / 100n}.${(abs % 100n).toString().padStart(2, '0')}`;
 }

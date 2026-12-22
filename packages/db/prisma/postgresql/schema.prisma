@@ -228,8 +228,39 @@ model User {
   assignedOrders Order[]     @relation("AssignedEmployee")
   assignedLeads  Lead[]      @relation("LeadAssignee")
   leadNotes      LeadNote[]
+  assignedApplications AgentApplication[] @relation("ApplicantAssignee")
+  applicationNotes     AgentApplicationNote[]
+  notificationPreferences NotificationPreference[]
 
   @@map("users")
+}
+
+/// The emails a user can receive. Each kind is on unless the user switched it off.
+enum NotificationKind {
+  install_digest
+  status_changed
+  payout_paid
+  lead_assigned
+  lead_created
+
+  @@map("notification_kind")
+}
+
+/// A user's choice for one kind of email. No row: the kind's default (on).
+model NotificationPreference {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  userId      String           @map("user_id") @db.Uuid
+  user        User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  kind        NotificationKind
+  email       Boolean
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  createdById String           @map("created_by") @db.Uuid
+  version     Int              @default(1)
+
+  @@unique([userId, kind])
+  @@map("notification_preferences")
 }
 
 /// A user's own access settings. A null value keeps what the user's roles give.
@@ -325,6 +356,7 @@ model Agent {
   ledger          AgentLedgerEntry[]
   user            User?
   uploadBatches   UploadBatch[]
+  application     AgentApplication?
   createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt       DateTime?          @map("deleted_at") @db.Timestamptz(3)
@@ -445,6 +477,7 @@ model LeadSource {
   orders          Order[]
   rateEntries     RateCardEntry[]
   multipliers     AgentMultiplier[]
+  adSpend         AdSpend[]
   commissionLines CommissionLine[]
   uploadBatches   UploadBatch[]
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -805,6 +838,31 @@ model AgentMultiplier {
   @@map("agent_multipliers")
 }
 
+/// What the dealer spent on ads for one lead source in one month (spec §10.2). Changes are
+/// audited; a removed amount is soft deleted.
+model AdSpend {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  sourceId    String     @map("source_id") @db.Uuid
+  source      LeadSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  /// First day of the month.
+  month       DateTime   @db.Date
+  amountCents BigInt     @map("amount_cents")
+  currency    String     @default("CAD") @db.Char(3)
+  note        String?    @db.Text
+  /// "<source id>|<yyyy-mm>" while live, null once removed: one live amount per source and
+  /// month on both databases.
+  liveKey     String?    @unique @map("live_key") @db.VarChar(50)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt   DateTime?  @map("deleted_at") @db.Timestamptz(3)
+  createdById String     @map("created_by") @db.Uuid
+  version     Int        @default(1)
+
+  @@index([sourceId])
+  @@index([month])
+  @@map("ad_spend")
+}
+
 /// A commission month: open until the Super Admin closes it (spec §7.6).
 model CommissionPeriod {
   id          String                 @id @default(uuid(7)) @db.Uuid
@@ -983,6 +1041,8 @@ model Import {
   status        ImportStatus @default(uploaded)
   mapping       Json         @default("{}")
   checkpointRow Int          @default(0) @map("checkpoint_row")
+  /// First day of the month the file belongs to; a blank sale date takes it (spec §14.1).
+  saleMonth     DateTime?    @map("sale_month") @db.Date
   committedAt   DateTime?    @map("committed_at") @db.Timestamptz(3)
   rowCount      Int          @default(0) @map("row_count")
   stats         Json?
@@ -1173,6 +1233,83 @@ model LeadNote {
   @@index([leadId, createdAt])
   @@index([createdById])
   @@map("lead_notes")
+}
+
+enum ApplicantStatus {
+  new
+  reviewing
+  interview
+  accepted
+  declined
+
+  @@map("applicant_status")
+}
+
+/// Someone who applied on the website to sell as an agent (spec §15, Phase 3).
+model AgentApplication {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  name           String          @db.VarChar(191)
+  /// E.164.
+  phone          String          @db.VarChar(20)
+  /// Lowercased.
+  email          String          @db.VarChar(254)
+  city           String?         @db.VarChar(191)
+  experience     String?         @db.Text
+  message        String?         @db.Text
+  /// Lowercased name, email and phone digits, for search.
+  searchText     String          @map("search_text") @db.Text
+  sourcePage     String?         @map("source_page") @db.Text
+  /// The consent text the person agreed to, as shown to them, and when (CASL).
+  consentText    String          @map("consent_text") @db.Text
+  consentAt      DateTime        @map("consent_at") @db.Timestamptz(3)
+  status         ApplicantStatus @default(new)
+  assignedUserId String?         @map("assigned_user_id") @db.Uuid
+  assignedUser   User?           @relation("ApplicantAssignee", fields: [assignedUserId], references: [id], onDelete: Restrict)
+  /// The agent created for an accepted applicant.
+  agentId        String?         @unique @map("agent_id") @db.Uuid
+  agent          Agent?          @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  notes          AgentApplicationNote[]
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt      DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  createdById    String          @map("created_by") @db.Uuid
+  version        Int             @default(1)
+
+  @@index([status, createdAt])
+  @@index([assignedUserId])
+  @@map("agent_applications")
+}
+
+model AgentApplicationNote {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  applicationId String           @map("application_id") @db.Uuid
+  application   AgentApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  body          String           @db.Text
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById   String           @map("created_by") @db.Uuid
+  createdBy     User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, createdAt])
+  @@index([createdById])
+  @@map("agent_application_notes")
+}
+
+/// One customer status lookup. Holds keyed hashes only, never what was typed (spec §15, Phase 3).
+model StatusLookup {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// HMAC of the account number, so failures per account can be counted without storing it.
+  accountHash String   @map("account_hash") @db.Char(64)
+  /// HMAC of the client address.
+  clientHash  String   @map("client_hash") @db.Char(64)
+  /// False: one attempt, written before the search so parallel tries count against each other.
+  /// True: written beside its attempt when the search found an order.
+  found       Boolean
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById String   @map("created_by") @db.Uuid
+
+  @@index([accountHash, createdAt])
+  @@index([clientHash, createdAt])
+  @@map("status_lookups")
 }
 
 enum PlanCategory {

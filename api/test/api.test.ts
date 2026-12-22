@@ -1,10 +1,11 @@
 import { api, allEndpoints, toHttpRequest, type ResponseOf } from '@crm/contracts';
 import { Prisma } from '@crm/db';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
 import { issueFormToken } from '../src/website/form-token.js';
 import { CommissionEngine, StaleContext } from '../src/commission/engine.js';
+import { Notifier } from '../src/notifications/notifier.js';
 import {
   APP_SECRET,
   PASSWORD,
@@ -1963,6 +1964,16 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       const ownAgent = await world.as('agent', { agentId: engineAgentId });
       const own = await ownAgent.ok(api.commission.payouts, { params: { month } });
       expect(own.items.map((item) => item.agent.id)).toEqual([engineAgentId]);
+      // Who gets the payout email is worked out when it is sent: the login made since gets it.
+      const ownEmail = (await ownAgent.ok(api.auth.me)).user.email;
+      await world.runJobs();
+      expect(
+        world.mail.filter((email) => email.to.includes(ownEmail)).map((email) => email.subject),
+      ).toContainEqual(expect.stringMatching(/^Your payout for .+ was paid$/));
+      expect(
+        world.mail.find((email) => email.to.includes(ownEmail) && /payout/.test(email.subject))
+          ?.text,
+      ).toContain('$10.00');
 
       const reopen = { params: { month }, body: { reason: 'Correction' } };
       expect((await owner.fails(api.commission.reopenMonth, reopen)).code).toBe(
@@ -2246,6 +2257,239 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     it('refuses files that are not CSV', async () => {
       const reply = await owner.upload(Buffer.from([0xff, 0xfe, 0x00]));
       expect(reply.status).toBe(422);
+    });
+
+    describe('monthly exports', () => {
+      const NOTION_HEADER =
+        'Name,Status,Products,Property,Account Number,Install Date,Agent,Source,Notes';
+      const notionRow = (change: Record<string, string> = {}) =>
+        Object.values({
+          name: 'Nora Notion',
+          status: 'Installed',
+          products: '1.5Gig',
+          payout: 'PAID',
+          account: nextAccount(),
+          install: '"September 8, 2026"',
+          agent: 'SADMAN',
+          source: 'Facebook',
+          notes: '',
+          ...change,
+        }).join(',');
+      const uploadMonth = async (month: string | null, ...rows: string[]) => {
+        files += 1;
+        const reply = await owner.sendFile(
+          month ? `/imports?saleMonth=${month}` : '/imports',
+          [NOTION_HEADER, ...rows].join('\n'),
+          `notion-${files}.csv`,
+          'text/csv',
+        );
+        expect(reply.status, JSON.stringify(reply.body)).toBe(202);
+        await world.runJobs();
+        return owner.ok(api.imports.get, {
+          params: { id: (reply.body as { id: string }).id },
+        });
+      };
+      const reportOf = (id: string) => owner.ok(api.imports.report, { params: { id } });
+
+      it('uses the month of the file as the sale date and checks the counts', async () => {
+        const item = await uploadMonth(
+          '2026-09',
+          notionRow(),
+          notionRow({ name: 'Cal Cancelled', status: 'Cancelled', install: '', payout: 'MISSING' }),
+        );
+        expect(item).toMatchObject({ status: 'previewed', saleMonth: '2026-09' });
+        expect(item.missingColumns).toEqual([]);
+        expect((await rowsOf(item.id))[0]?.issues.map((issue) => issue.code)).toContain(
+          'SALE_DATE_FROM_MONTH',
+        );
+
+        const before = await reportOf(item.id);
+        expect(before).toMatchObject({ checked: true, committed: false, matches: null });
+        expect(before.statuses).toEqual([
+          { month: '2026-09', status: 'cancelled', source: 1, imported: null, matches: null },
+          { month: '2026-09', status: 'installed', source: 1, imported: null, matches: null },
+        ]);
+        expect(before.payouts.map(({ status, source }) => [status, source])).toEqual([
+          ['paid', 1],
+          ['void', 1],
+        ]);
+
+        await commit(item.id);
+        const saved = await orderOf(item.id);
+        expect(saved.saleDate).toBe('2026-09-01');
+        const after = await reportOf(item.id);
+        expect(after).toMatchObject({ committed: true, matches: true });
+        expect(after.statuses.every((count) => count.imported === count.source)).toBe(true);
+
+        // Later changes to the orders do not change what the import saved.
+        await world.app.prisma.order.update({
+          where: { id: saved.id },
+          data: { commissionStatus: 'missing', deletedAt: new Date() },
+        });
+        expect((await reportOf(item.id)).matches).toBe(true);
+      });
+
+      it('matches a blank or unknown pay status saved as not due', async () => {
+        const item = await uploadMonth(
+          '2026-09',
+          notionRow({ payout: '' }),
+          notionRow({ name: 'Una Unknown', payout: 'SOMEDAY' }),
+        );
+        const before = await reportOf(item.id);
+        expect(before.payouts.map(({ status, source }) => [status, source])).toEqual([
+          ['not_due', 2],
+        ]);
+        expect(before.unresolved).toEqual([
+          { field: 'payout', value: 'SOMEDAY', rows: 1, placeholderCode: null },
+        ]);
+        await commit(item.id);
+        expect((await reportOf(item.id)).matches).toBe(true);
+      });
+
+      it('asks for the month when the file has no sale date column', async () => {
+        const item = await uploadMonth(null, notionRow());
+        expect(item).toMatchObject({ status: 'parsed', saleMonth: null });
+        expect(item.missingColumns).toEqual(['saleDate']);
+        const report = await reportOf(item.id);
+        expect(report).toMatchObject({ checked: false, statuses: [], matches: null });
+
+        await owner.ok(api.imports.setMapping, {
+          params: { id: item.id },
+          body: { mapping: item.mapping, saleMonth: '2026-10' },
+        });
+        await world.runJobs();
+        const mapped = await owner.ok(api.imports.get, { params: { id: item.id } });
+        expect(mapped).toMatchObject({ status: 'previewed', saleMonth: '2026-10' });
+
+        const removed = await owner.fails(api.imports.setMapping, {
+          params: { id: item.id },
+          body: { mapping: item.mapping, saleMonth: null },
+        });
+        expect(removed.code).toBe('validation_failed');
+      });
+
+      it('refuses a month that is not YYYY-MM', async () => {
+        const reply = await owner.sendFile(
+          '/imports?saleMonth=2026-13',
+          [NOTION_HEADER, notionRow()].join('\n'),
+          'bad-month.csv',
+          'text/csv',
+        );
+        expect(reply.status).toBe(400);
+      });
+
+      it('reports unresolved values, duplicates and differences', async () => {
+        const shared = nextAccount();
+        const item = await uploadMonth(
+          '2026-09',
+          notionRow({ account: shared }),
+          notionRow({ account: shared, name: 'Dee Duplicate' }),
+          notionRow({ agent: 'Newbie H.', source: 'Billboard' }),
+        );
+        const report = await reportOf(item.id);
+        expect(report).toMatchObject({ rowCount: 3, errors: 1, duplicateRows: 2 });
+        expect(report.unresolved).toEqual([
+          { field: 'agent', value: 'Newbie H.', rows: 1, placeholderCode: 'NEWBIE_H' },
+          { field: 'source', value: 'Billboard', rows: 1, placeholderCode: null },
+        ]);
+
+        await commit(item.id);
+        const after = await reportOf(item.id);
+        expect(after.matches).toBe(false);
+        expect(after.statuses).toEqual([
+          { month: '2026-09', status: 'installed', source: 3, imported: 2, matches: false },
+        ]);
+      });
+
+      it('adds inactive placeholder agents only on request, then checks again', async () => {
+        const item = await uploadMonth(
+          '2026-09',
+          notionRow({ agent: 'Ghost Rep' }),
+          notionRow({ agent: 'GHOSTLY' }),
+        );
+        expect(item.counts.errors).toBe(2);
+        const names = { names: ['ghost rep'] };
+        const denied = await dataEntry.fails(api.imports.createPlaceholderAgents, {
+          params: { id: item.id },
+          body: names,
+        });
+        expect(denied.status).toBe(403);
+        const stranger = await owner.fails(api.imports.createPlaceholderAgents, {
+          params: { id: item.id },
+          body: { names: ['SADMAN'] },
+        });
+        expect(stranger.code).toBe('invalid_reference');
+
+        await owner.ok(api.imports.createPlaceholderAgents, {
+          params: { id: item.id },
+          body: { names: ['ghost rep', 'GHOSTLY'] },
+        });
+        await world.runJobs();
+        const checked = await owner.ok(api.imports.get, { params: { id: item.id } });
+        expect(checked.counts).toMatchObject({ errors: 0, create: 2 });
+
+        const agents = await world.app.prisma.agent.findMany({
+          where: { code: { in: ['GHOST_REP', 'GHOSTLY'] } },
+          include: { aliases: true },
+          orderBy: { code: 'asc' },
+        });
+        expect(
+          agents.map(({ code, active, displayName, earnsPayout }) => ({
+            code,
+            active,
+            displayName,
+            earnsPayout,
+          })),
+        ).toEqual([
+          { code: 'GHOSTLY', active: false, displayName: 'GHOSTLY', earnsPayout: false },
+          { code: 'GHOST_REP', active: false, displayName: 'Ghost Rep', earnsPayout: false },
+        ]);
+        expect(agents[1]?.aliases.map((alias) => alias.alias)).toEqual(['ghost rep']);
+        expect(agents[0]?.aliases).toEqual([]);
+        const logged = await world.app.prisma.auditLog.count({
+          where: { action: 'agent.placeholder_created', entityId: { in: agents.map((a) => a.id) } },
+        });
+        expect(logged).toBe(2);
+
+        const again = await owner.fails(api.imports.createPlaceholderAgents, {
+          params: { id: item.id },
+          body: names,
+        });
+        expect(again.code).toBe('invalid_reference');
+      });
+
+      it('refuses a placeholder whose code is taken', async () => {
+        const other = await uploadMonth('2026-09', notionRow({ agent: 'Sadman!' }));
+        const clash = await owner.fails(api.imports.createPlaceholderAgents, {
+          params: { id: other.id },
+          body: { names: ['Sadman!'] },
+        });
+        expect(clash.code).toBe('already_exists');
+      });
+
+      it('refuses names that would share a code, and an import being saved', async () => {
+        const item = await uploadMonth(
+          '2026-09',
+          notionRow({ agent: 'Twin A' }),
+          notionRow({ agent: 'TWIN-A' }),
+        );
+        const twins = await owner.fails(api.imports.createPlaceholderAgents, {
+          params: { id: item.id },
+          body: { names: ['Twin A', 'TWIN-A'] },
+        });
+        expect(twins.code).toBe('validation_failed');
+        expect(await world.app.prisma.agent.count({ where: { code: 'TWIN_A' } })).toBe(0);
+
+        await world.app.prisma.import.update({
+          where: { id: item.id },
+          data: { checkpointRow: 1 },
+        });
+        const started = await owner.fails(api.imports.createPlaceholderAgents, {
+          params: { id: item.id },
+          body: { names: ['Twin A'] },
+        });
+        expect(started.code).toBe('import_not_ready');
+      });
     });
   });
 
@@ -2578,7 +2822,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       return owner.ok(api.leads.get, { params: { id: lead.id } });
     };
 
-    it('takes the website form and emails nobody without a mail server', async () => {
+    it('takes the website form and emails the owners without contact details', async () => {
       const form = leadForm();
       const reply = await website().ok(api.publicSite.submitLead, { body: form });
       expect(reply.message).toMatch(/Thank you/);
@@ -2605,8 +2849,10 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       const sent = await world.app.prisma.outboxMessage.findUniqueOrThrow({
         where: { id: message.id },
       });
-      expect(sent).toMatchObject({ status: 'skipped', attempts: 1 });
-      expect(sent.lastError).toMatch(/SMTP_HOST/);
+      expect(sent).toMatchObject({ status: 'sent', attempts: 1 });
+      const email = world.mail.find((item) => item.text.includes(`/leads/${lead.id}`));
+      expect(email?.subject).toBe('New lead in the CRM');
+      expect(email?.text).not.toMatch(/Sam|Tester|V6B|555/);
     });
 
     it('answers bots like people and saves nothing', async () => {
@@ -3029,6 +3275,11 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         body: { slug: `promo-${provider}`, title: 'T'.repeat(192), blocks: [] },
       });
       expect(longTitle.issues?.[0]?.path).toBe('title');
+      // The website serves the order status page itself; a CMS page there would never show.
+      const reserved = await owner.fails(api.cmsPages.create, {
+        body: { slug: 'order-status', title: 'Order status', blocks: [] },
+      });
+      expect(reserved.issues?.[0]?.path).toBe('slug');
       const moved = await owner.fails(
         api.cmsPages.save,
         { params: { id: home.id }, body: { ...published, slug: `start-${provider}` } },
@@ -3114,6 +3365,748 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { body: { ...saved.settings, turnstileSiteKey: null } },
         { version: saved.version },
       );
+    });
+  });
+
+  describe('order status page and agent applications', () => {
+    const website = () => {
+      const client = world.client();
+      client.origin = WEBSITE_ORIGIN;
+      return client;
+    };
+    const spam = () => ({ formToken: issueFormToken(APP_SECRET, new Date(Date.now() - 15_000)) });
+    const turnOn = async (change: { statusLookup?: boolean; recruitment?: boolean }) => {
+      const current = await owner.ok(api.siteSettings.get);
+      const base = current.settings;
+      await owner.ok(
+        api.siteSettings.save,
+        {
+          body: {
+            ...base,
+            statusLookup: { ...base.statusLookup, enabled: change.statusLookup ?? false },
+            recruitment: { ...base.recruitment, enabled: change.recruitment ?? false },
+          },
+        },
+        { version: current.version },
+      );
+    };
+    // Each test looks up from its own address, so one test's failures never lock another.
+    let clientNumber = 0;
+    let client = '198.51.100.0';
+    beforeEach(() => {
+      clientNumber += 1;
+      client = `198.51.100.${clientNumber}`;
+    });
+    const lookup = (accountNumber: string, postalCode = 'T2T 2T2', ip = client) => {
+      const request = toHttpRequest(api.publicServices.lookupStatus, {
+        body: { accountNumber, postalCode, ...spam() },
+      });
+      return website().raw({ ...request, headers: { ...request.headers, 'x-forwarded-for': ip } });
+    };
+    const application = (change: object = {}) => ({
+      name: 'Riley Recruit',
+      phone: '403 555 0199',
+      email: 'Riley@Example.test',
+      city: 'Calgary',
+      experience: 'Two years of door-to-door sales',
+      consent: true as const,
+      sourcePage: 'https://www.example.com/become-an-agent',
+      ...spam(),
+      ...change,
+    });
+
+    it('stays off until the website settings turn each form on', async () => {
+      await turnOn({});
+      const off = await website().fails(api.publicServices.lookupStatus, {
+        body: { accountNumber: nextAccount(), postalCode: 'T2T 2T2', ...spam() },
+      });
+      expect(off.code).toBe('not_found');
+      const closed = await website().fails(api.publicServices.apply, { body: application() });
+      expect(closed.code).toBe('not_found');
+      const site = await world.client().ok(api.publicSite.site);
+      expect(site.settings.statusLookup.enabled).toBe(false);
+    });
+
+    it('shows the stage of an order without any personal detail', async () => {
+      await turnOn({ statusLookup: true });
+      const account = nextAccount();
+      const { id } = await createOrder({ accountNumber: account });
+      const draft = nextAccount();
+      await createOrder({ accountNumber: draft, status: 'draft' });
+
+      const booked = await lookup(account.replace(/-/g, ' '), 't2t2t2');
+      expect(booked.status).toBe(200);
+      expect(booked.body).toEqual({
+        found: true,
+        orders: [{ stage: 'Order received', installDate: null }],
+      });
+
+      await move(id, 'scheduled', { installDate: today });
+      const scheduled = await lookup(account);
+      expect(scheduled.body).toEqual({
+        found: true,
+        orders: [{ stage: 'Installation booked', installDate: today }],
+      });
+      expect((await lookup(account, 'V6B 1A1')).body).toEqual({ found: false, orders: [] });
+      expect((await lookup(draft)).body).toEqual({ found: false, orders: [] });
+      expect((await lookup('not a number')).body).toEqual({ found: false, orders: [] });
+
+      const logged = await world.app.prisma.statusLookup.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      });
+      expect(JSON.stringify(logged)).not.toContain(account);
+      expect(JSON.stringify(logged)).not.toContain(account.replace(/-/g, ''));
+    });
+
+    it('answers bots as not found and logs nothing', async () => {
+      await turnOn({ statusLookup: true });
+      const before = await world.app.prisma.statusLookup.count();
+      const reply = await website().ok(api.publicServices.lookupStatus, {
+        body: { accountNumber: nextAccount(), postalCode: 'T2T 2T2', ...spam(), website: 'x' },
+      });
+      expect(reply).toEqual({ found: false, orders: [] });
+      expect(await world.app.prisma.statusLookup.count()).toBe(before);
+    });
+
+    it('refuses an account after five wrong postal codes in an hour', async () => {
+      await turnOn({ statusLookup: true });
+      const account = nextAccount();
+      await createOrder({ accountNumber: account });
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await lookup(account, 'V6B 1A1')).body).toMatchObject({ found: false });
+      }
+      const locked = await lookup(account);
+      expect(locked.status).toBe(429);
+      expect((locked.body as { code: string }).code).toBe('rate_limited');
+      // Other accounts from the same address are still answered.
+      const other = nextAccount();
+      await createOrder({ accountNumber: other });
+      expect((await lookup(other)).body).toMatchObject({ found: true });
+      // The lock holds from any address, so guessing cannot move to another one.
+      expect((await lookup(account, 'T2T 2T2', '203.0.113.200')).status).toBe(429);
+    });
+
+    it('counts tries sent at the same moment against each other', async () => {
+      await turnOn({ statusLookup: true });
+      const account = nextAccount();
+      const replies = await Promise.all(
+        Array.from({ length: 12 }, (_, index) =>
+          lookup(account, 'V6B 1A1', `203.0.113.${index + 1}`),
+        ),
+      );
+      const answered = replies.filter((reply) => reply.status === 200).length;
+      expect(answered).toBeLessThanOrEqual(5);
+      expect(replies.every((reply) => reply.status === 200 || reply.status === 429)).toBe(true);
+      expect((await lookup(account, 'V6B 1A1')).status).toBe(429);
+    });
+
+    it('refuses an address after twenty failed lookups, whatever the account', async () => {
+      await turnOn({ statusLookup: true });
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        expect((await lookup(nextAccount(), 'V6B 1A1')).status).toBe(200);
+      }
+      const account = nextAccount();
+      await createOrder({ accountNumber: account });
+      expect((await lookup(account)).status).toBe(429);
+      expect((await lookup(account, 'T2T 2T2', '203.0.113.250')).body).toMatchObject({
+        found: true,
+      });
+    });
+
+    it('takes the limits from the business rules', async () => {
+      await turnOn({ statusLookup: true });
+      const { items } = await owner.ok(api.policies.list);
+      const current = items.find((item) => item.effectiveFrom <= today) ?? items[0];
+      if (!current) throw new Error('No policy');
+      const publish = (statusLookup: typeof current.config.statusLookup, reason: string) =>
+        owner.ok(api.policies.create, {
+          body: { effectiveFrom: today, reason, config: { ...current.config, statusLookup } },
+        });
+      await publish({ ...current.config.statusLookup, failuresPerAccount: 1 }, 'Stricter lookups');
+      try {
+        const account = nextAccount();
+        await createOrder({ accountNumber: account });
+        expect((await lookup(account, 'V6B 1A1')).status).toBe(200);
+        expect((await lookup(account)).status).toBe(429);
+      } finally {
+        await publish(current.config.statusLookup, 'Usual lookups');
+      }
+    });
+
+    it('takes agent applications into the inbox', async () => {
+      await turnOn({ recruitment: true });
+      const reply = await website().ok(api.publicServices.apply, { body: application() });
+      expect(reply.message).toMatch(/Thank you for applying/);
+      await website().ok(api.publicServices.apply, {
+        body: application({ name: 'Bot Applicant', website: 'http://spam' }),
+      });
+
+      const { items } = await owner.ok(api.applicants.list, { query: { limit: 50, q: 'riley' } });
+      expect(items).toHaveLength(1);
+      const id = items[0]?.id ?? '';
+      const detail = await owner.ok(api.applicants.get, { params: { id } });
+      expect(detail).toMatchObject({
+        name: 'Riley Recruit',
+        phone: '+14035550199',
+        email: 'riley@example.test',
+        status: 'new',
+        consentText: expect.stringContaining('selling as an agent'),
+      });
+      const bots = await owner.ok(api.applicants.list, {
+        query: { limit: 50, q: 'bot applicant' },
+      });
+      expect(bots.items).toHaveLength(0);
+      const received = await world.app.prisma.auditLog.count({
+        where: { action: 'applicant.received', entityId: id },
+      });
+      expect(received).toBe(1);
+
+      const invalidPhone = await website().fails(api.publicServices.apply, {
+        body: application({ phone: '12' }),
+      });
+      expect(invalidPhone.code).toBe('validation_failed');
+    });
+
+    it('moves an application on, links its agent and keeps notes', async () => {
+      await turnOn({ recruitment: true });
+      await website().ok(api.publicServices.apply, {
+        body: application({ name: 'Morgan Applicant', email: 'morgan@example.test' }),
+      });
+      const listed = await owner.ok(api.applicants.list, {
+        query: { limit: 50, q: 'morgan', open: 'true' },
+      });
+      let item = await owner.ok(api.applicants.get, { params: { id: listed.items[0]?.id ?? '' } });
+
+      expect((await dataEntry.fails(api.applicants.list, { query: { limit: 10 } })).code).toBe(
+        'forbidden',
+      );
+      await auditor.ok(api.applicants.get, { params: { id: item.id } });
+      const readOnly = await auditor.fails(
+        api.applicants.update,
+        { params: { id: item.id }, body: { status: 'reviewing' } },
+        { version: item.version },
+      );
+      expect(readOnly.code).toBe('forbidden');
+
+      const early = await owner.fails(
+        api.applicants.update,
+        { params: { id: item.id }, body: { agentId } },
+        { version: item.version },
+      );
+      expect(early.code).toBe('invalid_reference');
+      const auditorUser = await world.app.prisma.user.findFirstOrThrow({
+        where: { roles: { some: { role: { code: 'auditor' } } } },
+      });
+      const notAllowed = await owner.fails(
+        api.applicants.update,
+        { params: { id: item.id }, body: { assignedUserId: auditorUser.id } },
+        { version: item.version },
+      );
+      expect(notAllowed.code).toBe('invalid_reference');
+
+      const agent = await owner.ok(api.reference.createAgent, {
+        body: { code: `APPLICANT_${provider.toUpperCase()}`, displayName: 'Morgan Applicant' },
+      });
+      item = await owner.ok(
+        api.applicants.update,
+        { params: { id: item.id }, body: { status: 'accepted', agentId: agent.id } },
+        { version: item.version },
+      );
+      expect(item).toMatchObject({ status: 'accepted', agent: { id: agent.id } });
+      const stale = await owner.fails(
+        api.applicants.update,
+        { params: { id: item.id }, body: { status: 'declined' } },
+        { version: item.version - 1 },
+      );
+      expect(stale.code).toBe('version_conflict');
+
+      await website().ok(api.publicServices.apply, {
+        body: application({ name: 'Second Applicant', email: 'second@example.test' }),
+      });
+      const second = (await owner.ok(api.applicants.list, { query: { limit: 50, q: 'second' } }))
+        .items[0];
+      const taken = await owner.fails(
+        api.applicants.update,
+        { params: { id: second?.id ?? '' }, body: { status: 'accepted', agentId: agent.id } },
+        { version: second?.version ?? 1 },
+      );
+      expect(taken.code).toBe('already_exists');
+
+      const unknown = await owner.fails(api.applicants.addNote, {
+        params: { id: '01900000-0000-7000-8000-000000000000' },
+        body: { body: 'Nobody' },
+      });
+      expect(unknown.code).toBe('not_found');
+      const blank = await owner.fails(api.applicants.addNote, {
+        params: { id: item.id },
+        body: { body: '   ' },
+      });
+      expect(blank.code).toBe('validation_failed');
+      const unversioned = await owner.raw(
+        toHttpRequest(api.applicants.update, {
+          params: { id: item.id },
+          body: { status: 'declined' },
+        }),
+      );
+      expect((unversioned.body as { code: string }).code).toBe('if_match_required');
+
+      const noted = await owner.ok(api.applicants.addNote, {
+        params: { id: item.id },
+        body: { body: 'Called, starts Monday' },
+      });
+      expect(noted.notes.map((note) => note.body)).toEqual(['Called, starts Monday']);
+      const closed = await owner.ok(api.applicants.list, {
+        query: { limit: 50, q: 'morgan', open: 'false' },
+      });
+      expect(closed.items.map((entry) => entry.id)).toEqual([item.id]);
+      const changed = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'applicant.updated', entityId: item.id },
+      });
+      expect(JSON.stringify(changed.diff)).toContain('accepted');
+    });
+  });
+
+  describe('ad spend', () => {
+    const suffix = provider === 'mysql' ? 'M' : 'P';
+    const month = today.slice(0, 7);
+    const range = { from: month, to: month };
+    let adSourceId: string;
+    let adSourceName: string;
+
+    beforeAll(async () => {
+      const source = await owner.ok(api.reference.createSource, {
+        body: { code: `ADS_${suffix}`, name: `Ads Test ${suffix}` },
+      });
+      adSourceId = source.id;
+      adSourceName = source.name;
+    });
+
+    it('records one amount per source and month, and audits changes', async () => {
+      const created = await owner.ok(api.adSpend.create, {
+        body: { sourceId: adSourceId, month, amountCents: 100000, note: 'Lead ads' },
+      });
+      expect(created).toMatchObject({ amountCents: 100000, month, currency: 'CAD' });
+      const again = await owner.fails(api.adSpend.create, {
+        body: { sourceId: adSourceId, month, amountCents: 5 },
+      });
+      expect(again.code).toBe('already_exists');
+      const unknown = await owner.fails(api.adSpend.create, {
+        body: { sourceId: missingId, month, amountCents: 5 },
+      });
+      expect(unknown.code).toBe('invalid_reference');
+      const negative = await owner.fails(api.adSpend.create, {
+        body: { sourceId: adSourceId, month, amountCents: -1 },
+      });
+      expect(negative.code).toBe('validation_failed');
+      expect((await dataEntry.fails(api.adSpend.list, { query: range })).code).toBe('forbidden');
+      expect(
+        (
+          await auditor.fails(api.adSpend.create, {
+            body: { sourceId: adSourceId, month, amountCents: 1 },
+          })
+        ).code,
+      ).toBe('forbidden');
+      expect((await auditor.ok(api.adSpend.list, { query: range })).items).toContainEqual(
+        expect.objectContaining({ id: created.id }),
+      );
+
+      const change = { params: { id: created.id }, body: { amountCents: 150000 } };
+      const changed = await finance.ok(api.adSpend.update, change, { version: created.version });
+      expect(changed.amountCents).toBe(150000);
+      expect(
+        (await owner.fails(api.adSpend.update, change, { version: created.version })).code,
+      ).toBe('version_conflict');
+      const entry = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'ad_spend.changed', entityId: created.id },
+      });
+      expect(entry.diff).toEqual({ amountCents: { from: 100000, to: 150000 } });
+      const empty = await owner.fails(
+        api.adSpend.update,
+        { params: { id: created.id }, body: {} },
+        { version: changed.version },
+      );
+      expect(empty.code).toBe('validation_failed');
+      await expect(world.app.prisma.adSpend.deleteMany({})).rejects.toThrow(/ad_spend/);
+    });
+
+    it('takes a removed amount out of the list and lets the month be entered again', async () => {
+      const old = '2026-01';
+      const first = await owner.ok(api.adSpend.create, {
+        body: { sourceId: adSourceId, month: old, amountCents: 700 },
+      });
+      await owner.ok(
+        api.adSpend.update,
+        { params: { id: first.id }, body: { removed: true } },
+        { version: first.version },
+      );
+      const listed = await owner.ok(api.adSpend.list, { query: { from: old, to: old } });
+      expect(listed.items.map((item) => item.id)).not.toContain(first.id);
+      const again = await owner.ok(api.adSpend.create, {
+        body: { sourceId: adSourceId, month: old, amountCents: 900 },
+      });
+      expect(again.id).not.toBe(first.id);
+      expect(
+        await world.app.prisma.auditLog.count({
+          where: { action: 'ad_spend.removed', entityId: first.id },
+        }),
+      ).toBe(1);
+    });
+
+    it('previews a file, refuses it while a row has a problem, and applies it once', async () => {
+      const next = addDays(`${month}-28`, 7).slice(0, 7);
+      const csv = [
+        'Reporting month,Channel,Amount spent',
+        `${month},ADS_${suffix},"1,500.00"`,
+        `${next},${adSourceName.toLowerCase()},$250.5`,
+        `${next},Nowhere,10`,
+        `${next},ADS_${suffix},20`,
+      ].join('\n');
+      const preview = await owner.ok(api.adSpend.importCsv, { body: { csv, apply: false } });
+      expect(preview).toMatchObject({ applied: false, created: 0, updated: 0 });
+      expect(preview.rows).toMatchObject([
+        { line: 2, action: 'same', amountCents: 150000 },
+        { line: 3, action: 'create', amountCents: 25050, month: next },
+        { line: 4, action: null, problem: expect.stringMatching(/No lead source/) },
+        { line: 5, action: null, problem: expect.stringMatching(/line 3/) },
+      ]);
+      const refused = await owner.fails(api.adSpend.importCsv, { body: { csv, apply: true } });
+      expect(refused.code).toBe('invalid_file');
+      const missing = await owner.fails(api.adSpend.importCsv, {
+        body: { csv: 'month,amount\n2026-11,5', apply: false },
+      });
+      expect(missing.detail).toMatch(/source/);
+
+      const good = csv.split('\n').slice(0, 3).join('\n');
+      const applied = await owner.ok(api.adSpend.importCsv, { body: { csv: good, apply: true } });
+      expect(applied).toMatchObject({ applied: true, created: 1, updated: 0 });
+      const repeat = await owner.ok(api.adSpend.importCsv, { body: { csv: good, apply: true } });
+      expect(repeat).toMatchObject({ applied: true, created: 0, updated: 0 });
+      const listed = await owner.ok(api.adSpend.list, { query: { from: month, to: next } });
+      expect(
+        listed.items
+          .filter((item) => item.source.id === adSourceId)
+          .map((item) => item.amountCents),
+      ).toEqual([25050, 150000]);
+
+      // A changed amount in a later file updates the stored one, and is audited.
+      const changedFile = ['month,source,amount', `${next},ADS_${suffix},300`].join('\n');
+      const changed = await owner.ok(api.adSpend.importCsv, {
+        body: { csv: changedFile, apply: true },
+      });
+      expect(changed).toMatchObject({ applied: true, created: 0, updated: 1 });
+      expect(changed.rows[0]).toMatchObject({
+        action: 'update',
+        previousCents: 25050,
+        amountCents: 30000,
+      });
+      const later = listed.items.find(
+        (item) => item.month === next && item.source.id === adSourceId,
+      );
+      const entry = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'ad_spend.changed', entityId: later?.id ?? '' },
+      });
+      expect(entry.diff).toEqual({ amountCents: { from: 25050, to: 30000 }, imported: true });
+    });
+
+    it('divides spend by the sales and installs of the same month', async () => {
+      const sold = await createOrder({ sourceId: adSourceId });
+      await createOrder({ sourceId: adSourceId });
+      await install({ sourceId: adSourceId });
+      await move(sold.id, 'scheduled', { installDate: addDays(today, 2) });
+      const report = await owner.ok(api.adSpend.performance, { query: range });
+      const row = report.rows.find((item) => item.source.id === adSourceId);
+      expect(row).toMatchObject({
+        month,
+        spendCents: 150000,
+        sales: 3,
+        installs: 1,
+        costPerSaleCents: 50000,
+        costPerInstallCents: 150000,
+      });
+      expect(report.total.spendCents).toBeGreaterThanOrEqual(150000);
+
+      // Spend is the whole company's: someone who sees only some orders gets no report.
+      const agentLogin = await world.as('agent', { agentId });
+      expect((await agentLogin.fails(api.adSpend.performance, { query: range })).code).toBe(
+        'forbidden',
+      );
+      const narrowed = await world.as('admin', { access: { orderScope: 'assigned' } });
+      expect((await narrowed.fails(api.adSpend.performance, { query: range })).code).toBe(
+        'forbidden',
+      );
+      const csv = await owner.raw(toHttpRequest(api.adSpend.performanceCsv, { query: range }));
+      expect(csv.status).toBe(200);
+      expect(csv.body).toContain(`${month},${adSourceName},1500.00,3,1,500.00,1500.00`);
+      // A source name a spreadsheet would run as a formula is written as text.
+      const formula = await owner.ok(api.reference.createSource, {
+        body: { code: `FORMULA_${suffix}`, name: `=SUM(1) ${suffix}` },
+      });
+      await owner.ok(api.adSpend.create, {
+        body: { sourceId: formula.id, month, amountCents: 100 },
+      });
+      const escaped = await owner.raw(toHttpRequest(api.adSpend.performanceCsv, { query: range }));
+      expect(escaped.body).toContain(`'=SUM(1) ${suffix}`);
+      expect(
+        await world.app.prisma.auditLog.count({ where: { action: 'ad_spend.report_exported' } }),
+      ).toBeGreaterThan(0);
+    });
+
+    it('suggests a multiplier when the team reaches a rule, and applies it only when confirmed', async () => {
+      const { items } = await owner.ok(api.policies.list);
+      const current = items.find((item) => item.effectiveFrom <= today) ?? items[0];
+      if (!current) throw new Error('No policy');
+      await owner.ok(api.policies.create, {
+        body: {
+          effectiveFrom: today,
+          reason: 'Suggest a bonus at one install',
+          config: {
+            ...current.config,
+            commission: {
+              ...current.config.commission,
+              multiplierSuggestions: [
+                { fromInstalls: 1, basisPoints: 15000, sourceCode: `ADS_${suffix}` },
+                { fromInstalls: 1, basisPoints: 20000, sourceCode: 'NO_SUCH_SOURCE' },
+              ],
+            },
+          },
+        },
+      });
+      const bonusAgent = await owner.ok(api.reference.createAgent, {
+        body: { code: `BONUS${suffix}`, displayName: `Bonus ${suffix}` },
+      });
+      const shown = await owner.ok(api.multiplierSuggestions.list, { params: { month } });
+      expect(shown.installCount).toBeGreaterThan(0);
+      expect(shown.unknownSources).toEqual(['NO_SUCH_SOURCE']);
+      const offer = shown.items.find((item) => item.source?.id === adSourceId);
+      expect(offer).toMatchObject({ fromInstalls: 1, basisPoints: 15000 });
+      expect(offer?.agents.map((agent) => agent.id)).toContain(bonusAgent.id);
+      expect(
+        await world.app.prisma.agentMultiplier.count({ where: { agentId: bonusAgent.id } }),
+      ).toBe(0);
+
+      const body = {
+        fromInstalls: 1,
+        basisPoints: 15000,
+        sourceId: adSourceId,
+        agentIds: [bonusAgent.id],
+      };
+      const stale = await owner.fails(api.multiplierSuggestions.apply, {
+        params: { month },
+        body: { ...body, basisPoints: 30000 },
+      });
+      expect(stale.code).toBe('suggestion_changed');
+      expect(
+        (await finance.fails(api.multiplierSuggestions.apply, { params: { month }, body })).code,
+      ).toBe('forbidden');
+      expect(await owner.ok(api.multiplierSuggestions.apply, { params: { month }, body })).toEqual({
+        created: 1,
+      });
+      // Sent again, for example after a lost answer: nothing more is made.
+      expect(await owner.ok(api.multiplierSuggestions.apply, { params: { month }, body })).toEqual({
+        created: 0,
+      });
+      const made = await world.app.prisma.agentMultiplier.findMany({
+        where: { agentId: bonusAgent.id, deletedAt: null },
+      });
+      expect(made).toHaveLength(1);
+      const entry = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'commission.multiplier_created', entityId: made[0]?.id ?? '' },
+      });
+      expect(entry.diff).toMatchObject({ suggestedAt: 1, policyVersion: expect.any(Number) });
+      const multipliers = await owner.ok(api.commission.multipliers, { query: { month } });
+      expect(multipliers.items).toContainEqual(
+        expect.objectContaining({ basisPoints: 15000, note: 'Suggested at 1 team installs' }),
+      );
+    });
+  });
+
+  describe('notifications', () => {
+    const suffix = provider === 'mysql' ? 'M' : 'P';
+    const emailOf = async (client: Client) => (await client.ok(api.auth.me)).user.email;
+    const mailTo = (address: string) => world.mail.filter((email) => email.to.includes(address));
+    const newAgent = async (code: string) =>
+      (
+        await owner.ok(api.reference.createAgent, {
+          body: { code: `${code}${suffix}`, displayName: `Notify ${code}` },
+        })
+      ).id;
+
+    it('offers each user the emails that can reach them and keeps their choices', async () => {
+      const agentLogin = await world.as('agent', { agentId: await newAgent('NOTEA') });
+      const offered = await agentLogin.ok(api.notifications.get);
+      expect(offered.emailConfigured).toBe(true);
+      expect(offered.items).toEqual([
+        { kind: 'install_digest', email: true },
+        { kind: 'status_changed', email: true },
+        { kind: 'payout_paid', email: true },
+      ]);
+      const saved = await agentLogin.ok(api.notifications.save, {
+        body: { items: [{ kind: 'status_changed', email: false }] },
+      });
+      expect(saved.items).toContainEqual({ kind: 'status_changed', email: false });
+      const refused = await agentLogin.fails(api.notifications.save, {
+        body: { items: [{ kind: 'lead_created', email: false }] },
+      });
+      expect(refused.issues?.[0]?.path).toBe('items.0.kind');
+      const me = await agentLogin.ok(api.auth.me);
+      const entry = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'notifications.changed', entityId: me.user.id },
+      });
+      expect(entry.diff).toEqual({ status_changed: { from: true, to: false } });
+
+      const kinds = (await owner.ok(api.notifications.get)).items.map((item) => item.kind);
+      expect(kinds).toContain('lead_created');
+      // Someone who sees every order is told of status changes only as an assigned employee.
+      expect(kinds).not.toContain('status_changed');
+    });
+
+    it("emails an order's agent when someone else changes its status", async () => {
+      const notifiedAgent = await newAgent('NOTEB');
+      const agentLogin = await world.as('agent', { agentId: notifiedAgent });
+      const address = await emailOf(agentLogin);
+      const { id } = await createOrder({ agentId: notifiedAgent });
+      await move(id, 'scheduled', { installDate: addDays(today, 2) });
+      await world.runJobs();
+      const [email, ...more] = mailTo(address);
+      expect(more).toEqual([]);
+      expect(email?.subject).toMatch(/^Order status changed to /);
+      expect(email?.text).toContain(`/orders/${id}`);
+      // No customer details: only what happened and a link.
+      expect(email?.text).not.toMatch(/Jane|Example|604|Main St|T2T/);
+
+      await agentLogin.ok(api.notifications.save, {
+        body: { items: [{ kind: 'status_changed', email: false }] },
+      });
+      await move(id, 'cancelled', { reason: 'Customer changed their mind' });
+      await world.runJobs();
+      expect(mailTo(address)).toHaveLength(1);
+    });
+
+    it('sends the install-tomorrow digest to those who can see the orders', async () => {
+      const busyAgent = await newAgent('NOTEC');
+      const idleAgent = await newAgent('NOTED');
+      const [busy, idle] = await Promise.all([
+        world.as('agent', { agentId: busyAgent }),
+        world.as('agent', { agentId: idleAgent }),
+      ]);
+      const [busyAddress, idleAddress] = await Promise.all([emailOf(busy), emailOf(idle)]);
+      const { id } = await createOrder({ agentId: busyAgent });
+      await move(id, 'scheduled', { installDate: addDays(today, 1) });
+      await world.app.nest.get(Notifier).queueInstallDigests();
+      await world.runJobs();
+      const digest = mailTo(busyAddress).find((email) => /tomorrow/.test(email.subject));
+      expect(digest?.subject).toMatch(/^1 install tomorrow, /);
+      expect(digest?.text).toContain(`Agent NOTEC${suffix}`);
+      expect(digest?.text).toContain('/installs?range=tomorrow');
+      expect(digest?.text).not.toMatch(/Jane|Example|604|Main St/);
+      expect(mailTo(idleAddress).filter((email) => /tomorrow/.test(email.subject))).toEqual([]);
+    });
+
+    it('emails the assigned employee one copy each, and nobody for a bulk change', async () => {
+      const salesAgent = await newAgent('NOTEE');
+      const agentLogin = await world.as('agent', { agentId: salesAgent });
+      const agentAddress = await emailOf(agentLogin);
+      const employee = await world.createUser('employee', { access: { orderScope: 'assigned' } });
+      const outsider = await world.createUser('employee', { access: { orderScope: 'assigned' } });
+      const { id } = await createOrder({ agentId: salesAgent, assignedEmployeeId: employee.id });
+      await move(id, 'scheduled', { installDate: addDays(today, 3) });
+      await world.runJobs();
+      const toEmployee = mailTo(employee.email);
+      expect(toEmployee).toHaveLength(1);
+      // One email per person: nobody sees another user's address.
+      expect(toEmployee[0]?.to).toEqual([employee.email]);
+      expect(mailTo(agentAddress)).toHaveLength(1);
+      expect(mailTo(outsider.email)).toEqual([]);
+
+      const { items } = await owner.ok(api.orderStatuses.list);
+      const cancelled = items.find((status) => status.stage === 'cancelled' && status.isDefault);
+      const bulk = await owner.ok(api.orders.bulk, {
+        body: {
+          orderIds: [id],
+          change: { kind: 'status', toStatusId: cancelled?.id ?? '', reason: 'Bulk test' },
+        },
+      });
+      expect(bulk.succeeded).toBe(1);
+      await world.runJobs();
+      expect(mailTo(employee.email)).toHaveLength(1);
+      expect(mailTo(agentAddress)).toHaveLength(1);
+    });
+
+    it('queues the digest once per user and date, however often the job runs', async () => {
+      const digestAgent = await newAgent('NOTEF');
+      const login = await world.as('agent', { agentId: digestAgent });
+      const me = (await login.ok(api.auth.me)).user;
+      const { id } = await createOrder({ agentId: digestAgent });
+      await move(id, 'scheduled', { installDate: addDays(today, 1) });
+      const notifier = world.app.nest.get(Notifier);
+      await notifier.queueInstallDigests();
+      await notifier.queueInstallDigests();
+      const queued = await world.app.prisma.outboxMessage.findMany({
+        where: { topic: 'notify.install_digest' },
+        select: { payload: true },
+      });
+      expect(
+        queued.filter((row) => (row.payload as { userId?: string }).userId === me.id),
+      ).toHaveLength(1);
+    });
+
+    it('fails a notice it cannot read at once, without retrying', async () => {
+      const broken = await world.app.prisma.outboxMessage.create({
+        data: { topic: 'notify.lead_assigned', payload: { leadId: 'not-a-uuid' } },
+      });
+      await world.runJobs();
+      expect(
+        await world.app.prisma.outboxMessage.findUniqueOrThrow({ where: { id: broken.id } }),
+      ).toMatchObject({ status: 'failed', attempts: 1 });
+    });
+
+    it('tells a user when someone else assigns them a lead', async () => {
+      const target = await world.createUser('admin');
+      const lead = await owner.ok(api.leads.create, {
+        body: {
+          name: 'Assigned Caller',
+          phone: `604 555 ${provider === 'mysql' ? '29' : '19'}01`,
+          assignedUserId: target.id,
+        },
+      });
+      await world.runJobs();
+      const [email] = mailTo(target.email);
+      expect(email?.subject).toBe('A lead was assigned to you');
+      expect(email?.text).toContain(`/leads/${lead.id}`);
+      expect(email?.text).not.toContain('Assigned Caller');
+
+      const ownerAddress = await emailOf(owner);
+      const before = mailTo(ownerAddress).filter((item) => /assigned to you/.test(item.subject));
+      const me = await owner.ok(api.auth.me);
+      await owner.ok(
+        api.leads.update,
+        { params: { id: lead.id }, body: { assignedUserId: me.user.id } },
+        { version: lead.version },
+      );
+      await world.runJobs();
+      expect(mailTo(ownerAddress).filter((item) => /assigned to you/.test(item.subject))).toEqual(
+        before,
+      );
+
+      // Given to someone else before the email went out: the first assignee is not told.
+      const first = await world.createUser('admin');
+      const second = await world.createUser('admin');
+      const passed = await owner.ok(api.leads.create, {
+        body: {
+          name: 'Passed Along',
+          phone: `604 555 ${provider === 'mysql' ? '29' : '19'}02`,
+          assignedUserId: first.id,
+        },
+      });
+      await owner.ok(
+        api.leads.update,
+        { params: { id: passed.id }, body: { assignedUserId: second.id } },
+        { version: passed.version },
+      );
+      await world.runJobs();
+      expect(mailTo(first.email)).toEqual([]);
+      expect(mailTo(second.email)).toHaveLength(1);
     });
   });
 });

@@ -35,11 +35,21 @@ import { LeadsController } from './leads/leads.controller.js';
 import { LeadsService } from './leads/leads.service.js';
 import { CmsController } from './cms/cms.controller.js';
 import { CmsService } from './cms/cms.service.js';
-import { createMailer } from './outbox/mailer.js';
+import { createMailer, type Mailer } from './outbox/mailer.js';
+import { NotificationsController } from './notifications/notifications.controller.js';
+import { NotificationsService } from './notifications/notifications.service.js';
+import { AdSpendController } from './ad-spend/ad-spend.controller.js';
+import { AdSpendService } from './ad-spend/ad-spend.service.js';
+import { SuggestionsService } from './commission/suggestions.service.js';
+import { Notifier } from './notifications/notifier.js';
 import { OutboxController } from './outbox/outbox.controller.js';
 import { OutboxRelay } from './outbox/outbox-relay.js';
 import { WebsiteController } from './website/website.controller.js';
 import { ImportProcessor } from './imports/import-processor.js';
+import { ImportReportService } from './imports/import-report.service.js';
+import { ApplicantsService } from './public-services/applicants.service.js';
+import { PublicServicesController } from './public-services/public-services.controller.js';
+import { PublicServicesService } from './public-services/public-services.service.js';
 import { ImportsController } from './imports/imports.controller.js';
 import { CustomersController } from './modules/customers.controller.js';
 import { ExceptionsController } from './modules/exceptions.controller.js';
@@ -68,7 +78,15 @@ const rateLimit = (context: ExecutionContext): number =>
 @Module({})
 class AppModule {}
 
-export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
+/**
+ * The whole API. `mailer` defaults to the SMTP server in the settings; tests pass one that keeps
+ * the messages.
+ */
+export function appModule(
+  config: Config,
+  prisma: PrismaClient,
+  mailer: Mailer | null = createMailer(config),
+): DynamicModule {
   return {
     module: AppModule,
     imports: [
@@ -85,6 +103,7 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       CustomersController,
       ExceptionsController,
       ImportsController,
+      PublicServicesController,
       AgreementsController,
       FilesController,
       ReportsController,
@@ -98,12 +117,14 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       CmsController,
       WebsiteController,
       OutboxController,
+      NotificationsController,
+      AdSpendController,
     ],
     providers: [
       { provide: CONFIG, useValue: config },
       { provide: PRISMA, useValue: prisma },
       { provide: FILE_STORAGE, useValue: new LocalFileStorage(config.files.storageDir) },
-      { provide: MAILER, useValue: createMailer(config) },
+      { provide: MAILER, useValue: mailer },
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: APP_GUARD, useClass: AccessGuard },
       { provide: APP_INTERCEPTOR, useClass: ContractInterceptor },
@@ -123,10 +144,17 @@ export function appModule(config: Config, prisma: PrismaClient): DynamicModule {
       PeriodsService,
       Reconciler,
       ImportProcessor,
+      ImportReportService,
+      ApplicantsService,
+      PublicServicesService,
       JobsService,
       LeadsService,
       CmsService,
       OutboxRelay,
+      NotificationsService,
+      AdSpendService,
+      SuggestionsService,
+      Notifier,
     ],
   };
 }
@@ -137,7 +165,10 @@ export interface App {
   close(): Promise<void>;
 }
 
-export async function createApp(config: Config): Promise<App> {
+export async function createApp(
+  config: Config,
+  options: { mailer?: Mailer | null } = {},
+): Promise<App> {
   const prisma = createPrismaClient(config.databaseUrl, {
     maxConnections: config.databasePoolSize,
   });
@@ -159,7 +190,7 @@ export async function createApp(config: Config): Promise<App> {
     },
   });
   const nest = await NestFactory.create<NestFastifyApplication>(
-    appModule(config, prisma),
+    appModule(config, prisma, options.mailer === undefined ? createMailer(config) : options.mailer),
     adapter,
     { logger: config.logLevel === 'silent' ? false : ['fatal', 'error', 'warn', 'log'] },
   );

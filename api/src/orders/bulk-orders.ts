@@ -71,12 +71,14 @@ export class BulkOrders {
   private async applyOne(orderId: string, change: Change, actor: Actor, key: string) {
     if (change.kind === 'status') {
       const { toStatusId, installDate, reason } = change;
-      // The per-order key makes a repeated request skip orders it already moved.
+      // The per-order key makes a repeated request skip orders it already moved. A bulk change
+      // emails nobody, or one action would send an email per order (ADR 0011 item 4).
       await this.writer.transition(
         orderId,
         { toStatusId, installDate, reason, force: false },
         actor,
         key,
+        { notify: false },
       );
       return;
     }

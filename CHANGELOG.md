@@ -2,6 +2,116 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.21.0] - 2026-12-22
+
+### Added
+
+- Order status page on the website (spec Phase 3), at `/order-status`, off until switched on under Website, Settings. A customer enters the account number from their bill and the postal code of the service address, and sees each order's stage in plain words (Order received, Installation booked, Installed, Cancelled, Service ended) and, once booked, the install date. Nothing else is shown: no name, address, products or money. Drafts never show. Both values must match one order; any mismatch reads "not found". Guessing is limited per IP (10 a minute) and by failed tries: past 5 for one account number (from any address) or 20 from one address (an IPv6 address counts by its /64) within 60 minutes, lookups are refused until the window has passed. These limits, and the most orders one answer shows (5), are Business rules (`statusLookup`, panel "Order status page"). Each try is written before it is counted, so tries sent at the same moment cannot all slip under the limit; refused tries count too. Someone typing a customer's number with wrong postal codes locks that number for the real customer as well, until the window passes. Every lookup is logged with keyed hashes of the account number and the address, never the values themselves. The per-address limit needs `TRUST_PROXY=true` behind a reverse proxy on the same machine; otherwise all visitors share one address.
+- Agent recruitment (spec Phase 3). A "Become an agent" page at `/become-an-agent`, off until switched on, with an application form (name, phone, email, city, experience, message, consent) protected like the lead form. A new Applicants inbox in the admin lists applications with search, status (new, reviewing, interview, accepted, declined), open or closed, and assignee. An application has notes (the latest 200 shown), an assignee, and, once accepted, a link to the agent created for it on the Agents and sources page; one agent belongs to one application, enforced by the database. Any status may follow any other; leaving "accepted" unlinks the agent. Applications are never deleted; every change is audited.
+- Website settings: "Order status page" and "Become an agent", each with an on/off switch and its text. The footer links to each page while it is on; the sitemap lists the agent page.
+- Business rules: `statusLookup` with `failuresPerAccount`, `failuresPerClient`, `windowMinutes` and `maxOrders`. Versions saved before this one read as 5, 20, 60 and 5.
+- Permissions `applicants.view` (Super Admin, Admin, Auditor) and `applicants.manage` (Super Admin, Admin).
+- `api`: `POST /public/order-status`, `POST /public/agent-applications`, `GET /applicants`, `GET /applicants/assignees`, `GET /applicants/:id`, `PATCH /applicants/:id` (with `If-Match`), `POST /applicants/:id/notes`.
+- Database: tables `agent_applications`, `agent_application_notes` and `status_lookups`.
+
+### Changed
+
+- CMS pages can no longer use the slugs `order-status`, `become-an-agent`, `api`, `sitemap` or `robots`: the website serves those paths itself, so such a page would never show.
+
+### Fixed
+
+- Website lead form: sending again within 3 seconds of a refused send (such as fixing a phone number the server did not accept) was taken for a bot, answered as if it had worked, and the lead was dropped. The form fetched a new form token after each refused send, and a token younger than `LEAD_MIN_FILL_SECONDS` counts as a bot. The form now keeps its first token, which stays valid for 24 hours. The order status and agent application forms work the same way.
+
+### Not built yet
+
+- No email for a new application; check the Applicants inbox.
+- The `status_lookups` log grows by one row per lookup; removing old rows comes with the PII retention work.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261222104938_public_services` adds three new tables, their triggers, and the two permissions; existing tables are not locked.
+3. Restart the API, the worker, the admin app and the website. No new environment settings.
+4. Both pages stay off until switched on under Website, Settings.
+5. Check that no website page uses a reserved slug: `SELECT slug FROM cms_pages WHERE slug IN ('order-status','become-an-agent','api','sitemap','robots') AND deleted_at IS NULL;` should return nothing. Rename any page it returns in the admin before saving it again; until then the website's own route hides it.
+6. Rollback: deploy 0.20.0 again. It ignores the new tables and settings, which can stay.
+
+## [0.20.0] - 2026-12-22
+
+### Added
+
+- Monthly exports, such as one Notion database per month (spec §14). When uploading a CSV, give the month the file belongs to. A row with a blank sale date then gets the first day of that month, and the file needs no sale date column; the row shows "The sale date is blank, so the first day of the file's month is used." A written sale date is always kept, and one that cannot be read still skips the row. Rule R5 (not installed 21 days after the sale) counts such a row from the 1st. The month can be set or removed on the "Name the columns" step and shows in the imports list.
+- Dry-run report on every import (spec §14.1 step 4): rows per sale month and status as written, rows per sale month and the commission status their pay status maps to, rows sharing an account or order number with another row of the file, rows matching an order already in the CRM, and the agents, sources, statuses, pay statuses and products the CRM does not know (up to 100, with their row counts). Nothing is saved before "Save as orders".
+- Count check after saving (spec AT-22): the same report sets what was saved beside the file per month and status, and says whether every count matches. It counts each order as the import left it, so later changes, such as the nightly move to missing, do not break the check. A blank or unknown pay status counts as "not due", as it is saved. A difference is marked; skipped rows, and rows that matched an order already further along, explain most of them.
+- Placeholder agents (spec §14.1 step 3). For an agent name the CRM does not know, a user with `reference.manage` and `imports.upload` can tick it in the report and confirm "Add as inactive agents". Each becomes an inactive agent with a code made from the name (letters and digits, other characters as underscores); the name as written is kept as its folder alias when it differs. A placeholder stands for a person nobody has confirmed, so it earns no agent payout until someone changes that on the Team page. Only names the report lists can be added, each is audited (`agent.placeholder_created`), and the rows are checked again. Names that would share one code, or that an agent or alias added since the check already covers, are refused; add those as aliases on the Team page. Inactive agents cannot be chosen for new orders. Undoing the import keeps them.
+- `api`: `GET /imports/:id/report`, `POST /imports/:id/placeholder-agents`. `POST /imports` takes `?saleMonth=YYYY-MM`; `PUT /imports/:id/mapping` takes `saleMonth` (null removes it). Imports carry `saleMonth`.
+- Database: column `imports.sale_month` (always the first day of a month).
+
+### Not built yet
+
+- Taking a phone number or email address out of the notes (spec §14.1 step 3). The notes are kept as written; contact details still come only from their own columns.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261222102710_notion_import` adds one nullable column and a CHECK to `imports`; the table is small, so the lock is brief.
+3. Restart the API, the worker and the admin app. No new settings.
+4. Imports checked before this version have no report until their columns are saved again; their counts are unchanged.
+5. Rollback: deploy 0.19.0 again. It ignores the new column, which can stay.
+
+## [0.19.0] - 2026-12-22
+
+### Added
+
+- Ad spend (spec §10.2, Phase 2). A new Ad spend page records what each lead source cost per month: one amount per source and month, changed or removed with every change audited. The page shows what each sale and each install cost, by source and by month, for a range of up to 36 months, with totals. A month's spend is divided by the orders sold that month from the source (drafts left out) and by the orders from the source installed that month. Spend belongs to the whole company, so the report needs a user who sees every order. With no spend entered, a cost shows as "No spend" rather than $0.00. Export as CSV (needs `reports.export`; each download is audited).
+- Import ad spend from a CSV file with a month, a source and an amount column, in any order and under common names ("Reporting month", "Channel", "Amount spent"). Months may read 2026-11, Nov 2026 or 11/2026; sources match on code or name; amounts are dollars. The file is previewed row by row first (new, changes, no change, or the problem), and applied in one transaction only when every row reads. Applying the same file again changes nothing; if an amount changed after the preview, applying is refused so nothing is overwritten.
+- Suggested bonus multipliers (spec §7.4). Business rules, Commission lines, has a list of suggestions: from a team install count, a multiplier, for one source or every source. When the month's install count reaches one, the Multipliers panel of the Commission month page shows a banner; "Review and apply" names every agent it applies to, and confirming adds one audited multiplier per agent. Per source only the highest count reached is suggested, using the rules in force for that month. An agent is never offered a multiplier that would lower their pay, such as a source multiplier below their every-source one. Nothing is applied without the confirmation; each multiplier's audit entry records the rule and the policy version. Confirming twice makes nothing more. A closed month suggests nothing.
+- Permissions `ad_spend.view` (Super Admin, Admin, Finance, Auditor) and `ad_spend.manage` (Super Admin, Admin, Finance).
+- `api`: `GET`, `POST /ad-spend`, `PATCH /ad-spend/:id` (with `If-Match`), `POST /ad-spend/import`, `GET /reports/ad-performance`, `GET /reports/ad-performance.csv`, `GET`, `POST /commission/months/:month/multiplier-suggestions`. New error code `suggestion_changed`.
+- Database: table `ad_spend` (rows are never deleted).
+
+### Changed
+
+- CSV exports (agent pay statement, agent commission report, ad performance) format amounts from whole cents without floating-point division.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261222095029_ad_spend` adds a table and grants the two new permissions to the existing roles; it locks nothing in use.
+3. Restart the API, the worker and the admin app. No new settings.
+4. Rollback: deploy 0.18.0 again. It ignores the new table and permissions, which can stay.
+
+## [0.18.0] - 2026-12-22
+
+### Added
+
+- Email notifications (spec §9, ADR 0011), sent by the worker through the outbox, so a failed send is retried and never lost:
+  - **Installs tomorrow**: one email a day to each user with open installs tomorrow in their own scope, with the count per product and a link to the install board. It goes out once a day after the hour set in Business rules (default 17:00, business time zone).
+  - **Status changed**: when someone else moves one of your orders to another status. Offered to agents and employees, not to users who see every order.
+  - **Payout paid**: to the agent's login when their payout for a month is marked paid, with the amount.
+  - **Lead assigned**: to the user a lead is assigned to, unless they assigned it themselves.
+  - **New lead from the website**: to users who manage users, when no new-lead email list is set in Website settings.
+- Emails carry no customer name, phone, email or address; they link back to the CRM. Each recipient gets their own copy, so nobody sees another user's address.
+- Bulk changes send no status emails, so one action never sends one email per order.
+- Your account, Email notifications: each user switches each email on or off. The list shows only the emails the user can receive, and says when no mail server is set. `api`: `GET` and `PUT /auth/notifications`. Changes are audited.
+- Business rules, Leads and emails: the duplicate lead window, the install digest hour, and which emails are on for users who have not chosen (all on to start).
+- Database: table `notification_preferences` (rows are never deleted).
+
+### Changed
+
+- With no new-lead email list in Website settings, the new-lead email still goes to users who manage users, but now skips those who switched it off. With a list set, the list is used as before.
+
+### Not built yet
+
+- Inspire commission reconciliation (spec §8) waits for a sample commission file. The decisions taken and the questions the sample must answer are in `docs/IMPLEMENTATION_PLAN.md` §6, question 4.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261222091110_notifications` only adds a table, an enum (PostgreSQL) and triggers; it locks nothing in use.
+3. Restart the API and the worker. No new settings.
+4. Rollback: deploy 0.17.1 again. The new table is unused by it and can stay.
+
 ## [0.17.1] - 2026-12-22
 
 ### Fixed
