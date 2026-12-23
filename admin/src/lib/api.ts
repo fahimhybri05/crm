@@ -74,6 +74,25 @@ export async function uploadFile<E extends Endpoint>(
   return (await response.json()) as ResponseOf<E>;
 }
 
+/**
+ * Downloads a file answer, such as a workbook, and hands it to the browser under `fileName`. An
+ * error answer is thrown like any other call's, instead of being saved as the file.
+ */
+export async function downloadFile<E extends Endpoint>(
+  endpoint: E,
+  request: ClientRequestOf<E>,
+  fileName: string,
+): Promise<void> {
+  const { url, ...init } = toHttpRequest(endpoint, request);
+  const blob = await (await send(url, init)).blob();
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = fileName;
+  link.click();
+  // The click has started the download; the address is no longer needed.
+  setTimeout(() => URL.revokeObjectURL(link.href), 0);
+}
+
 type QueryOptions<T> = Pick<UseQueryOptions<T>, 'enabled' | 'refetchInterval' | 'staleTime'>;
 
 export interface PagedResponse<Row> {

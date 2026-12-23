@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   'commission.pay',
   'commission.view_own',
   'commission.view_dealer',
+  'commission.reconcile',
   'imports.upload',
   'imports.run',
   'files.download',

@@ -48,6 +48,21 @@ export class Reconciler {
     await this.apply(tx, order, findings, policy);
   }
 
+  /** Checks many orders after a change, in the same transaction, reading the aliases once. */
+  async checkOrders(
+    tx: Prisma.TransactionClient,
+    orderIds: readonly string[],
+    policy: ActivePolicy,
+    today: IsoDate,
+  ): Promise<void> {
+    if (orderIds.length === 0) return;
+    const aliases = await this.loadAliases(tx);
+    const orders = await tx.order.findMany({ where: { id: { in: [...orderIds] } }, select });
+    for (const order of orders) {
+      await this.apply(tx, order, this.find(order, aliases, policy, today), policy);
+    }
+  }
+
   /** Nightly check of every order. Safe to repeat: it never opens the same problem twice. */
   async checkAll(): Promise<{ checked: number; changed: number }> {
     const { today, policy } = await this.policies.current(this.prisma);

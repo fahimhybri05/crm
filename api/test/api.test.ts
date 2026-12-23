@@ -94,7 +94,13 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     const visitor = world.client();
     for (const endpoint of allEndpoints) {
       // The slug is not valid, so the public page lookup answers 400 without reading a page.
-      const params = { id: missingId, month: '2026-12', version: 1, slug: 'Not_A_Slug' };
+      const params = {
+        id: missingId,
+        rowId: missingId,
+        month: '2026-12',
+        version: 1,
+        slug: 'Not_A_Slug',
+      };
       const { status } = await visitor.raw(
         toHttpRequest(endpoint, { params } as never, { version: 1, idempotencyKey: 'abcdefgh' }),
       );
@@ -111,7 +117,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     for (const endpoint of allEndpoints.filter((e) => e.permission)) {
       const { status } = await client.raw(
         toHttpRequest(endpoint, {
-          params: { id: missingId, month: '2026-12', version: 1 },
+          params: { id: missingId, rowId: missingId, month: '2026-12', version: 1 },
         } as never),
       );
       expect(status, `${endpoint.method} ${endpoint.path}`).toBe(403);
@@ -4267,6 +4273,301 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect(multipliers.items).toContainEqual(
         expect.objectContaining({ basisPoints: 15000, note: 'Suggested at 1 team installs' }),
       );
+    });
+  });
+
+  describe('commission statements', () => {
+    const month = today.slice(0, 7);
+    const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const compact = (account: string) => account.replaceAll('-', '');
+    const uploadStatement = (content: Buffer, sender = 'Inspire', name = 'statement.xlsx') =>
+      owner.sendFile(
+        `/reconciliation/imports?month=${month}&sender=${sender}`,
+        content,
+        name,
+        XLSX,
+      ) as Promise<{ status: number; body: ResponseOf<typeof api.reconciliation.upload> }>;
+    const workbook = async (rows: (string | number | null)[][]) => {
+      const book = new ExcelJS.Workbook();
+      const sheet = book.addWorksheet('Statement');
+      for (const row of rows) sheet.addRow(row);
+      return Buffer.from(await book.xlsx.writeBuffer());
+    };
+
+    it('maps, matches, previews and applies a statement once', async () => {
+      const accounts = Array.from({ length: 6 }, nextAccount);
+      const phone = provider === 'mysql' ? '604-555-0178' : '604-555-0177';
+      const paid = await install({ accountNumber: accounts[0] });
+      const byPhone = await install({
+        accountNumber: accounts[1],
+        customer: {
+          type: 'person',
+          firstName: 'Pat',
+          lastName: 'Phone',
+          phone,
+          email: 'pat@example.com',
+        },
+      });
+      const clawback = await install({ accountNumber: accounts[2] });
+      const zero = await install({ accountNumber: accounts[3] });
+      const booked = await createOrder({ accountNumber: accounts[4] });
+      const absent = await install();
+      const listedWithoutAmount = await install({ accountNumber: accounts[5] });
+      const otherProvider = await install();
+      await world.app.prisma.order.update({
+        where: { id: otherProvider.id },
+        data: { provider: 'other-provider' },
+      });
+      const file = await workbook([
+        ['Inspire commission statement'],
+        [],
+        ['Account', 'Customer', 'Phone', 'Product', 'Commission', 'Memo'],
+        // A number cell, as Excel keeps an account typed without dashes: the leading 0 is lost.
+        [Number(compact(accounts[0] ?? '')), 'Jane Example', null, '1.5GIG', 120.5, null],
+        [null, 'Pat Phone', `(${phone.slice(0, 3)}) ${phone.slice(4)}`, '1.5GIG', '$80.00', null],
+        [accounts[2] ?? '', 'Jane Example', null, '1.5GIG', '(25.00)', 'Chargeback'],
+        [accounts[3] ?? '', 'Jane Example', null, '1.5GIG', 0, 'Cancelled by customer'],
+        [accounts[4] ?? '', 'Jane Example', null, '1.5GIG', 60, null],
+        ['099-9999-9999', 'Nobody Known', null, '1.5GIG', 50, null],
+        [accounts[5] ?? '', 'Jane Example', null, '1.5GIG', 'n/a', 'Pending'],
+      ]);
+
+      const uploaded = await uploadStatement(file);
+      expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+      const statement = uploaded.body;
+      expect(statement).toMatchObject({
+        sender: 'inspire',
+        month,
+        status: 'mapping',
+        headerRow: 2,
+        header: ['Account', 'Customer', 'Phone', 'Product', 'Commission', 'Memo'],
+        mapping: null,
+        plan: null,
+        suggestedMapping: { account: 0, name: 1, phone: 2, product: 3, amount: 4, memo: 5 },
+      });
+      expect(statement.preview).toHaveLength(7);
+      const duplicate = await uploadStatement(file);
+      expect(duplicate.status).toBe(409);
+      const refused = await dataEntry.sendFile(
+        `/reconciliation/imports?month=${month}&sender=inspire`,
+        file,
+        'statement.xlsx',
+        XLSX,
+      );
+      expect(refused.status).toBe(403);
+      const notMapped = await owner.fails(api.reconciliation.rows, {
+        params: { id: statement.id },
+      });
+      expect(notMapped.code).toBe('statement_not_mapped');
+
+      const mapping = { account: 0, name: 1, phone: 2, product: 3, amount: 4, memo: 5 };
+      const noKey = await owner.fails(
+        api.reconciliation.setMapping,
+        { params: { id: statement.id }, body: { headerRow: 2, mapping: { amount: 4 } } },
+        { version: statement.version },
+      );
+      expect(noKey.code).toBe('validation_failed');
+      const mapped = await owner.ok(
+        api.reconciliation.setMapping,
+        { params: { id: statement.id }, body: { headerRow: 2, mapping } },
+        { version: statement.version },
+      );
+      expect(mapped.status).toBe('previewed');
+      expect(mapped.counts).toEqual({ rows: 7, green: 4, amber: 1, red: 1, ignored: 1 });
+      const plan = mapped.plan;
+      const changeFor = (id: string) => plan?.changes.find((item) => item.order.id === id);
+      const reviewFor = (id: string) => plan?.reviews.find((item) => item.order.id === id);
+      expect(changeFor(paid.id)).toMatchObject({ to: 'paid', netCents: 12050 });
+      expect(changeFor(byPhone.id)).toMatchObject({ to: 'paid', netCents: 8000 });
+      expect(reviewFor(clawback.id)).toMatchObject({ reason: 'never_paid', netCents: -2500 });
+      expect(reviewFor(zero.id)).toMatchObject({ reason: 'cancelled_by_provider', netCents: 0 });
+      expect(reviewFor(booked.id)).toMatchObject({ reason: 'not_installed' });
+      expect(plan?.missing).toContainEqual(
+        expect.objectContaining({
+          order: expect.objectContaining({ id: absent.id }),
+          willMarkMissing: true,
+        }),
+      );
+      expect(plan?.zeroLines).toBe(1);
+      const missingIds = plan?.missing.map((item) => item.order.id);
+      // Listed without an amount is still listed; another provider's order is not this statement's.
+      expect(missingIds).not.toContain(listedWithoutAmount.id);
+      expect(missingIds).not.toContain(otherProvider.id);
+
+      const red = await owner.ok(api.reconciliation.rows, {
+        params: { id: statement.id },
+        query: { highlight: 'red' },
+      });
+      expect(red.items).toHaveLength(1);
+      const unknownRow = red.items[0];
+      if (!unknownRow) throw new Error('No unmatched row');
+      expect(unknownRow).toMatchObject({
+        rowNumber: 9,
+        match: 'none',
+        amountCents: 5000,
+        order: null,
+      });
+      const badOrder = await owner.fails(
+        api.reconciliation.matchRow,
+        { params: { id: statement.id, rowId: unknownRow.id }, body: { orderId: missingId } },
+        { version: unknownRow.version },
+      );
+      expect(badOrder.code).toBe('invalid_reference');
+      const manual = await owner.ok(
+        api.reconciliation.matchRow,
+        { params: { id: statement.id, rowId: unknownRow.id }, body: { orderId: absent.id } },
+        { version: unknownRow.version },
+      );
+      expect(manual).toMatchObject({
+        match: 'manual',
+        highlight: 'amber',
+        order: { id: absent.id },
+      });
+      const stale = await owner.fails(
+        api.reconciliation.matchRow,
+        { params: { id: statement.id, rowId: unknownRow.id }, body: { orderId: null } },
+        { version: unknownRow.version },
+      );
+      expect(stale.code).toBe('version_conflict');
+
+      // A manual match moves the statement's version; mapping again keeps the row matched by hand.
+      const current = await owner.ok(api.reconciliation.get, { params: { id: statement.id } });
+      expect(current.version).toBe(mapped.version + 1);
+      const remapped = await owner.ok(
+        api.reconciliation.setMapping,
+        { params: { id: statement.id }, body: { headerRow: 2, mapping } },
+        { version: current.version },
+      );
+      expect(remapped.plan?.changes.map((item) => item.order.id)).toContain(absent.id);
+      expect(remapped.plan?.missing.map((item) => item.order.id)).not.toContain(absent.id);
+
+      expect((await finance.fails(api.reconciliation.list)).code).toBe('forbidden');
+      expect(
+        (
+          await finance.fails(
+            api.reconciliation.apply,
+            { params: { id: statement.id } },
+            { version: remapped.version },
+          )
+        ).code,
+      ).toBe('forbidden');
+      // A manual match after the preview moves the version, so an older confirmation is refused.
+      const stalePreview = await owner.fails(
+        api.reconciliation.apply,
+        { params: { id: statement.id } },
+        { version: mapped.version },
+      );
+      expect(stalePreview.code).toBe('version_conflict');
+      const applied = await owner.ok(
+        api.reconciliation.apply,
+        { params: { id: statement.id } },
+        { version: remapped.version },
+      );
+      expect(applied.status).toBe('applied');
+      expect(applied.appliedAt).not.toBeNull();
+      const { prisma } = world.app;
+      const status = async (id: string) =>
+        (await prisma.order.findUniqueOrThrow({ where: { id } })).commissionStatus;
+      expect(await status(paid.id)).toBe('paid');
+      expect(await status(byPhone.id)).toBe('paid');
+      expect(await status(absent.id)).toBe('paid');
+      expect(await status(clawback.id)).toBe('expected');
+      expect(await status(zero.id)).toBe('expected');
+      expect(await status(booked.id)).toBe('not_due');
+      const event = await prisma.payoutEvent.findFirstOrThrow({
+        where: { orderId: paid.id, toStatus: 'paid' },
+      });
+      expect(event).toMatchObject({
+        origin: 'import',
+        amountCents: 12050n,
+        payPeriod: month,
+        reference: `reconciliation:${statement.id}`,
+      });
+
+      // A retry answers with the first result and changes nothing.
+      const again = await owner.ok(
+        api.reconciliation.apply,
+        { params: { id: statement.id } },
+        { version: remapped.version },
+      );
+      expect(again).toEqual(applied);
+      const result = await owner.ok(api.reconciliation.get, { params: { id: statement.id } });
+      expect(result.plan?.changes.map((item) => item.order.id)).toEqual(
+        expect.arrayContaining([paid.id, byPhone.id, absent.id]),
+      );
+      const reference = `reconciliation:${statement.id}`;
+      expect(await prisma.payoutEvent.count({ where: { reference, toStatus: 'paid' } })).toBe(3);
+      // Every other order installed in the month and still expected became missing, once.
+      const missing = await prisma.payoutEvent.findMany({
+        where: { reference, toStatus: 'missing' },
+        select: { orderId: true },
+      });
+      expect(missing.length).toBe(new Set(missing.map((event) => event.orderId)).size);
+      expect(missing.map((event) => event.orderId)).not.toContain(absent.id);
+      const locked = await owner.fails(
+        api.reconciliation.setMapping,
+        { params: { id: statement.id }, body: { headerRow: 2, mapping } },
+        { version: applied.version },
+      );
+      expect(locked.code).toBe('statement_applied');
+      expect(
+        await prisma.auditLog.count({
+          where: { action: 'statement.applied', entityId: statement.id },
+        }),
+      ).toBe(1);
+
+      const report = await owner.raw({
+        method: 'GET',
+        url: `/reconciliation/imports/${statement.id}/missing.xlsx`,
+      });
+      expect(report.status).toBe(200);
+      const read = new ExcelJS.Workbook();
+      await read.xlsx.load(report.body as unknown as ArrayBuffer);
+      expect(read.worksheets.map((sheet) => sheet.name)).toEqual([
+        'Missing sales',
+        '$0 lines',
+        'Review',
+      ]);
+      expect(read.getWorksheet('$0 lines')?.getRow(2).getCell(4).value).toBe(
+        'Cancelled by customer',
+      );
+
+      // The next file from the same sender offers the saved mapping; a second apply for the same
+      // month changes nothing already done.
+      const next = await uploadStatement(
+        await workbook([
+          ['Account', 'Customer', 'Phone', 'Product', 'Commission', 'Memo'],
+          [accounts[0] ?? '', 'Jane Example', null, '1.5GIG', 120.5, null],
+        ]),
+        'INSPIRE',
+      );
+      expect(next.status).toBe(201);
+      expect(next.body.suggestedMapping).toEqual(mapping);
+      const nextMapped = await owner.ok(
+        api.reconciliation.setMapping,
+        { params: { id: next.body.id }, body: { headerRow: 0, mapping } },
+        { version: next.body.version },
+      );
+      expect(nextMapped.plan?.changes.map((item) => item.order.id)).not.toContain(paid.id);
+      const listed = await owner.ok(api.reconciliation.list, { query: { month } });
+      expect(listed.items.map((item) => item.id)).toEqual(
+        expect.arrayContaining([statement.id, next.body.id]),
+      );
+      await expect(prisma.reconciliationRow.deleteMany({})).rejects.toThrow(/reconciliation_rows/);
+    });
+
+    it('refuses files it cannot read', async () => {
+      const text = await uploadStatement(Buffer.from([0xff, 0xfe, 0x00, 0x01]), 'inspire', 'x.csv');
+      expect(text.status).toBe(422);
+      const empty = await uploadStatement(Buffer.from('\n\n'), 'inspire', 'empty.csv');
+      expect(empty.status).toBe(422);
+      const csv = await uploadStatement(
+        Buffer.from('Account,Amount,Memo\n099-0000-0001,"1,200.00",\n'),
+        'csv-sender',
+        'statement.csv',
+      );
+      expect(csv.status).toBe(201);
+      expect(csv.body.suggestedMapping).toMatchObject({ account: 0, amount: 1, memo: 2 });
     });
   });
 

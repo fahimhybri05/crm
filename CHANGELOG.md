@@ -2,6 +2,43 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.27.1] - 2026-12-23
+
+### Fixed
+
+- Commission statements: after a row was matched by hand or the statement was applied, the page kept a stale copy of the column form, so "Columns" showed twice and the form stayed visible on an applied statement until the page was reloaded.
+- Commission statements: the order search in "Match row" also shows each order's status and sale date, so orders of customers with the same name can be told apart.
+
+### Upgrade
+
+- No migration. Rebuild and restart the admin app (`./run.sh`).
+
+## [0.27.0] - 2026-12-23
+
+### Added
+
+- Commission statements (spec §8, ADR 0015), at Commission > Statements. Upload the provider's monthly statement (an Excel workbook's first sheet, or CSV; up to 10 MB and 5,000 rows) for a month, a sender such as Inspire, and a provider (Rogers unless named). The same file for the same sender, provider and month is refused while the earlier upload exists:
+  - **Columns:** choose which column holds the account number, order number, name, phone, product, amount and memo, and the row with the column names (found by itself when a title sits above the table). The choice is remembered for the sender's next file.
+  - **Matching:** each row is matched, among the provider's orders, on the account number (also when Excel dropped its leading 0), then the order number, then the phone. When several orders fit, the one installed in the month wins; otherwise the row is left unmatched. Rows show green (account or order number), amber (phone or by hand), red (no order) or grey (no amount), and any row can be matched by hand.
+  - **Plan:** per order, a positive total marks commission paid and a negative one clawed back (only an order already paid). Only a step the commission state machine allows directly is taken, so an order that is missing or disputed is listed for review rather than walked through other statuses. A $0 total reads the memo against two keyword lists in Business rules; a cancelled order, a $0 line with no known word, a payment for an order not installed and a clawback of an order never paid are listed for review and not changed. The provider's orders installed in the month that no row of any statement for the month names (with or without an amount) are listed as missing, and those still expected become missing. A payment that differs from the expected dealer commission by more than the tolerance is flagged.
+  - **Apply:** one step, in one transaction, through the normal commission events (from the import, with the amount, the month as pay period and `reconciliation:<id>` as reference), then the reconciliation rules R1-R8 run on the changed orders. A manual match after the preview moves the statement's version, so an apply confirmed before it is refused. Applying again changes nothing.
+  - **Missing Sales report:** an Excel workbook with the missing sales, the $0 lines and the orders to review (needs `reports.export`; audited).
+- `api`: `/reconciliation/imports` (upload, list, get, `PUT .../mapping`, rows, `PATCH .../rows/:rowId`, `POST .../apply`, `GET .../missing.xlsx`); errors `statement_applied` and `statement_not_mapped`. Permission `commission.reconcile`, granted to Super Admin.
+- Business rules: "Commission statements", with the cancelled and clawback memo words (at least 3 letters each) and the amount tolerance (default $5.00). Business rules saved earlier read these defaults.
+- Database: tables `reconciliation_mappings`, `reconciliation_imports` and `reconciliation_rows`, with CHECKs and no-delete triggers.
+
+### Changed
+
+- Purging a customer also blanks the cells of commission statement rows matched to their orders.
+- Excel downloads can hold several sheets and dollar amounts.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261223150000_statement_reconciliation` only adds tables and the Super Admin's new permission.
+3. Rebuild and restart the API, the worker and the admin app. No new settings or dependencies.
+4. Rollback: deploy 0.26.0 again; it never reads the new tables. Statement imports applied meanwhile stay as commission events on the orders. 0.26.0 refuses a Business rules version that has the new "Commission statements" section, so once one is saved with 0.27.0, rolling back also needs a new Business rules version saved without it (or the backup from step 1).
+
 ## [0.26.0] - 2026-12-23
 
 ### Added

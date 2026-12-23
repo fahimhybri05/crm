@@ -385,6 +385,52 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
           </div>
         </div>
       </Panel>
+      <Panel
+        title="Commission statements"
+        description="How an uploaded commission statement is read. A line of $0 is cancelled or clawed back only when its memo holds one of these words; case is ignored and clawback words are checked first. A $0 line with neither is listed for review. Nothing is set to cancelled by a statement; those orders are listed for a person to decide."
+      >
+        <div className="grid gap-4 md:grid-cols-3">
+          <KeywordField
+            label="Cancelled when the memo says"
+            value={config.reconciliation.cancelKeywords}
+            disabled={!canEdit}
+            onChange={(cancelKeywords) =>
+              change({ reconciliation: { ...config.reconciliation, cancelKeywords } })
+            }
+          />
+          <KeywordField
+            label="Clawed back when the memo says"
+            value={config.reconciliation.clawbackKeywords}
+            disabled={!canEdit}
+            onChange={(clawbackKeywords) =>
+              change({ reconciliation: { ...config.reconciliation, clawbackKeywords } })
+            }
+          />
+          <TextField
+            label="Flag a payment that differs from the expected commission by more than ($)"
+            type="number"
+            min={0}
+            max={10000}
+            step={0.01}
+            required
+            disabled={!canEdit}
+            value={
+              Number.isNaN(config.reconciliation.varianceToleranceCents)
+                ? ''
+                : config.reconciliation.varianceToleranceCents / 100
+            }
+            onChange={(event) =>
+              change({
+                reconciliation: {
+                  ...config.reconciliation,
+                  // An empty field stays empty, so the form refuses to save it.
+                  varianceToleranceCents: Math.round(event.target.valueAsNumber * 100),
+                },
+              })
+            }
+          />
+        </div>
+      </Panel>
       <CommissionRules
         value={config.commission}
         canEdit={canEdit}
@@ -632,6 +678,39 @@ const HOURS: [string, string][] = Array.from({ length: 24 }, (_, hour) => [
   String(hour),
   `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? 'a.m.' : 'p.m.'}`,
 ]);
+
+/** A list of words typed with commas between them. The text is kept while typing. */
+function KeywordField({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: readonly string[];
+  disabled: boolean;
+  onChange: (value: string[]) => void;
+}) {
+  const [text, setText] = useState(value.join(', '));
+  return (
+    <TextField
+      label={label}
+      hint="Separate words with commas. Each word needs at least 3 letters."
+      disabled={disabled}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(
+          event.target.value
+            .split(',')
+            .map((word) => word.trim())
+            .filter((word) => word !== '')
+            .slice(0, 30),
+        );
+      }}
+    />
+  );
+}
 
 function WholeNumberField({
   label,

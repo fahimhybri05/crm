@@ -3,28 +3,27 @@ import ExcelJS from 'exceljs';
 
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-/** How a column is written: a business date (`YYYY-MM-DD`), a number, or text. */
-export type XlsxKind = 'date' | 'number' | 'text';
+/** How a column is written: a business date (`YYYY-MM-DD`), a number, dollars, or text. */
+export type XlsxKind = 'date' | 'number' | 'money' | 'text';
 
 const NUMBER_FORMATS: Readonly<Record<XlsxKind, string | undefined>> = {
   date: 'yyyy-mm-dd',
   number: '0',
+  money: '#,##0.00',
   text: undefined,
 };
 
 /**
- * One-sheet workbook written row by row, so a large export never holds every cell twice. Text is
- * always written as a text cell, never as a formula, so a value such as "=1+1" stays text.
+ * Workbook written row by row, one sheet after another, so a large export never holds every cell
+ * twice. Text is always written as a text cell, never as a formula, so a value such as "=1+1" stays text.
  */
 export class XlsxWriter {
   private readonly chunks: Buffer[] = [];
   private readonly workbook: ExcelJS.stream.xlsx.WorkbookWriter;
-  private readonly sheet: ExcelJS.Worksheet;
+  private sheet!: ExcelJS.Worksheet;
+  private columns!: readonly { header: string; kind: XlsxKind }[];
 
-  constructor(
-    name: string,
-    private readonly columns: readonly { header: string; kind: XlsxKind }[],
-  ) {
+  constructor(name: string, columns: readonly { header: string; kind: XlsxKind }[]) {
     const stream = new PassThrough();
     stream.on('data', (chunk: Buffer) => this.chunks.push(chunk));
     this.workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
@@ -32,6 +31,17 @@ export class XlsxWriter {
       useStyles: true,
       useSharedStrings: false,
     });
+    this.startSheet(name, columns);
+  }
+
+  /** Finishes the current sheet and starts another; rows added next go to the new one. */
+  addSheet(name: string, columns: readonly { header: string; kind: XlsxKind }[]): void {
+    this.sheet.commit();
+    this.startSheet(name, columns);
+  }
+
+  private startSheet(name: string, columns: readonly { header: string; kind: XlsxKind }[]): void {
+    this.columns = columns;
     this.sheet = this.workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
     this.sheet.columns = columns.map((column) => ({
       header: column.header,
@@ -61,7 +71,7 @@ function cell(value: unknown, kind: XlsxKind = 'text'): ExcelJS.CellValue {
     // A business date has no time zone; midnight UTC shows the same day in any spreadsheet.
     return new Date(`${value}T00:00:00Z`);
   }
-  if (kind === 'number' && typeof value === 'number') return value;
+  if ((kind === 'number' || kind === 'money') && typeof value === 'number') return value;
   // A plain string is always a string cell: exceljs writes a formula only from { formula }.
   return typeof value === 'string' ? value : JSON.stringify(value);
 }

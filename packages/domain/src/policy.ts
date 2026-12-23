@@ -13,6 +13,16 @@ const EMAIL_DEFAULTS: Readonly<Record<(typeof NOTIFICATION_KINDS)[number], boole
   applicant_created: true,
 };
 
+/**
+ * Words that explain a $0 statement line. Provisional until a real statement shows the provider's
+ * wording (IMPLEMENTATION_PLAN §6, question 4); the owner edits them in Business rules.
+ */
+export const RECONCILIATION_DEFAULTS = {
+  cancelKeywords: ['cancel', 'cxl'],
+  clawbackKeywords: ['disconnect', 'chargeback', 'charge back', 'clawback', 'claw back'],
+  varianceToleranceCents: 500,
+};
+
 const legacyPayoutSchema = z.strictObject({
   commission: z.enum(COMMISSION_STATUSES),
   isRenewal: z.boolean().default(false),
@@ -135,6 +145,17 @@ export const businessPolicySchema = z.strictObject({
       lookupLogDays: z.int().min(LOOKUP_LOG_MIN_DAYS).max(365),
     })
     .default(RETENTION_DEFAULTS),
+  /** Reading the provider's commission statement (spec §8, ADR 0015). */
+  reconciliation: z
+    .strictObject({
+      /** A $0 line whose memo holds one of these (case ignored) was cancelled by the provider. */
+      cancelKeywords: z.array(z.string().trim().min(3).max(50)).max(30),
+      /** A $0 line whose memo holds one of these takes the commission back. Read first. */
+      clawbackKeywords: z.array(z.string().trim().min(3).max(50)).max(30),
+      /** A paid amount this far from the expected dealer commission, or further, is flagged. */
+      varianceToleranceCents: z.int().min(0).max(1_000_000),
+    })
+    .default(RECONCILIATION_DEFAULTS),
   /** Emails the CRM sends (spec §15, Phase 2). */
   notifications: z
     .strictObject({
@@ -194,5 +215,6 @@ export const INITIAL_POLICY: BusinessPolicy = {
   leads: { duplicateWindowDays: 30 },
   statusLookup: STATUS_LOOKUP_DEFAULTS,
   retention: RETENTION_DEFAULTS,
+  reconciliation: RECONCILIATION_DEFAULTS,
   notifications: { installDigestHour: 17, emailDefaults: EMAIL_DEFAULTS },
 };

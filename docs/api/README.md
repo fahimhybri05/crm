@@ -72,6 +72,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `order_not_deletable` | 409 | Only a draft or cancelled order with no commission owed can be deleted. Cancel it first. |
 | `lead_converted` | 409 | The lead was converted to an order, so its status no longer changes. |
 | `import_already_uploaded` | 409 | The same file was already imported. |
+| `statement_applied` | 409 | The statement was applied, so it no longer changes. |
+| `statement_not_mapped` | 409 | Map the statement columns first. |
 | `import_not_ready` | 409 | The import is not in a state that allows this action. |
 | `import_unconfirmed` | 409 | The import uses business meanings that are not confirmed yet. |
 | `import_changed_since` | 409 | Orders from this import were changed later, so it cannot be undone. |
@@ -341,6 +343,19 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/commission/reports/agents.csv` | [Monthly agent commission report as CSV](commission-engine.md#monthly-agent-commission-report-as-csv) | `payouts.view` |
 | GET | `/commission/months/:month/multiplier-suggestions` | [Bonus multipliers suggested by the team install count](commission-engine.md#bonus-multipliers-suggested-by-the-team-install-count) | `commission.rates` |
 | POST | `/commission/months/:month/multiplier-suggestions` | [Confirm a suggested multiplier for the agents shown](commission-engine.md#confirm-a-suggested-multiplier-for-the-agents-shown) | `commission.rates` |
+
+### [reconciliation](reconciliation.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| POST | `/reconciliation/imports` | [Upload the provider's commission statement for a month](reconciliation.md#upload-the-providers-commission-statement-for-a-month) | `commission.reconcile` |
+| GET | `/reconciliation/imports` | [List uploaded statements, newest first](reconciliation.md#list-uploaded-statements-newest-first) | `commission.reconcile` |
+| GET | `/reconciliation/imports/:id` | [A statement with what applying it would do](reconciliation.md#a-statement-with-what-applying-it-would-do) | `commission.reconcile` |
+| PUT | `/reconciliation/imports/:id/mapping` | [Say which column holds which field, then match the rows](reconciliation.md#say-which-column-holds-which-field-then-match-the-rows) | `commission.reconcile` |
+| GET | `/reconciliation/imports/:id/rows` | [The rows of a statement with their match](reconciliation.md#the-rows-of-a-statement-with-their-match) | `commission.reconcile` |
+| PATCH | `/reconciliation/imports/:id/rows/:rowId` | [Match a row to an order by hand, or clear its match](reconciliation.md#match-a-row-to-an-order-by-hand-or-clear-its-match) | `commission.reconcile` |
+| POST | `/reconciliation/imports/:id/apply` | [Apply the plan to the orders, in one step](reconciliation.md#apply-the-plan-to-the-orders-in-one-step) | `commission.reconcile` |
+| GET | `/reconciliation/imports/:id/missing.xlsx` | [Download the Missing Sales report as an Excel workbook](reconciliation.md#download-the-missing-sales-report-as-an-excel-workbook) | `commission.reconcile` |
 
 ### [ad-spend](ad-spend.md)
 

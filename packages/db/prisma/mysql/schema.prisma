@@ -655,6 +655,7 @@ model Order {
   serviceEvents ServiceEvent[]
   payoutEvents  PayoutEvent[]
   exceptions    OrderException[]
+  statementRows ReconciliationRow[]
   agentLedger   AgentLedgerEntry[]
   createdAt     DateTime           @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt     DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
@@ -1533,6 +1534,7 @@ model StoredFile {
 
   agreementItems AgreementItem[]
   extractionRuns ExtractionRun[]
+  reconciliationImports ReconciliationImport[]
   /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
   purgedAt       DateTime?       @map("purged_at") @db.DateTime(3)
   createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(3)
@@ -1637,4 +1639,104 @@ model ExtractionRun {
   @@index([itemId])
   @@index([fileId])
   @@map("extraction_runs")
+}
+
+enum ReconciliationStatus {
+  /// Uploaded; the columns are not chosen yet.
+  mapping
+  /// Columns chosen and rows matched; nothing applied.
+  previewed
+  /// Its commission changes were applied. The import no longer changes.
+  applied
+
+  @@map("reconciliation_status")
+}
+
+/// How a statement row found its order: green for an identifier, amber for phone or by hand.
+enum StatementMatch {
+  account
+  order_number
+  phone
+  manual
+  none
+
+  @@map("statement_match")
+}
+
+/// The column layout last used for each sender's statement (spec §8.1 step 2), so a changed
+/// layout needs no code and an unchanged one no clicks.
+model ReconciliationMapping {
+  id          String    @id @default(uuid(7)) @db.Char(36)
+  /// Lower case, so "Inspire" and "inspire " are one sender.
+  sender      String    @unique @db.VarChar(100)
+  /// Field name to 0-based column index.
+  columns     Json
+  /// 0-based index of the row that holds the column names.
+  headerRow   Int       @map("header_row")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime? @map("deleted_at") @db.DateTime(3)
+  createdById String    @map("created_by") @db.Char(36)
+  version     Int       @default(1)
+
+  @@map("reconciliation_mappings")
+}
+
+/// One uploaded commission statement for a month (spec §8.1 step 8, ADR 0015).
+model ReconciliationImport {
+  id          String               @id @default(uuid(7)) @db.Char(36)
+  sender      String               @db.VarChar(100)
+  /// The provider the statement pays for; only its orders are matched or listed as missing.
+  provider    String               @default("rogers")
+  /// First day of the commission month.
+  month       DateTime             @db.Date
+  fileId      String               @map("file_id") @db.Char(36)
+  file        StoredFile           @relation(fields: [fileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  status      ReconciliationStatus @default(mapping)
+  /// The mapping used, kept with the import: null until columns are chosen.
+  columns     Json?
+  headerRow   Int?                 @map("header_row")
+  appliedAt   DateTime?            @map("applied_at") @db.DateTime(3)
+  appliedById String?              @map("applied_by") @db.Char(36)
+  /// What applying did, by order id and amount only (no personal data), kept for the record.
+  result      Json?
+  /// Rows per highlight, kept current by mapping and matching, so lists need not read the rows.
+  counts      Json?
+  rows        ReconciliationRow[]
+  createdAt   DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?            @map("deleted_at") @db.DateTime(3)
+  createdById String               @map("created_by") @db.Char(36)
+  version     Int                  @default(1)
+
+  @@index([month, provider])
+  @@index([fileId])
+  @@map("reconciliation_imports")
+}
+
+/// One row of an uploaded statement, as read, with the order it was matched to. Amounts and memos
+/// are read from the cells with the import's mapping, so a new mapping needs no rewrite.
+model ReconciliationRow {
+  id          String               @id @default(uuid(7)) @db.Char(36)
+  importId    String               @map("import_id") @db.Char(36)
+  import      ReconciliationImport @relation(fields: [importId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// 1-based, as the spreadsheet numbers it.
+  rowNumber   Int                  @map("row_number")
+  /// The row's cells as text. Personal data: blanked by a purge (ADR 0013).
+  cells       Json
+  match       StatementMatch       @default(none)
+  /// The amount column read as cents when the columns are mapped; null when it holds no amount.
+  amountCents BigInt?              @map("amount_cents")
+  orderId     String?              @map("order_id") @db.Char(36)
+  order       Order?               @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt   DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt   DateTime?            @map("deleted_at") @db.DateTime(3)
+  createdById String               @map("created_by") @db.Char(36)
+  version     Int                  @default(1)
+
+  @@unique([importId, rowNumber])
+  @@index([importId, match])
+  @@index([orderId])
+  @@map("reconciliation_rows")
 }

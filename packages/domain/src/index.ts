@@ -19,6 +19,7 @@ export * from './permissions.js';
 export * from './policy.js';
 export * from './public-services.js';
 export * from './reconciliation.js';
+export * from './statement.js';
 export * from './result.js';
 export * from './agreements.js';
 export * from './api-tokens.js';

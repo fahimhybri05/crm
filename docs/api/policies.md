@@ -62,6 +62,10 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
 | `items[].config.retention.importMonths` | integer | minimum 12, maximum 240 |
 | `items[].config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
+| `items[].config.reconciliation` | object | Default: `{"cancelKeywords":["cancel","cxl"],"clawbackKeywords":["disconnect","chargeback","charge back","clawback","claw back"],"varianceToleranceCents":500}` |
+| `items[].config.reconciliation.cancelKeywords` | list of string | at most 30 items |
+| `items[].config.reconciliation.clawbackKeywords` | list of string | at most 30 items |
+| `items[].config.reconciliation.varianceToleranceCents` | integer | minimum 0, maximum 1000000 |
 | `items[].config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}}` |
 | `items[].config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
 | `items[].config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}` |
@@ -151,6 +155,15 @@ Response shape, with example values:
           "importMonths": 1,
           "lookupLogDays": 1
         },
+        "reconciliation": {
+          "cancelKeywords": [
+            "text"
+          ],
+          "clawbackKeywords": [
+            "text"
+          ],
+          "varianceToleranceCents": 1
+        },
         "notifications": {
           "installDigestHour": 1,
           "emailDefaults": {
@@ -229,6 +242,10 @@ Response shape, with example values:
 | `config.retention.agreementMonths` | integer | yes | minimum 1, maximum 240 |
 | `config.retention.importMonths` | integer | yes | minimum 12, maximum 240 |
 | `config.retention.lookupLogDays` | integer | yes | minimum 7, maximum 365 |
+| `config.reconciliation` | object | no | Default: `{"cancelKeywords":["cancel","cxl"],"clawbackKeywords":["disconnect","chargeback","charge back","clawback","claw back"],"varianceToleranceCents":500}` |
+| `config.reconciliation.cancelKeywords` | list of string | yes | at most 30 items |
+| `config.reconciliation.clawbackKeywords` | list of string | yes | at most 30 items |
+| `config.reconciliation.varianceToleranceCents` | integer | yes | minimum 0, maximum 1000000 |
 | `config.notifications` | object | no | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}}` |
 | `config.notifications.installDigestHour` | integer | yes | minimum 0, maximum 23 |
 | `config.notifications.emailDefaults` | object | no | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}` |
@@ -288,6 +305,10 @@ Response shape, with example values:
 | `config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
 | `config.retention.importMonths` | integer | minimum 12, maximum 240 |
 | `config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
+| `config.reconciliation` | object | Default: `{"cancelKeywords":["cancel","cxl"],"clawbackKeywords":["disconnect","chargeback","charge back","clawback","claw back"],"varianceToleranceCents":500}` |
+| `config.reconciliation.cancelKeywords` | list of string | at most 30 items |
+| `config.reconciliation.clawbackKeywords` | list of string | at most 30 items |
+| `config.reconciliation.varianceToleranceCents` | integer | minimum 0, maximum 1000000 |
 | `config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}}` |
 | `config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
 | `config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}` |
@@ -373,6 +394,15 @@ Response shape, with example values:
       "agreementMonths": 1,
       "importMonths": 1,
       "lookupLogDays": 1
+    },
+    "reconciliation": {
+      "cancelKeywords": [
+        "text"
+      ],
+      "clawbackKeywords": [
+        "text"
+      ],
+      "varianceToleranceCents": 1
     },
     "notifications": {
       "installDigestHour": 1,

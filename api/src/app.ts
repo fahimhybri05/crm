@@ -40,6 +40,8 @@ import { NotificationsController } from './notifications/notifications.controlle
 import { NotificationsService } from './notifications/notifications.service.js';
 import { AdSpendController } from './ad-spend/ad-spend.controller.js';
 import { AdSpendService } from './ad-spend/ad-spend.service.js';
+import { ReconciliationController } from './reconciliation/reconciliation.controller.js';
+import { ReconciliationService } from './reconciliation/reconciliation.service.js';
 import { SuggestionsService } from './commission/suggestions.service.js';
 import { Notifier } from './notifications/notifier.js';
 import { OutboxController } from './outbox/outbox.controller.js';
@@ -125,6 +127,7 @@ export function appModule(
       OutboxController,
       NotificationsController,
       AdSpendController,
+      ReconciliationController,
     ],
     providers: [
       { provide: CONFIG, useValue: config },
@@ -161,6 +164,7 @@ export function appModule(
       OutboxRelay,
       NotificationsService,
       AdSpendService,
+      ReconciliationService,
       SuggestionsService,
       Notifier,
     ],

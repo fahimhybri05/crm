@@ -318,6 +318,11 @@ export class RetentionService {
       { OR: [{ id: { in: importRowIds } }, { orderId: { in: orderIds } }] },
       now,
     );
+    // Commission statement rows matched to the orders; the import keeps its applied result by id.
+    await tx.reconciliationRow.updateMany({
+      where: { orderId: { in: orderIds } },
+      data: { cells: [], version: { increment: 1 } },
+    });
     // Open exceptions block the purge; this only empties settled ones.
     await tx.orderException.updateMany({
       where: {

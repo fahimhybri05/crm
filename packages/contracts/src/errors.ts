@@ -41,6 +41,8 @@ export const ERROR_CODES = {
   ],
   lead_converted: [409, 'The lead was converted to an order, so its status no longer changes.'],
   import_already_uploaded: [409, 'The same file was already imported.'],
+  statement_applied: [409, 'The statement was applied, so it no longer changes.'],
+  statement_not_mapped: [409, 'Map the statement columns first.'],
   import_not_ready: [409, 'The import is not in a state that allows this action.'],
   import_unconfirmed: [409, 'The import uses business meanings that are not confirmed yet.'],
   import_changed_since: [

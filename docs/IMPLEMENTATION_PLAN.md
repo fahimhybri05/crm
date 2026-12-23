@@ -217,6 +217,7 @@ These answers are provisional. Each is stored as versioned policy and can be cha
    - A $0 line sets its pay status from two keyword lists in Business rules: cancelled (such as "cancel", "cxl") and clawback (such as "disconnect", "chargeback"), case ignored. A $0 line that matches neither is listed as "$0, no reason" for review, never as paid or missing.
    - A negative line is a clawback. An order installed in the month and absent from the file is missing; $0 lines are listed separately in the Missing Sales report.
    - Matching only previews. The Super Admin applies the changes in one step; each is an audited commission event tagged with the import, and re-running an import changes nothing already applied.
+   - **Built in 0.27.0 on synthetic files (ADR 0015).** A $0 line marked cancelled is listed for review rather than voided, because no allowed commission step voids an expected payment by hand. Check the build against the first real statement.
    - Gaps to close with the sample: the column names and whether the header row moves; how a business line shows (short name, phone only); whether one order can have several lines; the memo wording for cancels and clawbacks; the amount format (sign, currency, thousands separators); and which month a line belongs to.
 5. How much commission is due per product? Is there a deadline for disputing a missing payment?
 
