@@ -532,7 +532,7 @@ Response shape, with example values:
 
 ### Errors
 
-`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `contact_required` (422), `duplicate_account` (409), `invalid_reference` (422), `idempotency_key_reused` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `contact_required` (422), `duplicate_account` (409), `invalid_reference` (422), `idempotency_key_reused` (409), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -774,7 +774,7 @@ Response shape, with example values:
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `duplicate_account` (409), `invalid_reference` (422), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `duplicate_account` (409), `invalid_reference` (422), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -1776,7 +1776,7 @@ Response shape, with example values:
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 

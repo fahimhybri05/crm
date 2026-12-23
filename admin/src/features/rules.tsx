@@ -10,6 +10,7 @@ import {
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
+import Link from 'next/link';
 import { DataTable } from '@/components/data-table';
 import { COMMISSION_LABELS } from '@/components/line-status';
 import { Page, Panel } from '@/components/page';
@@ -298,6 +299,90 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
               change({ statusLookup: { ...config.statusLookup, maxOrders: value } })
             }
           />
+        </div>
+      </Panel>
+      <Panel
+        title="Personal data retention"
+        description={
+          <>
+            How long personal data is kept before it is listed for purging on the{' '}
+            <Link href="/retention" className="underline underline-offset-2">
+              Retention
+            </Link>{' '}
+            page. A purge blanks names, contact details, addresses, notes and files; orders and
+            amounts stay. Nothing is purged until a Super Admin confirms the list, and only while
+            the purge is switched on. A purge cannot be undone except from a backup.
+          </>
+        }
+      >
+        <div className="grid gap-4">
+          <CheckField
+            label="Allow the scheduled purge"
+            checked={config.retention.enabled}
+            disabled={!canEdit}
+            onChange={(event) =>
+              change({ retention: { ...config.retention, enabled: event.target.checked } })
+            }
+          />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <WholeNumberField
+              label="Customers: months after their last order ended"
+              min={12}
+              max={240}
+              value={config.retention.customerMonths}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, customerMonths: value } })
+              }
+            />
+            <WholeNumberField
+              label="Leads never converted: months after their last change"
+              max={240}
+              value={config.retention.leadMonths}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, leadMonths: value } })
+              }
+            />
+            <WholeNumberField
+              label="Agent applications not accepted: months after their last change"
+              max={240}
+              value={config.retention.applicantMonths}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, applicantMonths: value } })
+              }
+            />
+            <WholeNumberField
+              label="Uploaded files: months after upload"
+              max={240}
+              value={config.retention.agreementMonths}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, agreementMonths: value } })
+              }
+            />
+            <WholeNumberField
+              label="Imported order files: months after import"
+              min={12}
+              max={240}
+              value={config.retention.importMonths}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, importMonths: value } })
+              }
+            />
+            <WholeNumberField
+              label="Order status lookup log: days kept"
+              min={7}
+              max={365}
+              value={config.retention.lookupLogDays}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, lookupLogDays: value } })
+              }
+            />
+          </div>
         </div>
       </Panel>
       <CommissionRules

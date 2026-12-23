@@ -62,6 +62,7 @@ export function leadSummary(lead: SummaryRow, today: IsoDate): LeadSummary {
     followUpOverdue: open && followUpOverdue(followUpOn, today),
     duplicateOfId: lead.duplicateOfId,
     convertedOrderId: lead.convertedOrderId,
+    purgedAt: lead.purgedAt?.toISOString() ?? null,
     createdAt: lead.createdAt.toISOString(),
   };
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { api, type ResponseOf } from '@crm/contracts';
-import { Eye, Pencil, Plus } from 'lucide-react';
+import { Eye, Pencil, Plus, ShieldX } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -10,11 +10,13 @@ import { DataTable } from '@/components/data-table';
 import { Facts, Page, Panel } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Empty, ErrorNotice, Loading } from '@/components/ui/feedback';
+import { Empty, ErrorNotice, Loading, Notice } from '@/components/ui/feedback';
 import { TextField } from '@/components/ui/field';
 import { useAction, useApi } from '@/lib/api';
+import { formatTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { orderColumns } from './orders-table';
+import { PurgeRequestDialog } from './retention';
 
 type Customer = ResponseOf<typeof api.customers.get>;
 
@@ -22,6 +24,7 @@ export function CustomerPage({ id }: { id: string }) {
   const router = useRouter();
   const { can } = useSession();
   const [isEditing, setEditing] = useState(false);
+  const [isPurging, setPurging] = useState(false);
   const { data: customer, error, refetch } = useApi(api.customers.get, { params: { id } });
   const reveal = useAction(api.customers.reveal, []);
   if (error) {
@@ -33,15 +36,22 @@ export function CustomerPage({ id }: { id: string }) {
   }
   if (!customer) return <Loading />;
   const contact = reveal.data ?? customer;
-  const canReveal = can('customers.unmask') && !reveal.data;
+  const purged = customer.purgedAt !== null;
+  const canReveal = can('customers.unmask') && !reveal.data && !purged;
   return (
     <Page
-      title={customer.name || 'No name'}
+      title={purged ? 'Personal data removed' : customer.name || 'No name'}
       about={customer.type === 'business' && 'Business customer'}
       back={{ href: '/customers', label: 'Customers' }}
       actions={
         <>
-          {can('customers.edit') && (
+          {can('retention.purge') && !purged && (
+            <Button variant="quiet" onClick={() => setPurging(true)}>
+              <ShieldX aria-hidden />
+              Purge personal data
+            </Button>
+          )}
+          {can('customers.edit') && !purged && (
             <Button onClick={() => setEditing(true)}>
               <Pencil aria-hidden />
               Edit customer
@@ -58,6 +68,12 @@ export function CustomerPage({ id }: { id: string }) {
         </>
       }
     >
+      {purged && customer.purgedAt && (
+        <Notice tone="neutral">
+          The name, contact details and addresses of this customer were removed on{' '}
+          {formatTime(customer.purgedAt)}. Its orders and amounts are kept.
+        </Notice>
+      )}
       <Panel
         title="Contact details"
         actions={
@@ -108,6 +124,14 @@ export function CustomerPage({ id }: { id: string }) {
           empty={<Empty title="No orders" />}
         />
       </Panel>
+      {isPurging && (
+        <PurgeRequestDialog
+          kind="customer"
+          id={customer.id}
+          name={customer.name}
+          onClose={() => setPurging(false)}
+        />
+      )}
       <Dialog title={`Edit ${customer.name}`} open={isEditing} onClose={() => setEditing(false)}>
         <EditCustomer
           customer={customer}

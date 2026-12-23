@@ -75,6 +75,10 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `import_not_ready` | 409 | The import is not in a state that allows this action. |
 | `import_unconfirmed` | 409 | The import uses business meanings that are not confirmed yet. |
 | `import_changed_since` | 409 | Orders from this import were changed later, so it cannot be undone. |
+| `retention_disabled` | 409 | The scheduled purge is switched off. Switch it on under Business rules first. |
+| `purge_count_changed` | 409 | The number of records due changed since the list was shown. Reload it and confirm again. |
+| `purge_blocked` | 409 | The customer has an order still running or commission not settled, so the personal data must stay. |
+| `already_purged` | 409 | The personal data of this record was already removed. |
 | `if_match_required` | 428 | The If-Match header is missing. |
 | `file_too_large` | 413 | The file is too large. |
 | `transition_not_allowed` | 422 | The status cannot change this way. |
@@ -232,6 +236,15 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/api-tokens` | [List API tokens, newest first](api-tokens.md#list-api-tokens-newest-first) | `api_tokens.manage` |
 | POST | `/api-tokens` | [Create an API token for yourself](api-tokens.md#create-an-api-token-for-yourself) | `api_tokens.manage` |
 | POST | `/api-tokens/:id/revoke` | [Revoke an API token](api-tokens.md#revoke-an-api-token) | `api_tokens.manage` |
+
+### [Data retention](retention.md)
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/retention` | [How many records are past their retention period, kind by kind](retention.md#how-many-records-are-past-their-retention-period-kind-by-kind) | `retention.purge` |
+| GET | `/retention/due` | [List the records of one kind that are due, oldest change first](retention.md#list-the-records-of-one-kind-that-are-due-oldest-change-first) | `retention.purge` |
+| POST | `/retention/purge` | [Remove the personal data of every record of one kind that is due](retention.md#remove-the-personal-data-of-every-record-of-one-kind-that-is-due) | `retention.purge` |
+| POST | `/retention/requests` | [Remove the personal data of one customer, lead or applicant on request](retention.md#remove-the-personal-data-of-one-customer-lead-or-applicant-on-request) | `retention.purge` |
 
 ### [outbox](outbox.md)
 

@@ -34,6 +34,7 @@ export const PERMISSIONS = [
   'policies.manage',
   'users.manage',
   'api_tokens.manage',
+  'retention.purge',
   'audit.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -62,6 +63,7 @@ const OWNER_ONLY: readonly Permission[] = [
   'policies.manage',
   'users.manage',
   'api_tokens.manage',
+  'retention.purge',
   'commission.rates',
   'cms.manage',
 ];

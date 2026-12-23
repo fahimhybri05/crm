@@ -86,19 +86,56 @@ for (const entry of readdirSync(directory)) {
 }
 console.info(`Backup written to ${file}`);
 
-// Uploaded files are never changed or removed, so a mirror next to the dumps stays complete:
-// each run copies only what is new. The dump and the mirror together restore the CRM.
+// Uploaded files are never changed, so a mirror next to the dumps stays complete: each run copies
+// only what is new. A file the retention purge removed (ADR 0013) moves to files-removed/<stamp>
+// and is kept as long as the dumps that still list it, then deleted with them. The dump and the
+// mirror together restore the CRM.
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const setting = process.env.FILE_STORAGE_DIR || 'storage/files';
 const files = isAbsolute(setting) ? setting : resolve(root, setting);
 if (existsSync(files)) {
-  const copy = spawn('rsync', ['-a', '--ignore-existing', `${files}/`, join(directory, 'files/')], {
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
+  const removed = join(directory, 'files-removed');
+  const mirror = join(directory, 'files');
+  // A purge removes a few files at a time. Far fewer files in storage than in the mirror means a
+  // wrong FILE_STORAGE_DIR or an unmounted disk, so nothing is moved aside then.
+  const stored = countFiles(files);
+  const mirrored = countFiles(mirror);
+  const followRemovals = stored * 2 >= mirrored;
+  if (!followRemovals) {
+    console.error(
+      `${files} holds ${stored} files and the backup ${mirrored}. Files missing from storage were kept in the backup; check FILE_STORAGE_DIR.`,
+    );
+  }
+  const copy = spawn(
+    'rsync',
+    [
+      '-a',
+      '--ignore-existing',
+      ...(followRemovals ? ['--delete', '--backup', `--backup-dir=${join(removed, stamp)}`] : []),
+      `${files}/`,
+      `${mirror}/`,
+    ],
+    { stdio: ['ignore', 'inherit', 'inherit'] },
+  );
   const [code] = (await once(copy, 'exit')) as [number | null];
   if (code !== 0) {
     console.error(`Copying the uploaded files failed: rsync stopped with code ${code}`);
     process.exit(1);
   }
-  console.info(`Uploaded files copied to ${join(directory, 'files')}`);
+  console.info(`Uploaded files copied to ${mirror}`);
+  if (existsSync(removed)) {
+    for (const entry of readdirSync(removed)) {
+      const taken = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/.test(entry)
+        ? Date.parse(entry.replace(/T(\d\d)-(\d\d)-(\d\d)/, 'T$1:$2:$3Z'))
+        : Number.NaN;
+      if (taken < oldest) rmSync(join(removed, entry), { recursive: true, force: true });
+    }
+  }
+}
+
+function countFiles(folder: string): number {
+  if (!existsSync(folder)) return 0;
+  return readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) =>
+    entry.isFile(),
+  ).length;
 }

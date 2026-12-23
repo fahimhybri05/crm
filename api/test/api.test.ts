@@ -1,12 +1,16 @@
 import { api, allEndpoints, toHttpRequest, type Endpoint, type ResponseOf } from '@crm/contracts';
-import { Prisma } from '@crm/db';
-import { apiTokenMayCall, PERMISSIONS, type ApiTokenScope } from '@crm/domain';
+import { Prisma, SYSTEM_USER_ID } from '@crm/db';
+import { apiTokenMayCall, PERMISSIONS, RETENTION_DEFAULTS, type ApiTokenScope } from '@crm/domain';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sha256, totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
 import { issueFormToken } from '../src/website/form-token.js';
 import { CommissionEngine, StaleContext } from '../src/commission/engine.js';
 import { Notifier } from '../src/notifications/notifier.js';
+import { FILE_STORAGE } from '../src/common/tokens.js';
+import type { FileStorage } from '../src/files/storage.js';
+import { RetentionService } from '../src/retention/retention.service.js';
+import { ImportRowOrderBackfill } from '../src/imports/import-row-orders.js';
 import {
   APP_SECRET,
   PASSWORD,
@@ -4342,6 +4346,357 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       await world.runJobs();
       expect(mailTo(first.email)).toEqual([]);
       expect(mailTo(second.email)).toHaveLength(1);
+    });
+  });
+
+  describe('Retention', () => {
+    const yearsAgo = (years: number) => new Date(Date.now() - years * 366 * 86_400_000);
+    const prisma = () => world.app.prisma;
+
+    it('links import rows committed before 0.23.0 to their order', async () => {
+      const order = await createOrder();
+      const batch = await prisma().import.create({
+        data: {
+          fileName: 'before-retention.csv',
+          fileHash: 'e'.repeat(63) + (provider === 'mysql' ? '1' : '0'),
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+      const unlinked = await prisma().importRow.create({
+        data: {
+          importId: batch.id,
+          rowNumber: 1,
+          status: 'committed',
+          raw: { Name: 'Synthetic, Row' },
+          result: { action: 'create', orderId: order.id },
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+
+      const backfill = new ImportRowOrderBackfill(prisma());
+      let read = 0;
+      for (let step = await backfill.step(); step > 0; step = await backfill.step()) read += step;
+
+      expect(read).toBeGreaterThanOrEqual(1);
+      const row = await prisma().importRow.findUniqueOrThrow({ where: { id: unlinked.id } });
+      expect(row.orderId).toBe(order.id);
+      expect(row.updatedAt).toEqual(unlinked.updatedAt);
+      expect(await backfill.step()).toBe(0);
+    });
+
+    it('lists what is past its period and purges it only when switched on and confirmed', async () => {
+      const order = await createOrder({
+        customer: {
+          type: 'person',
+          firstName: 'Olive',
+          lastName: 'Oldcustomer',
+          phone: '604-555-0177',
+          email: 'olive@example.com',
+        },
+      });
+      await move(order.id, 'cancelled', { reason: 'Customer changed their mind' });
+      await owner.ok(api.orders.addNote, {
+        params: { id: order.id },
+        body: { body: 'Olive asked to call at 5' },
+      });
+      const lead = await owner.ok(api.leads.create, {
+        body: { name: 'Lena Oldlead', phone: `604 555 ${provider === 'mysql' ? '28' : '18'}11` },
+      });
+      await owner.ok(api.leads.addNote, {
+        params: { id: lead.id },
+        body: { body: 'Lena prefers email' },
+      });
+      const storage = world.app.nest.get<FileStorage>(FILE_STORAGE);
+      const storageKey = await storage.put(Buffer.from('%PDF-1.4 synthetic'), 'pdf');
+      const file = await prisma().storedFile.create({
+        data: {
+          sha256: 'c'.repeat(64),
+          byteSize: 18,
+          mimeType: 'application/pdf',
+          originalName: 'olive-agreement.pdf',
+          storageKey,
+          orderId: order.id,
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+
+      // A later import that matched the order holds the customer's data too.
+      const laterImport = await prisma().import.create({
+        data: {
+          fileName: 'later.csv',
+          fileHash: 'f'.repeat(63) + (provider === 'mysql' ? '1' : '0'),
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+      const laterRow = await prisma().importRow.create({
+        data: {
+          importId: laterImport.id,
+          rowNumber: 1,
+          status: 'committed',
+          raw: { Name: 'Oldcustomer, Olive' },
+          result: { action: 'unchanged', orderId: order.id },
+          orderId: order.id,
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+      // The agreement of an order still owed commission is evidence, so it is kept past its period.
+      const running = await install();
+      const evidenceKey = await storage.put(Buffer.from('%PDF-1.4 evidence'), 'pdf');
+      const evidence = await prisma().storedFile.create({
+        data: {
+          sha256: 'd'.repeat(64),
+          byteSize: 17,
+          mimeType: 'application/pdf',
+          originalName: 'evidence.pdf',
+          storageKey: evidenceKey,
+          orderId: running.id,
+          createdById: SYSTEM_USER_ID,
+          createdAt: yearsAgo(3),
+        },
+      });
+      const loose = await prisma().storedFile.create({
+        data: {
+          sha256: 'e'.repeat(64),
+          byteSize: 17,
+          mimeType: 'application/pdf',
+          originalName: 'loose.pdf',
+          storageKey: await storage.put(Buffer.from('%PDF-1.4 loose'), 'pdf'),
+          createdById: SYSTEM_USER_ID,
+          createdAt: yearsAgo(3),
+        },
+      });
+
+      const before = await owner.ok(api.retention.summary);
+      // Nothing of the new records is due until it is old enough.
+      expect(before.due).toMatchObject({ customers: 0, leads: 0 });
+      await prisma().order.update({ where: { id: order.id }, data: { updatedAt: yearsAgo(8) } });
+      await prisma().customer.update({
+        where: { id: order.customer.id },
+        data: { updatedAt: yearsAgo(8) },
+      });
+      await prisma().lead.update({ where: { id: lead.id }, data: { updatedAt: yearsAgo(3) } });
+      const summary = await owner.ok(api.retention.summary);
+      expect(summary).toMatchObject({ enabled: false, due: { customers: 1, leads: 1 } });
+      const listed = await owner.ok(api.retention.due, { query: { kind: 'customers', limit: 10 } });
+      expect(listed.items.map((item) => item.label)).toEqual(['Olive Oldcustomer']);
+
+      expect(
+        (await owner.fails(api.retention.purge, { body: { kind: 'customers', count: 1 } })).code,
+      ).toBe('retention_disabled');
+      const { items } = await owner.ok(api.policies.list);
+      const current = items.find((item) => item.effectiveFrom <= today) ?? items[0];
+      if (!current) throw new Error('No policy');
+      await owner.ok(api.policies.create, {
+        body: {
+          effectiveFrom: today,
+          reason: 'Switch on the retention purge',
+          config: { ...current.config, retention: { ...RETENTION_DEFAULTS, enabled: true } },
+        },
+      });
+      expect(
+        (await owner.fails(api.retention.purge, { body: { kind: 'customers', count: 2 } })).code,
+      ).toBe('purge_count_changed');
+      expect(
+        await owner.ok(api.retention.purge, { body: { kind: 'customers', count: 1 } }),
+      ).toEqual({
+        purged: 1,
+      });
+
+      const customer = await prisma().customer.findUniqueOrThrow({
+        where: { id: order.customer.id },
+        include: { addresses: true },
+      });
+      expect(customer).toMatchObject({ firstName: null, lastName: '', phone: null, email: null });
+      expect(customer.purgedAt).not.toBeNull();
+      expect(customer.addresses.every((a) => a.street === null && a.rawText === '')).toBe(true);
+      const kept = await prisma().order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: { notes: true, files: true },
+      });
+      expect(kept).toMatchObject({ serviceStatus: 'cancelled', commissionStatus: 'void' });
+      expect(kept.searchText).not.toContain('olive');
+      expect(kept.notes.map((note) => note.body)).toEqual(['']);
+      expect(kept.files[0]).toMatchObject({ id: file.id, originalName: '' });
+      await expect(storage.read(storageKey)).rejects.toThrow();
+      expect((await owner.raw({ method: 'GET', url: `/files/${file.id}/download` })).status).toBe(
+        404,
+      );
+      const audits = await prisma().auditLog.findMany({
+        where: { action: 'retention.purged', entityId: order.customer.id },
+      });
+      expect(audits).toHaveLength(1);
+      expect(JSON.stringify(audits)).not.toMatch(/olive/i);
+
+      const shown = await owner.ok(api.customers.get, { params: { id: order.customer.id } });
+      expect(shown.purgedAt).not.toBeNull();
+      const edit = await owner.fails(
+        api.customers.update,
+        { params: { id: order.customer.id }, body: { firstName: 'Back' } },
+        { version: shown.version },
+      );
+      expect(edit.code).toBe('already_purged');
+      expect(
+        (
+          await owner.fails(api.orders.create, {
+            body: { ...orderBody(), customer: undefined, customerId: order.customer.id },
+          })
+        ).code,
+      ).toBe('already_purged');
+      expect(
+        (
+          await owner.fails(api.orders.addNote, {
+            params: { id: order.id },
+            body: { body: 'Olive called' },
+          })
+        ).code,
+      ).toBe('already_purged');
+      expect(
+        await prisma().importRow.findUniqueOrThrow({ where: { id: laterRow.id } }),
+      ).toMatchObject({ raw: {}, issues: [] });
+
+      const files = await owner.ok(api.retention.due, { query: { kind: 'agreements', limit: 50 } });
+      expect(files.items.map((item) => item.id)).toEqual([loose.id]);
+      await owner.ok(api.retention.purge, { body: { kind: 'agreements', count: 1 } });
+      expect(
+        await prisma().storedFile.findUniqueOrThrow({ where: { id: evidence.id } }),
+      ).toMatchObject({
+        purgedAt: null,
+        originalName: 'evidence.pdf',
+      });
+      await expect(storage.read(evidenceKey)).resolves.toBeDefined();
+      expect(
+        (await prisma().storedFile.findUniqueOrThrow({ where: { id: loose.id } })).purgedAt,
+      ).not.toBeNull();
+
+      await owner.ok(api.retention.purge, { body: { kind: 'leads', count: 1 } });
+      const purgedLead = await prisma().lead.findUniqueOrThrow({
+        where: { id: lead.id },
+        include: { notes: true },
+      });
+      expect(purgedLead).toMatchObject({ name: '', phone: '', searchText: '' });
+      expect(purgedLead.notes.map((note) => note.body)).toEqual(['']);
+      expect(
+        (await owner.fails(api.leads.addNote, { params: { id: lead.id }, body: { body: 'Again' } }))
+          .code,
+      ).toBe('already_purged');
+      expect((await owner.ok(api.retention.summary)).due).toMatchObject({ customers: 0, leads: 0 });
+    });
+
+    it('purges one person on request, never while money is unsettled', async () => {
+      const running = await install({
+        customer: {
+          type: 'person',
+          firstName: 'Rita',
+          lastName: 'Running',
+          phone: '604-555-0178',
+          email: 'rita@example.com',
+        },
+      });
+      const request = (kind: 'customer' | 'lead' | 'applicant', id: string, confirmName: string) =>
+        owner.raw(
+          toHttpRequest(api.retention.request, {
+            body: { kind, id, confirmName, reason: 'Privacy request by phone, 2026-12-22' },
+          }),
+        );
+      const blocked = await owner.fails(api.retention.request, {
+        body: {
+          kind: 'customer',
+          id: running.customer.id,
+          confirmName: 'Rita Running',
+          reason: 'Asked',
+        },
+      });
+      expect(blocked.code).toBe('purge_blocked');
+
+      const lead = await owner.ok(api.leads.create, {
+        body: { name: 'Petra Private', phone: `604 555 ${provider === 'mysql' ? '28' : '18'}12` },
+      });
+      const wrong = await owner.fails(api.retention.request, {
+        body: { kind: 'lead', id: lead.id, confirmName: 'Someone Else', reason: 'Asked' },
+      });
+      expect(wrong.code).toBe('validation_failed');
+      expect((await request('lead', lead.id, '  petra   PRIVATE ')).status).toBe(200);
+      expect((await owner.ok(api.leads.get, { params: { id: lead.id } })).purgedAt).not.toBeNull();
+      const again = await owner.fails(api.retention.request, {
+        body: { kind: 'lead', id: lead.id, confirmName: 'Petra Private', reason: 'Asked' },
+      });
+      expect(again.code).toBe('already_purged');
+
+      const applicant = await prisma().agentApplication.create({
+        data: {
+          name: 'Ari Applicant',
+          phone: '+16045550179',
+          email: 'ari@example.com',
+          searchText: 'ari applicant',
+          consentText: 'You may contact me.',
+          consentAt: new Date(),
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+      expect((await request('applicant', applicant.id, 'Ari Applicant')).status).toBe(200);
+      expect(
+        await prisma().agentApplication.findUniqueOrThrow({ where: { id: applicant.id } }),
+      ).toMatchObject({ name: '', email: '', phone: '' });
+      const audit = await prisma().auditLog.findFirstOrThrow({
+        where: { action: 'retention.requested', entityId: applicant.id },
+      });
+      expect(audit.entity).toBe('agent_application');
+      const changed = await owner.fails(
+        api.applicants.update,
+        { params: { id: applicant.id }, body: { status: 'accepted' } },
+        { version: applicant.version + 1 },
+      );
+      expect(changed.code).toBe('already_purged');
+
+      // An open exception, such as R2 (paid after a cancel), keeps the customer until it is settled.
+      const disputed = await createOrder({
+        customer: {
+          type: 'person',
+          firstName: 'Ezra',
+          lastName: 'Exception',
+          phone: '604-555-0180',
+          email: 'ezra@example.com',
+        },
+      });
+      await move(disputed.id, 'cancelled', { reason: 'Changed their mind' });
+      await prisma().orderException.create({
+        data: {
+          orderId: disputed.id,
+          ruleCode: 'R2',
+          severity: 'error',
+          createdById: SYSTEM_USER_ID,
+        },
+      });
+      const held = await owner.fails(api.retention.request, {
+        body: {
+          kind: 'customer',
+          id: disputed.customer.id,
+          confirmName: 'Ezra Exception',
+          reason: 'Asked',
+        },
+      });
+      expect(held).toMatchObject({
+        code: 'purge_blocked',
+        detail: expect.stringMatching(/exception/),
+      });
+      expect((await dataEntry.raw(toHttpRequest(api.retention.summary))).status).toBe(403);
+    });
+
+    it('removes lookup log rows only once they are past their period', async () => {
+      const row = { accountHash: 'd'.repeat(64), clientHash: 'e'.repeat(64), found: false };
+      const createdById = SYSTEM_USER_ID;
+      const old = await prisma().statusLookup.create({
+        data: { ...row, createdById, createdAt: new Date(Date.now() - 40 * 86_400_000) },
+      });
+      const recent = await prisma().statusLookup.create({
+        data: { ...row, createdById, createdAt: new Date(Date.now() - 10 * 86_400_000) },
+      });
+      await world.app.nest.get(RetentionService).dailyCleanUp();
+      const left = await prisma().statusLookup.findMany({
+        where: { id: { in: [old.id, recent.id] } },
+        select: { id: true },
+      });
+      expect(left).toEqual([{ id: recent.id }]);
     });
   });
 });

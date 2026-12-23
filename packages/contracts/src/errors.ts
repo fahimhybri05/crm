@@ -47,6 +47,19 @@ export const ERROR_CODES = {
     409,
     'Orders from this import were changed later, so it cannot be undone.',
   ],
+  retention_disabled: [
+    409,
+    'The scheduled purge is switched off. Switch it on under Business rules first.',
+  ],
+  purge_count_changed: [
+    409,
+    'The number of records due changed since the list was shown. Reload it and confirm again.',
+  ],
+  purge_blocked: [
+    409,
+    'The customer has an order still running or commission not settled, so the personal data must stay.',
+  ],
+  already_purged: [409, 'The personal data of this record was already removed.'],
   if_match_required: [428, 'The If-Match header is missing.'],
   file_too_large: [413, 'The file is too large.'],
   transition_not_allowed: [422, 'The status cannot change this way.'],

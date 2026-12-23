@@ -252,6 +252,73 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       await expect(prisma.orderException.create({ data })).resolves.toBeDefined();
     });
 
+    it('lets a lead note change only by its purge, once, and never be deleted', async () => {
+      const status = await prisma.leadStatus.findFirstOrThrow();
+      const lead = await prisma.lead.create({
+        data: {
+          channel: 'website',
+          name: 'Example Lead',
+          phone: '+15550000000',
+          searchText: 'example lead',
+          statusId: status.id,
+          createdById,
+        },
+      });
+      const note = await prisma.leadNote.create({
+        data: { leadId: lead.id, body: 'Call back', createdById },
+      });
+      const where = { id: note.id };
+      await expect(prisma.leadNote.update({ where, data: { body: 'Edited' } })).rejects.toThrow(
+        'UPDATE on lead_notes is not allowed',
+      );
+      await expect(
+        prisma.leadNote.update({ where, data: { purgedAt: new Date(), createdById: lead.id } }),
+      ).rejects.toThrow('UPDATE on lead_notes is not allowed');
+      await expect(
+        prisma.leadNote.update({ where, data: { body: 'Rewritten', purgedAt: new Date() } }),
+      ).rejects.toThrow('UPDATE on lead_notes is not allowed');
+      await prisma.leadNote.update({ where, data: { body: '', purgedAt: new Date() } });
+      await expect(prisma.leadNote.update({ where, data: { body: 'Back' } })).rejects.toThrow(
+        'UPDATE on lead_notes is not allowed',
+      );
+      await expect(prisma.leadNote.delete({ where })).rejects.toThrow(
+        'DELETE on lead_notes is not allowed',
+      );
+      // A blank phone is allowed only on a purged lead.
+      await expect(
+        prisma.lead.update({ where: { id: lead.id }, data: { phone: '' } }),
+      ).rejects.toThrow('leads_phone_is_e164');
+      await prisma.lead.update({
+        where: { id: lead.id },
+        data: { phone: '', purgedAt: new Date() },
+      });
+    });
+
+    it('deletes status lookup rows only once they are a week old, and never changes them', async () => {
+      const row = {
+        accountHash: 'a'.repeat(64),
+        clientHash: 'b'.repeat(64),
+        found: false,
+        createdById,
+      };
+      const old = await prisma.statusLookup.create({
+        data: { ...row, createdAt: new Date(Date.now() - 8 * 86_400_000) },
+      });
+      const recent = await prisma.statusLookup.create({
+        data: { ...row, createdAt: new Date(Date.now() - 6 * 86_400_000) },
+      });
+      await expect(
+        prisma.statusLookup.update({ where: { id: old.id }, data: { found: true } }),
+      ).rejects.toThrow('UPDATE on status_lookups is not allowed');
+      await expect(prisma.statusLookup.delete({ where: { id: recent.id } })).rejects.toThrow(
+        'younger than 7 days',
+      );
+      await prisma.statusLookup.delete({ where: { id: old.id } });
+      expect(await prisma.statusLookup.count({ where: { id: { in: [old.id, recent.id] } } })).toBe(
+        1,
+      );
+    });
+
     it('refuses the same import file until the first import is rolled back', async () => {
       const data = { fileName: 'a.csv', fileHash: 'a'.repeat(64), storageKey: 'a', createdById };
       const first = await prisma.import.create({ data });

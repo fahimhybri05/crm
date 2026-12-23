@@ -8,11 +8,13 @@ import { businessToday, toDate } from '../common/format.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
 import { ImportProcessor } from '../imports/import-processor.js';
+import { ImportRowOrderBackfill } from '../imports/import-row-orders.js';
 import { Notifier } from '../notifications/notifier.js';
 import { OutboxRelay } from '../outbox/outbox-relay.js';
 import { Reconciler } from '../orders/reconciler.js';
 import { backfillOrderTypes } from '../orders/order-type.js';
 import { backfillOrderStatuses } from '../orders/status-book.js';
+import { RetentionService } from '../retention/retention.service.js';
 
 const LOCK_MS = 30 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -23,6 +25,7 @@ const AGREEMENTS_PER_PASS = 20;
 @Injectable()
 export class JobsService {
   private readonly logger = new Logger(JobsService.name);
+  private readonly importRowOrders: ImportRowOrderBackfill;
 
   constructor(
     @Inject(PRISMA) private readonly prisma: PrismaClient,
@@ -34,7 +37,10 @@ export class JobsService {
     @Inject(AgreementsService) private readonly agreements: AgreementsService,
     @Inject(OutboxRelay) private readonly outbox: OutboxRelay,
     @Inject(Notifier) private readonly notifier: Notifier,
-  ) {}
+    @Inject(RetentionService) private readonly retention: RetentionService,
+  ) {
+    this.importRowOrders = new ImportRowOrderBackfill(prisma);
+  }
 
   /** Does everything that is due now. */
   async tick(): Promise<void> {
@@ -43,6 +49,7 @@ export class JobsService {
       this.logger.log(`Checked ${result.checked} orders, changed ${result.changed}`);
     });
     await this.daily('delete-expired-sessions', () => this.sessions.deleteExpired());
+    await this.daily('retention-clean-up', () => this.retention.dailyCleanUp());
     // Once a day, from the hour in Business rules: before it, the job is not started at all.
     // Once it has run today, the policy is not read again on every pass.
     if (!(await this.doneToday('install-digest')) && (await this.notifier.digestDue())) {
@@ -81,9 +88,10 @@ export class JobsService {
       if (changed > 0) this.logger.log(`Gave ${changed} orders the default status of their stage`);
       const typed = await backfillOrderTypes(this.prisma);
       if (typed > 0) this.logger.log(`Inferred the order type of ${typed} orders`);
+      await this.importRowOrders.step();
     } catch (error) {
       this.logger.error(
-        'Could not fill order statuses or types',
+        'Could not fill order statuses, order types or import row orders',
         error instanceof Error ? error.stack : error,
       );
     }

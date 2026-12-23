@@ -276,6 +276,7 @@ export const orders = {
       'invalid_reference',
       'idempotency_key_reused',
       'forbidden',
+      'already_purged',
     ],
     example: {
       body: {
@@ -333,7 +334,7 @@ export const orders = {
       })
       .partial(),
     response: orderDetail,
-    errors: ['not_found', 'duplicate_account', 'invalid_reference', 'forbidden'],
+    errors: ['not_found', 'duplicate_account', 'invalid_reference', 'forbidden', 'already_purged'],
     example: { body: { installDate: '2027-01-12' } },
   }),
   counts: endpoint({
@@ -572,7 +573,7 @@ export const orders = {
     body: z.object({ body: text(5000) }),
     status: 201,
     response: z.object({ id }),
-    errors: ['not_found'],
+    errors: ['not_found', 'already_purged'],
   }),
 };
 
@@ -587,6 +588,9 @@ const customerSchema = z.object({
   phone: z.string().nullable().describe(masked),
   email: z.string().nullable().describe(masked),
   orderCount: z.int(),
+  purgedAt: timestamp
+    .nullable()
+    .describe('When the personal data was removed (retention); its fields are then blank'),
 });
 
 export const customers = {
@@ -652,6 +656,6 @@ export const customers = {
       })
       .partial(),
     response: customerSchema,
-    errors: ['not_found'],
+    errors: ['not_found', 'already_purged'],
   }),
 };

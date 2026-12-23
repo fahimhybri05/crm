@@ -35,6 +35,7 @@ import {
   Users,
   type LucideIcon,
   KeyRound,
+  ShieldX,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -119,6 +120,12 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
         label: 'Deleted orders',
         icon: Trash2,
         permission: 'orders.delete',
+      },
+      {
+        href: '/retention',
+        label: 'Data retention',
+        icon: ShieldX,
+        permission: 'retention.purge',
       },
       { href: '/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
     ],

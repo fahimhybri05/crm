@@ -2,6 +2,43 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.23.1] - 2026-12-22
+
+### Fixed
+
+- The worker failed on every pass with "invalid input syntax for type uuid" while linking import rows committed before 0.23.0 to their orders (PostgreSQL). Its first pass compared row ids with an empty string; it now starts without a lower bound. Order status, order type and import row backfills that share that step run again.
+
+### Upgrade
+
+- No migration. Rebuild and restart the API and the worker.
+
+## [0.23.0] - 2026-12-22
+
+### Added
+
+- Personal data retention (spec G14, ADR 0013). A new Data retention page (Administration) lists, kind by kind, the records whose personal data is past its period: customers 7 years after their last order ended (every order cancelled or disconnected, commission paid, void or clawed back), leads never converted 2 years after their last change, agent applications not accepted 1 year after their last change, uploaded files 2 years after upload (and unconfirmed uploads once their review period is over), and imported order rows 7 years after the import. Each kind can be reviewed record by record and purged after typing the number of records; nothing is purged if that number changed meanwhile.
+- A purge anonymizes: names, contact details, addresses, messages, notes, raw import rows, extracted text and stored files are removed, and the row stays with `purged_at` set. Orders, amounts, commission lines, events and the audit log never change. Purging a customer also purges the leads converted into its orders, its orders' notes, every import row that created, updated or matched its orders (from any import), the details of its settled exceptions, and its files. A customer with an exception still open (such as R2, paid after a cancel) is never due, and an uploaded file of an order still running or owed commission is kept past its period. Each purged record is audited as `retention.purged` with the kind and policy version, never the removed data. A purge cannot be undone except by restoring a backup.
+- Purge on request: "Purge personal data" on a customer, lead or agent application page, for a privacy request, with a reason and the record's name typed back. Refused (`purge_blocked`) while any order of the customer is still running, its commission is not settled, or an exception on its orders is open. Audited as `retention.requested` with the reason. It works whether or not the scheduled purge is on.
+- Business rules: `retention` with `enabled` (off), `customerMonths` (84), `leadMonths` (24), `applicantMonths` (12), `agreementMonths` (24), `importMonths` (84) and `lookupLogDays` (30, at least 7); panel "Personal data retention". Versions saved before this one read as these defaults.
+- The worker removes order status lookup log rows older than `lookupLogDays` once a day, and retries removing stored files whose purge succeeded but whose deletion from storage failed.
+- Permission `retention.purge`, given to the Super Admin role only.
+- `api`: `GET /retention`, `GET /retention/due`, `POST /retention/purge`, `POST /retention/requests`. Customers, leads and applications carry `purgedAt`. New error codes `retention_disabled`, `purge_count_changed`, `purge_blocked`, `already_purged`.
+- Database: column `purged_at` on `customers`, `leads`, `lead_notes`, `agent_applications`, `agent_application_notes`, `notes`, `stored_files`, `extraction_runs`, `imports` and `import_rows`. Column `import_rows.order_id`: the order a committed row created, updated or matched. Imports fill it on commit; the worker fills it for rows committed earlier, 500 rows a pass, from each row's saved result.
+
+### Changed
+
+- `lead_notes`, `agent_application_notes` and `extraction_runs` are no longer strictly append-only: they still refuse deletes, and refuse every update except the purge itself, once, which must empty the personal columns and leave every other column as it was. `status_lookups` still refuses updates and now allows deleting rows older than 7 days. A purged lead may have a blank phone; every other lead still needs a valid one.
+- Editing a purged customer, lead or application, converting a purged lead, creating an order for a purged customer, adding an address or a note to its orders, or adding a note to a purged lead or application, answers `409 already_purged`. A purged file cannot be downloaded (`404`).
+- `pnpm db:backup`: the copy of uploaded files now follows removals. A file the purge removed moves to `<folder>/files-removed/<date>` and is deleted after `BACKUP_KEEP_DAYS`, together with the dumps that still list it. If the storage folder holds fewer than half the files of the copy (a wrong `FILE_STORAGE_DIR` or an unmounted disk), nothing is moved and the backup reports it.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261222114238_retention` adds the `purged_at` columns and `import_rows.order_id` (nullable, no rewrite, with its foreign key and index), six indexes in all, replaces the triggers named above, re-creates the lead phone CHECK (it reads the `leads` table once) and grants `retention.purge` to the Super Admin role.
+3. Restart the API, the worker and the admin app. No new environment settings. The worker then fills `import_rows.order_id` for earlier imports within minutes; wait for that before purging on request.
+4. The scheduled purge stays off. Review the periods under Business rules, "Personal data retention", with the business before switching it on; CLAUDE.md lists retention as unconfirmed.
+5. Rollback: deploy 0.22.1 again. It ignores the new columns and the permission. Its code never updates the history tables, so the relaxed triggers do not matter to it; records already purged stay purged.
+
 ## [0.22.1] - 2026-12-22
 
 ### Fixed

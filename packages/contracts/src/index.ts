@@ -12,6 +12,7 @@ import { leadStatuses, leads } from './leads.js';
 import { notifications } from './notifications.js';
 import { apiTokens } from './api-tokens.js';
 import { applicants, publicServices } from './public-services.js';
+import { retention } from './retention.js';
 import { savedViews } from './saved-views.js';
 import { audit, policies, reference } from './reference.js';
 import { outbox, pricingPlans, publicSite, siteSettingsApi } from './website.js';
@@ -61,6 +62,7 @@ export const api = {
   publicServices,
   applicants,
   apiTokens,
+  retention,
   cmsPages,
   publicPages,
   outbox,

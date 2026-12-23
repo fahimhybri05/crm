@@ -220,17 +220,17 @@ model User {
   notes              Note[]
 
   /// The agent this login belongs to. Its orders are the user's own.
-  agentId        String?     @unique @map("agent_id") @db.Char(36)
-  agent          Agent?      @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  access         UserAccess?
-  savedViews     SavedView[]
-  assignedOrders Order[]     @relation("AssignedEmployee")
-  assignedLeads  Lead[]      @relation("LeadAssignee")
-  leadNotes      LeadNote[]
-  assignedApplications AgentApplication[] @relation("ApplicantAssignee")
-  applicationNotes     AgentApplicationNote[]
-  apiTokens            ApiToken[] @relation("ApiTokenOwner")
-  revokedApiTokens     ApiToken[] @relation("ApiTokenRevoker")
+  agentId                 String?                  @unique @map("agent_id") @db.Char(36)
+  agent                   Agent?                   @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  access                  UserAccess?
+  savedViews              SavedView[]
+  assignedOrders          Order[]                  @relation("AssignedEmployee")
+  assignedLeads           Lead[]                   @relation("LeadAssignee")
+  leadNotes               LeadNote[]
+  assignedApplications    AgentApplication[]       @relation("ApplicantAssignee")
+  applicationNotes        AgentApplicationNote[]
+  apiTokens               ApiToken[]               @relation("ApiTokenOwner")
+  revokedApiTokens        ApiToken[]               @relation("ApiTokenRevoker")
   notificationPreferences NotificationPreference[]
 
   @@map("users")
@@ -547,6 +547,8 @@ model Customer {
   email       String?
   addresses   Address[]
   orders      Order[]
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt    DateTime?    @map("purged_at") @db.DateTime(3)
   createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt   DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt   DateTime?    @map("deleted_at") @db.DateTime(3)
@@ -555,6 +557,7 @@ model Customer {
 
   @@index([phone])
   @@index([email])
+  @@index([purgedAt, updatedAt])
   @@map("customers")
 }
 
@@ -613,7 +616,9 @@ model Order {
   relatedOrders           Order[]          @relation("OrderLinks")
   linkType                OrderLink?       @map("link_type")
   importRowId             String?          @map("import_row_id") @db.Char(36)
-  importRow               ImportRow?       @relation(fields: [importRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  importRow               ImportRow?       @relation("OrderImportRow", fields: [importRowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Every import row that created, updated or matched this order (see ImportRow.orderId).
+  importRows              ImportRow[]      @relation("ImportRowOrder")
   provider                String           @default("rogers")
   orderNumber             String?          @map("order_number")
   saleDate                DateTime         @map("sale_date") @db.Date
@@ -1049,11 +1054,14 @@ model Import {
   error         String?      @db.Text
 
   rows        ImportRow[]
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt    DateTime?   @map("purged_at") @db.DateTime(3)
   createdAt   DateTime    @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt   DateTime    @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt   DateTime?   @map("deleted_at") @db.DateTime(3)
   createdById String      @map("created_by") @db.Char(36)
   version     Int         @default(1)
+  @@index([purgedAt, createdAt])
   @@map("imports")
 }
 
@@ -1067,9 +1075,15 @@ model ImportRow {
   issues    Json            @default("[]")
   /// What the commit did, used to roll it back.
   result    Json?
+  /// The order this row created, updated or matched when committed, so a retention purge of the
+  /// customer finds every row holding the customer's data (ADR 0013).
+  orderId   String?         @map("order_id") @db.Char(36)
+  order     Order?          @relation("ImportRowOrder", fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  orders      Order[]
+  orders      Order[]          @relation("OrderImportRow")
   exceptions  OrderException[]
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt    DateTime?        @map("purged_at") @db.DateTime(3)
   createdAt   DateTime         @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt   DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt   DateTime?        @map("deleted_at") @db.DateTime(3)
@@ -1077,6 +1091,7 @@ model ImportRow {
   version     Int              @default(1)
 
   @@unique([importId, rowNumber])
+  @@index([orderId])
   @@map("import_rows")
 }
 
@@ -1201,6 +1216,8 @@ model Lead {
   duplicateOf      Lead?       @relation("LeadDuplicate", fields: [duplicateOfId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   duplicates       Lead[]      @relation("LeadDuplicate")
   notes            LeadNote[]
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt         DateTime?   @map("purged_at") @db.DateTime(3)
   createdAt        DateTime    @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt        DateTime    @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt        DateTime?   @map("deleted_at") @db.DateTime(3)
@@ -1214,18 +1231,21 @@ model Lead {
   @@index([email, createdAt])
   @@index([followUpOn])
   @@index([createdAt])
+  @@index([purgedAt, updatedAt])
   @@map("leads")
 }
 
 /// Append-only: a note is never changed or removed.
 model LeadNote {
-  id          String   @id @default(uuid(7)) @db.Char(36)
-  leadId      String   @map("lead_id") @db.Char(36)
-  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  body        String   @db.Text
-  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
-  createdById String   @map("created_by") @db.Char(36)
-  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  id          String    @id @default(uuid(7)) @db.Char(36)
+  leadId      String    @map("lead_id") @db.Char(36)
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  body        String    @db.Text
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt    DateTime? @map("purged_at") @db.DateTime(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  createdById String    @map("created_by") @db.Char(36)
+  createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([leadId, createdAt])
   @@index([createdById])
@@ -1273,36 +1293,39 @@ model ApiToken {
 
 /// Someone who applied on the website to sell as an agent (spec §15, Phase 3).
 model AgentApplication {
-  id             String          @id @default(uuid(7)) @db.Char(36)
-  name           String          @db.VarChar(191)
+  id             String                 @id @default(uuid(7)) @db.Char(36)
+  name           String                 @db.VarChar(191)
   /// E.164.
-  phone          String          @db.VarChar(20)
+  phone          String                 @db.VarChar(20)
   /// Lowercased.
-  email          String          @db.VarChar(254)
-  city           String?         @db.VarChar(191)
-  experience     String?         @db.Text
-  message        String?         @db.Text
+  email          String                 @db.VarChar(254)
+  city           String?                @db.VarChar(191)
+  experience     String?                @db.Text
+  message        String?                @db.Text
   /// Lowercased name, email and phone digits, for search.
-  searchText     String          @map("search_text") @db.Text
-  sourcePage     String?         @map("source_page") @db.Text
+  searchText     String                 @map("search_text") @db.Text
+  sourcePage     String?                @map("source_page") @db.Text
   /// The consent text the person agreed to, as shown to them, and when (CASL).
-  consentText    String          @map("consent_text") @db.Text
-  consentAt      DateTime        @map("consent_at") @db.DateTime(3)
-  status         ApplicantStatus @default(new)
-  assignedUserId String?         @map("assigned_user_id") @db.Char(36)
-  assignedUser   User?           @relation("ApplicantAssignee", fields: [assignedUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  consentText    String                 @map("consent_text") @db.Text
+  consentAt      DateTime               @map("consent_at") @db.DateTime(3)
+  status         ApplicantStatus        @default(new)
+  assignedUserId String?                @map("assigned_user_id") @db.Char(36)
+  assignedUser   User?                  @relation("ApplicantAssignee", fields: [assignedUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// The agent created for an accepted applicant.
-  agentId        String?         @unique @map("agent_id") @db.Char(36)
-  agent          Agent?          @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  agentId        String?                @unique @map("agent_id") @db.Char(36)
+  agent          Agent?                 @relation(fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   notes          AgentApplicationNote[]
-  createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt      DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
-  deletedAt      DateTime?       @map("deleted_at") @db.DateTime(3)
-  createdById    String          @map("created_by") @db.Char(36)
-  version        Int             @default(1)
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt       DateTime?              @map("purged_at") @db.DateTime(3)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt      DateTime?              @map("deleted_at") @db.DateTime(3)
+  createdById    String                 @map("created_by") @db.Char(36)
+  version        Int                    @default(1)
 
   @@index([status, createdAt])
   @@index([assignedUserId])
+  @@index([purgedAt, updatedAt])
   @@map("agent_applications")
 }
 
@@ -1311,6 +1334,8 @@ model AgentApplicationNote {
   applicationId String           @map("application_id") @db.Char(36)
   application   AgentApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   body          String           @db.Text
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt      DateTime?        @map("purged_at") @db.DateTime(3)
   createdAt     DateTime         @default(now()) @map("created_at") @db.DateTime(3)
   createdById   String           @map("created_by") @db.Char(36)
   createdBy     User             @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -1468,6 +1493,8 @@ model Note {
   orderId     String    @map("order_id") @db.Char(36)
   order       Order     @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   body        String    @db.Text
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt    DateTime? @map("purged_at") @db.DateTime(3)
   createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt   DateTime? @map("deleted_at") @db.DateTime(3)
@@ -1527,6 +1554,8 @@ model StoredFile {
 
   agreementItems AgreementItem[]
   extractionRuns ExtractionRun[]
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+  purgedAt       DateTime?       @map("purged_at") @db.DateTime(3)
   createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt      DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt      DateTime?       @map("deleted_at") @db.DateTime(3)
@@ -1535,6 +1564,7 @@ model StoredFile {
 
   @@index([sha256])
   @@index([orderId])
+  @@index([purgedAt, createdAt])
   @@map("stored_files")
 }
 
@@ -1614,6 +1644,10 @@ model ExtractionRun {
   parserVersion Int              @map("parser_version")
   text          String           @db.LongText // mysql: LongText
   fields        Json
+
+  /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
+
+  purgedAt DateTime? @map("purged_at") @db.DateTime(3)
 
   createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)

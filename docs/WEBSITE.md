@@ -399,9 +399,10 @@ failures lock the page for all.
 
 The account number and the IP address are stored only as keyed hashes (HMAC-SHA256 with
 `APP_SECRET`), never as written, so the log can count tries without holding either. The table is
-append-only and grows by one or two rows per lookup. Only the last window of rows is ever read;
-removing older ones comes with the PII retention work (M8c), which must replace the table's
-append-only trigger with one that allows that purge only.
+append-only and grows by one or two rows per lookup. Only the last window of rows is ever read.
+The worker deletes rows older than the Business rules period (`retention.lookupLogDays`, 30 days
+by default, at least 7) once a day; the database refuses any update, and any delete of a row
+younger than 7 days (ADR 0013).
 
 ## 6b. The agent application page
 

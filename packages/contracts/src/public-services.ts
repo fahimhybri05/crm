@@ -115,6 +115,9 @@ const applicantSummary = z.object({
   status: applicantStatus,
   assignedUser: person.nullable(),
   agent: z.object({ id, code: z.string(), displayName: z.string() }).nullable(),
+  purgedAt: timestamp
+    .nullable()
+    .describe('When the personal data was removed (retention); its fields are then blank'),
   createdAt: timestamp,
 });
 
@@ -192,7 +195,7 @@ export const applicants = {
       .partial()
       .refine((body) => Object.keys(body).length > 0, 'Change at least one field'),
     response: applicantDetail,
-    errors: ['not_found', 'invalid_reference', 'already_exists'],
+    errors: ['not_found', 'invalid_reference', 'already_exists', 'already_purged'],
     example: { body: { status: 'interview' } },
   }),
   addNote: endpoint({
@@ -200,12 +203,14 @@ export const applicants = {
     path: '/applicants/:id/notes',
     tag,
     summary: 'Add a note to an application',
-    notes: ['Notes are never changed or removed.'],
+    notes: [
+      "Notes are never changed or removed, except that a purge of the applicant's personal data blanks their text.",
+    ],
     permission: 'applicants.manage',
     params: idParams,
     body: z.object({ body: text(5000) }),
     status: 201,
     response: applicantDetail,
-    errors: ['not_found'],
+    errors: ['not_found', 'already_purged'],
   }),
 };

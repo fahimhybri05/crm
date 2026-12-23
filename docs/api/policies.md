@@ -54,6 +54,14 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.statusLookup.failuresPerClient` | integer | minimum 1, maximum 1000 |
 | `items[].config.statusLookup.windowMinutes` | integer | minimum 5, maximum 1440 |
 | `items[].config.statusLookup.maxOrders` | integer | minimum 1, maximum 20 |
+| `items[].config.retention` | object | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"lookupLogDays":30}` |
+| `items[].config.retention.enabled` | boolean |  |
+| `items[].config.retention.customerMonths` | integer | minimum 12, maximum 240 |
+| `items[].config.retention.leadMonths` | integer | minimum 1, maximum 240 |
+| `items[].config.retention.applicantMonths` | integer | minimum 1, maximum 240 |
+| `items[].config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
+| `items[].config.retention.importMonths` | integer | minimum 12, maximum 240 |
+| `items[].config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
 | `items[].config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
 | `items[].config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
 | `items[].config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
@@ -133,6 +141,15 @@ Response shape, with example values:
           "windowMinutes": 1,
           "maxOrders": 1
         },
+        "retention": {
+          "enabled": true,
+          "customerMonths": 1,
+          "leadMonths": 1,
+          "applicantMonths": 1,
+          "agreementMonths": 1,
+          "importMonths": 1,
+          "lookupLogDays": 1
+        },
         "notifications": {
           "installDigestHour": 1,
           "emailDefaults": {
@@ -202,6 +219,14 @@ Response shape, with example values:
 | `config.statusLookup.failuresPerClient` | integer | yes | minimum 1, maximum 1000 |
 | `config.statusLookup.windowMinutes` | integer | yes | minimum 5, maximum 1440 |
 | `config.statusLookup.maxOrders` | integer | yes | minimum 1, maximum 20 |
+| `config.retention` | object | no | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"lookupLogDays":30}` |
+| `config.retention.enabled` | boolean | yes |  |
+| `config.retention.customerMonths` | integer | yes | minimum 12, maximum 240 |
+| `config.retention.leadMonths` | integer | yes | minimum 1, maximum 240 |
+| `config.retention.applicantMonths` | integer | yes | minimum 1, maximum 240 |
+| `config.retention.agreementMonths` | integer | yes | minimum 1, maximum 240 |
+| `config.retention.importMonths` | integer | yes | minimum 12, maximum 240 |
+| `config.retention.lookupLogDays` | integer | yes | minimum 7, maximum 365 |
 | `config.notifications` | object | no | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
 | `config.notifications.installDigestHour` | integer | yes | minimum 0, maximum 23 |
 | `config.notifications.emailDefaults` | object | no | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
@@ -252,6 +277,14 @@ Response shape, with example values:
 | `config.statusLookup.failuresPerClient` | integer | minimum 1, maximum 1000 |
 | `config.statusLookup.windowMinutes` | integer | minimum 5, maximum 1440 |
 | `config.statusLookup.maxOrders` | integer | minimum 1, maximum 20 |
+| `config.retention` | object | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"lookupLogDays":30}` |
+| `config.retention.enabled` | boolean |  |
+| `config.retention.customerMonths` | integer | minimum 12, maximum 240 |
+| `config.retention.leadMonths` | integer | minimum 1, maximum 240 |
+| `config.retention.applicantMonths` | integer | minimum 1, maximum 240 |
+| `config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
+| `config.retention.importMonths` | integer | minimum 12, maximum 240 |
+| `config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
 | `config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
 | `config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
 | `config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
@@ -327,6 +360,15 @@ Response shape, with example values:
       "failuresPerClient": 1,
       "windowMinutes": 1,
       "maxOrders": 1
+    },
+    "retention": {
+      "enabled": true,
+      "customerMonths": 1,
+      "leadMonths": 1,
+      "applicantMonths": 1,
+      "agreementMonths": 1,
+      "importMonths": 1,
+      "lookupLogDays": 1
     },
     "notifications": {
       "installDigestHour": 1,

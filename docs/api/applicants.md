@@ -42,6 +42,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].agent.id` | UUID |  |
 | `items[].agent.code` | string |  |
 | `items[].agent.displayName` | string |  |
+| `items[].purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `nextCursor` | string or null | null on the last page |
 
@@ -78,6 +79,7 @@ Response shape, with example values:
         "code": "text",
         "displayName": "text"
       },
+      "purgedAt": "2027-01-04T17:30:00.000Z",
       "createdAt": "2027-01-04T17:30:00.000Z"
     }
   ],
@@ -157,6 +159,7 @@ Response shape, with example values:
 | `agent.id` | UUID |  |
 | `agent.code` | string |  |
 | `agent.displayName` | string |  |
+| `purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `experience` | string or null |  |
 | `message` | string or null |  |
@@ -202,6 +205,7 @@ Response shape, with example values:
     "code": "text",
     "displayName": "text"
   },
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "createdAt": "2027-01-04T17:30:00.000Z",
   "experience": "text",
   "message": "text",
@@ -267,6 +271,7 @@ Response shape, with example values:
 | `agent.id` | UUID |  |
 | `agent.code` | string |  |
 | `agent.displayName` | string |  |
+| `purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `experience` | string or null |  |
 | `message` | string or null |  |
@@ -283,7 +288,7 @@ Response shape, with example values:
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `already_exists` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `already_exists` (409), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -317,6 +322,7 @@ Response shape, with example values:
     "code": "text",
     "displayName": "text"
   },
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "createdAt": "2027-01-04T17:30:00.000Z",
   "experience": "text",
   "message": "text",
@@ -343,7 +349,7 @@ Response shape, with example values:
 
 **Access:** Permission `applicants.manage`. Starting roles: Super Admin, Admin.
 
-- Notes are never changed or removed.
+- Notes are never changed or removed, except that a purge of the applicant's personal data blanks their text.
 
 ### Path
 
@@ -375,6 +381,7 @@ Response shape, with example values:
 | `agent.id` | UUID |  |
 | `agent.code` | string |  |
 | `agent.displayName` | string |  |
+| `purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `experience` | string or null |  |
 | `message` | string or null |  |
@@ -391,7 +398,7 @@ Response shape, with example values:
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -420,6 +427,7 @@ Response shape, with example values:
     "code": "text",
     "displayName": "text"
   },
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "createdAt": "2027-01-04T17:30:00.000Z",
   "experience": "text",
   "message": "text",

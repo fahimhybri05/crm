@@ -256,6 +256,8 @@ export class LeadsService {
       });
       if (!lead) throw new ApiError('not_found');
       if (lead.version !== version) throw new ApiError('version_conflict');
+      // Its personal data was removed on purpose; an edit or note must not bring any back.
+      if (lead.purgedAt) throw new ApiError('already_purged');
       if (body.statusId && body.statusId !== lead.statusId) {
         const status = await tx.leadStatus.findFirst({
           where: { id: body.statusId, active: true, deletedAt: null },
@@ -305,9 +307,10 @@ export class LeadsService {
     return this.prisma.$transaction(async (tx) => {
       const lead = await tx.lead.findFirst({
         where: { AND: [scopedLeads(actor), { id }] },
-        select: { id: true },
+        select: { id: true, purgedAt: true },
       });
       if (!lead) throw new ApiError('not_found');
+      if (lead.purgedAt) throw new ApiError('already_purged');
       const note = await tx.leadNote.create({
         data: { leadId: id, body, createdById: actor.userId },
         select: { id: true },
@@ -350,6 +353,8 @@ export class LeadsService {
       select: { id: true },
     });
     if (!status) throw new Error('No lead status is the default of the "converted" stage');
+    const purged = await tx.lead.count({ where: { id: leadId, purgedAt: { not: null } } });
+    if (purged > 0) throw new ApiError('already_purged');
     const { count } = await tx.lead.updateMany({
       where: { AND: [scopedLeads(actor), { id: leadId, convertedOrderId: null }] },
       data: {

@@ -16,7 +16,7 @@ Commands use these example values. Replace them.
 | Process | Port | Purpose |
 | --- | --- | --- |
 | `crm-api` | 4000, local only | The API |
-| `crm-worker` | none | Imports and the nightly checks |
+| `crm-worker` | none | Imports, the nightly checks, and the daily clean-up of the order status lookup log |
 | `crm-admin` | 3000, local only | The admin panel |
 | `crm-website` | 3001, local only | The public website, with pages and prices from the CRM |
 | Nginx | 80 and 443 | HTTPS; for the CRM's name it sends `/api/` to the API and the rest to the admin; for the website's name, `/api/v1/public/` to the API and the rest to the website |
@@ -237,6 +237,8 @@ journalctl -u crm-backup -n 20
 ```
 
 The timer runs every day at 08:00 UTC. By hand: `pnpm db:backup <folder>`. Each run also copies new uploaded agreements to `<folder>/files`; a restore needs both the dump and that folder, put back as `FILE_STORAGE_DIR`. For the timer, set `FILE_STORAGE_DIR` in `/etc/crm-backup.env` too if it is not the default.
+
+A file removed by the retention purge ([ADR 0013](adr/0013-personal-data-retention.md)) moves from `<folder>/files` to `<folder>/files-removed/<date>` at the next run, and is deleted once it is older than `BACKUP_KEEP_DAYS`, with the dumps that still list it. Purged data therefore stays in backups for up to `BACKUP_KEEP_DAYS` days (and in any off-site copy as long as that copy keeps it). If `FILE_STORAGE_DIR` holds fewer than half the files of the copy, nothing is moved aside and the backup prints a warning: check the setting and the disk. After restoring a backup, open Data retention and purge again what was purged after the backup was taken.
 
 **Copy the files to another place every day**, encrypted, for example with `restic` or `rclone crypt`. A backup on the same disk does not survive a lost disk. Keep `.env` in a password manager as well.
 

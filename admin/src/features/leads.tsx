@@ -3,7 +3,7 @@
 import { api, type ResponseOf } from '@crm/contracts';
 import { z } from 'zod';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ArrowRightLeft, Eye, Plus } from 'lucide-react';
+import { ArrowRightLeft, Eye, Plus, ShieldX } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,7 +14,7 @@ import type { FilterChipItem } from '@/components/filter-bar';
 import { Facts, Page, Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Empty, ErrorNotice, Loading, Tag } from '@/components/ui/feedback';
+import { Empty, ErrorNotice, Loading, Notice, Tag } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { ApiProblem, useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatDate, formatTime } from '@/lib/format';
@@ -22,6 +22,7 @@ import { useDebouncedValue } from '@/lib/use-debounce';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
 import { leadContactKey, type LeadContact } from './new-order';
+import { PurgeRequestDialog } from './retention';
 
 type Lead = ResponseOf<typeof api.leads.list>['items'][number];
 type LeadDetail = ResponseOf<typeof api.leads.get>;
@@ -444,6 +445,7 @@ export function LeadPage({ id }: { id: string }) {
   const { data: lead, error, refetch } = useApi(api.leads.get, { params: { id } });
   const reveal = useAction(api.leads.reveal, []);
   const reference = useLeadReference();
+  const [isPurging, setPurging] = useState(false);
   if (error) {
     return (
       <Page title="Lead" back={{ href: '/leads', label: 'Leads' }}>
@@ -453,12 +455,13 @@ export function LeadPage({ id }: { id: string }) {
   }
   if (!lead) return <Loading />;
   const contact = reveal.data ?? lead;
-  const canReveal = can('customers.unmask') && !reveal.data;
+  const purged = lead.purgedAt !== null;
+  const canReveal = can('customers.unmask') && !reveal.data && !purged;
   const service = reference.serviceOptions.find(([code]) => code === lead.serviceInterest)?.[1];
   const converted = lead.convertedOrderId !== null;
   return (
     <Page
-      title={lead.name}
+      title={purged ? 'Personal data removed' : lead.name}
       about={
         <span className="flex flex-wrap items-center gap-2">
           <Tag tone={lead.status.tone}>{lead.status.name}</Tag>
@@ -470,15 +473,37 @@ export function LeadPage({ id }: { id: string }) {
       }
       back={{ href: '/leads', label: 'Leads' }}
       actions={
-        converted ? (
-          <Button asChild>
-            <Link href={`/orders/${lead.convertedOrderId}`}>Open the order</Link>
-          </Button>
-        ) : (
-          lead.canManage && can('orders.create') && <ConvertButton leadId={lead.id} />
-        )
+        <>
+          {can('retention.purge') && !purged && (
+            <Button variant="quiet" onClick={() => setPurging(true)}>
+              <ShieldX aria-hidden />
+              Purge personal data
+            </Button>
+          )}
+          {converted ? (
+            <Button asChild>
+              <Link href={`/orders/${lead.convertedOrderId}`}>Open the order</Link>
+            </Button>
+          ) : (
+            lead.canManage && !purged && can('orders.create') && <ConvertButton leadId={lead.id} />
+          )}
+        </>
       }
     >
+      {lead.purgedAt && (
+        <Notice tone="neutral">
+          The name, contact details, message and notes of this lead were removed on{' '}
+          {formatTime(lead.purgedAt)}. Its campaign and status are kept.
+        </Notice>
+      )}
+      {isPurging && (
+        <PurgeRequestDialog
+          kind="lead"
+          id={lead.id}
+          name={lead.name}
+          onClose={() => setPurging(false)}
+        />
+      )}
       {lead.duplicateOf && (
         <Panel title="Possible duplicate">
           <p className="text-sm">
@@ -535,7 +560,7 @@ export function LeadPage({ id }: { id: string }) {
           <Notes lead={lead} />
         </div>
         <div className="grid content-start gap-4">
-          {lead.canManage && !converted ? (
+          {lead.canManage && !converted && !purged ? (
             <LeadControls key={lead.version} lead={lead} reference={reference} />
           ) : (
             <Panel title="Handling">
@@ -701,7 +726,9 @@ function Notes({ lead }: { lead: LeadDetail }) {
         <ol className="grid gap-3">
           {lead.notes.map((note) => (
             <li key={note.id} className="border-l-2 border-primary/30 pl-3">
-              <p className="text-sm whitespace-pre-wrap">{note.body}</p>
+              <p className="text-sm whitespace-pre-wrap">
+                {note.body || <span className="text-muted italic">Removed by a purge</span>}
+              </p>
               <p className="text-xs text-muted">
                 {note.author.name}, {formatTime(note.createdAt)}
               </p>
@@ -709,7 +736,7 @@ function Notes({ lead }: { lead: LeadDetail }) {
           ))}
         </ol>
       )}
-      {lead.canManage && (
+      {lead.canManage && !lead.purgedAt && (
         <form
           className="mt-4 grid gap-2"
           onSubmit={(event) => {
@@ -730,7 +757,8 @@ function Notes({ lead }: { lead: LeadDetail }) {
         </form>
       )}
       <p className="mt-3 text-xs text-muted">
-        Notes are kept for good: a note cannot be changed or removed.
+        Notes are kept: a note cannot be changed or removed, except that a purge of the lead's
+        personal data blanks its text.
       </p>
     </Panel>
   );

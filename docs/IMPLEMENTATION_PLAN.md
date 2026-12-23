@@ -223,7 +223,7 @@ These answers are provisional. Each is stored as versioned policy and can be cha
 **Before go-live**
 
 6. Where are the orders sold since November 1?
-7. How long must customer data be kept after a cancellation? The answer also sets the retention of agent applications and of the order status page's lookup log (`status_lookups`, added in 0.21.0). That log holds keyed hashes of the account number and the visitor's IP address; only the last hour is ever read, but the table is append-only, so purging it needs a migration that swaps its append-only trigger for one allowing only that purge (planned with M8c).
+7. How long must customer data be kept after a cancellation? The answer also sets the retention of agent applications and of the order status page's lookup log (`status_lookups`, added in 0.21.0). That log holds keyed hashes of the account number and the visitor's IP address; only the last hour is ever read, but the table is append-only, so purging it needs a migration that swaps its append-only trigger for one allowing only that purge (planned with M8c). **Built in 0.23.0 with the spec's periods as defaults (ADR 0013): customers 7 years after their last order ended, leads 2 years, applications 1 year, files 2 years, imports 7 years, lookup log 30 days. The scheduled purge is off until switched on; the periods still need the business's confirmation.**
 8. What does `Ref` mean? All Sales call and Referral rows say Yes; Facebook rows are split 42 Yes, 74 No.
 
 ## 7. Main risks

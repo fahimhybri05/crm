@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { COMMISSION_STATUSES } from './lifecycle.js';
 import { NOTIFICATION_KINDS } from './notifications.js';
+import { LOOKUP_LOG_MIN_DAYS, RETENTION_DEFAULTS } from './retention.js';
 
 /** Every email starts on; the owner may change this per kind in Business rules. */
 const EMAIL_DEFAULTS = {
@@ -121,6 +122,18 @@ export const businessPolicySchema = z.strictObject({
       maxOrders: z.int().min(1).max(20),
     })
     .default(STATUS_LOOKUP_DEFAULTS),
+  /** How long personal data is kept, and whether the scheduled purge runs (spec G14, ADR 0013). */
+  retention: z
+    .strictObject({
+      enabled: z.boolean(),
+      customerMonths: z.int().min(12).max(240),
+      leadMonths: z.int().min(1).max(240),
+      applicantMonths: z.int().min(1).max(240),
+      agreementMonths: z.int().min(1).max(240),
+      importMonths: z.int().min(12).max(240),
+      lookupLogDays: z.int().min(LOOKUP_LOG_MIN_DAYS).max(365),
+    })
+    .default(RETENTION_DEFAULTS),
   /** Emails the CRM sends (spec §15, Phase 2). */
   notifications: z
     .strictObject({
@@ -178,5 +191,6 @@ export const INITIAL_POLICY: BusinessPolicy = {
   },
   leads: { duplicateWindowDays: 30 },
   statusLookup: STATUS_LOOKUP_DEFAULTS,
+  retention: RETENTION_DEFAULTS,
   notifications: { installDigestHour: 17, emailDefaults: EMAIL_DEFAULTS },
 };

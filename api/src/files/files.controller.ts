@@ -43,9 +43,10 @@ export class FilesController {
           { agreementItems: { some: scopedItems(actor) } },
         ],
       },
-      select: { id: true, storageKey: true, mimeType: true, originalName: true },
+      select: { id: true, storageKey: true, mimeType: true, originalName: true, purgedAt: true },
     });
-    if (!file) throw new ApiError('not_found');
+    // A purged file is gone from storage; only its row stays.
+    if (!file || file.purgedAt) throw new ApiError('not_found');
     const bytes = await this.storage.read(file.storageKey);
     await this.prisma.$transaction((tx) => audit(tx, actor, 'file.downloaded', 'file', file.id));
     void reply

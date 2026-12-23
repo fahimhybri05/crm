@@ -50,6 +50,7 @@ const summary = (row: SummaryRow): Summary => ({
   status: row.status,
   assignedUser: row.assignedUser && named(row.assignedUser),
   agent: row.agent,
+  purgedAt: row.purgedAt?.toISOString() ?? null,
   createdAt: row.createdAt.toISOString(),
 });
 
@@ -132,6 +133,7 @@ export class ApplicantsService {
         const before = await tx.agentApplication.findFirst({ where: { id, deletedAt: null } });
         if (!before) throw new ApiError('not_found');
         if (before.version !== version) throw new ApiError('version_conflict');
+        if (before.purgedAt) throw new ApiError('already_purged');
         const status = body.status ?? before.status;
         const agentId = body.agentId === undefined ? before.agentId : body.agentId;
         if (agentId && status !== 'accepted') {
@@ -181,9 +183,10 @@ export class ApplicantsService {
     return this.prisma.$transaction(async (tx) => {
       const row = await tx.agentApplication.findFirst({
         where: { id, deletedAt: null },
-        select: { id: true },
+        select: { id: true, purgedAt: true },
       });
       if (!row) throw new ApiError('not_found');
+      if (row.purgedAt) throw new ApiError('already_purged');
       const note = await tx.agentApplicationNote.create({
         data: { applicationId: id, body: text, createdById: actor.userId },
         select: { id: true },

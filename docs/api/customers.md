@@ -38,6 +38,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `items[].email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `items[].orderCount` | integer |  |
+| `items[].purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 | `nextCursor` | string or null | null on the last page |
 
 ### Errors
@@ -66,7 +67,8 @@ Response shape, with example values:
       "name": "text",
       "phone": "text",
       "email": "text",
-      "orderCount": 1
+      "orderCount": 1,
+      "purgedAt": "2027-01-04T17:30:00.000Z"
     }
   ],
   "nextCursor": "text"
@@ -99,6 +101,7 @@ Response shape, with example values:
 | `phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `orderCount` | integer |  |
+| `purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 | `orders` | list of object |  |
 | `orders[].id` | UUID |  |
 | `orders[].version` | integer | Send this value in If-Match when changing the record |
@@ -163,6 +166,7 @@ Response shape, with example values:
   "phone": "text",
   "email": "text",
   "orderCount": 1,
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "orders": [
     {
       "id": "01900000-0000-7000-8000-000000000001",
@@ -305,10 +309,11 @@ Response shape, with example values:
 | `phone` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `email` | string or null | Partly hidden. Use POST /customers/:id/reveal for the full value |
 | `orderCount` | integer |  |
+| `purgedAt` | timestamp or null | When the personal data was removed (retention); its fields are then blank |
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -331,6 +336,7 @@ Response shape, with example values:
   "name": "text",
   "phone": "text",
   "email": "text",
-  "orderCount": 1
+  "orderCount": 1,
+  "purgedAt": "2027-01-04T17:30:00.000Z"
 }
 ```

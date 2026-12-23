@@ -280,6 +280,7 @@ export class OrderWriter {
               policy: policy.config,
             })
           : null;
+      if (input.address) await refusePurgedCustomer(tx, order.customerId);
       const address =
         input.address &&
         (await tx.address.create({
@@ -457,9 +458,10 @@ export class OrderWriter {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
         where: { AND: [scopedOrders(actor), { id: orderId, deletedAt: null }] },
-        select: { id: true },
+        select: { id: true, customerId: true },
       });
       if (!order) throw new ApiError('not_found');
+      await refusePurgedCustomer(tx, order.customerId);
       const id = await this.insertNote(tx, orderId, body, actor);
       await audit(tx, actor, 'note.created', 'order', orderId, { noteId: id });
       return { id };
@@ -534,6 +536,8 @@ export class OrderWriter {
         where: { AND: [scopedCustomers(actor), { id: input.customerId, deletedAt: null }] },
       });
       if (!customer) throw new ApiError('invalid_reference', 'The customer does not exist.');
+      // Its personal data was removed on purpose (ADR 0013); a new order would need it again.
+      if (customer.purgedAt) throw new ApiError('already_purged');
       return customer;
     }
     if (!input.customer) throw invalid('customer', 'Send either customerId or customer');
@@ -654,4 +658,13 @@ function creditedAgent(requested: string | undefined, actor: Actor): string {
   }
   if (!requested) throw invalid('agentId', 'Choose the agent');
   return requested;
+}
+
+/** A purged customer stays purged (ADR 0013): no new address or note may bring data back. */
+async function refusePurgedCustomer(tx: Prisma.TransactionClient, customerId: string) {
+  const customer = await tx.customer.findUniqueOrThrow({
+    where: { id: customerId },
+    select: { purgedAt: true },
+  });
+  if (customer.purgedAt) throw new ApiError('already_purged');
 }

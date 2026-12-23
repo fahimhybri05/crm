@@ -198,7 +198,12 @@ export class ImportProcessor {
             });
             await tx.importRow.update({
               where: { id: row.id },
-              data: { status: 'committed', result: json(result), version: { increment: 1 } },
+              data: {
+                status: 'committed',
+                result: json(result),
+                orderId: result.orderId ?? null,
+                version: { increment: 1 },
+              },
             });
           }
           await tx.import.update({

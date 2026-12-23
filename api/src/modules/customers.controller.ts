@@ -30,6 +30,7 @@ const view = (customer: CustomerRow): CustomerView => ({
   phone: maskPhone(customer.phone),
   email: maskEmail(customer.email),
   orderCount: customer._count.orders,
+  purgedAt: customer.purgedAt?.toISOString() ?? null,
 });
 
 @Controller()
@@ -129,6 +130,7 @@ export class CustomersController {
         where: { AND: [scopedCustomers(actor), { id: params.id, deletedAt: null }] },
       });
       if (!customer) throw new ApiError('not_found');
+      if (customer.purgedAt) throw new ApiError('already_purged');
       const wrongField =
         customer.type === 'person' ? body.legalName : (body.firstName ?? body.lastName);
       if (wrongField) throw invalid('type', `This field does not apply to a ${customer.type}`);

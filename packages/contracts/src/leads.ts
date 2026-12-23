@@ -54,6 +54,9 @@ const leadSummary = z.object({
   followUpOverdue: z.boolean().describe('The follow-up date is before today, in business time'),
   duplicateOfId: id.nullable().describe('An earlier lead with the same phone or email'),
   convertedOrderId: id.nullable(),
+  purgedAt: timestamp
+    .nullable()
+    .describe('When the personal data was removed (retention); its fields are then blank'),
   createdAt: timestamp,
 });
 
@@ -198,7 +201,13 @@ export const leads = {
       .extend({ name: text(191), phone, statusId: id })
       .partial(),
     response: leadDetail,
-    errors: ['not_found', 'invalid_reference', 'transition_not_allowed', 'lead_converted'],
+    errors: [
+      'not_found',
+      'invalid_reference',
+      'transition_not_allowed',
+      'lead_converted',
+      'already_purged',
+    ],
     example: {
       body: { statusId: '019b4500-0000-7000-8000-000000000003', followUpOn: '2026-12-29' },
     },
@@ -223,13 +232,15 @@ export const leads = {
     path: '/leads/:id/notes',
     tag,
     summary: 'Add a note to a lead',
-    notes: ['Notes are never changed or removed.'],
+    notes: [
+      "Notes are never changed or removed, except that a purge of the lead's personal data blanks their text.",
+    ],
     permission: 'leads.manage',
     params: idParams,
     body: z.object({ body: text(5000) }),
     status: 201,
     response: leadDetail,
-    errors: ['not_found'],
+    errors: ['not_found', 'already_purged'],
   }),
 };
 

@@ -11,13 +11,14 @@ import { z } from 'zod';
 import { DataTable } from '@/components/data-table';
 import { Facts, Page, Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
-import { Empty, ErrorNotice, Loading, Tag, type Tone } from '@/components/ui/feedback';
+import { Empty, ErrorNotice, Loading, Notice, Tag, type Tone } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatTime } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/use-debounce';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
+import { PurgeRequestDialog } from './retention';
 
 type Applicant = ResponseOf<typeof api.applicants.list>['items'][number];
 type Detail = ResponseOf<typeof api.applicants.get>;
@@ -200,6 +201,7 @@ export function ApplicantsPage() {
 export function ApplicantPage({ id }: { id: string }) {
   const { can } = useSession();
   const { data: applicant, error, refetch } = useApi(api.applicants.get, { params: { id } });
+  const [isPurging, setPurging] = useState(false);
   if (error && !applicant) {
     return (
       <Page title="Applicant" back={{ href: '/applicants', label: 'Applicants' }}>
@@ -209,10 +211,19 @@ export function ApplicantPage({ id }: { id: string }) {
   }
   if (!applicant) return <Loading />;
   const mayManage = can('applicants.manage');
+  const purged = applicant.purgedAt !== null;
   return (
     <Page
-      title={applicant.name}
+      title={purged ? 'Personal data removed' : applicant.name}
       back={{ href: '/applicants', label: 'Applicants' }}
+      actions={
+        can('retention.purge') &&
+        !purged && (
+          <Button variant="quiet" onClick={() => setPurging(true)}>
+            Purge personal data
+          </Button>
+        )
+      }
       about={
         <span className="flex flex-wrap items-center gap-2">
           <StatusTag status={applicant.status} />
@@ -220,6 +231,20 @@ export function ApplicantPage({ id }: { id: string }) {
         </span>
       }
     >
+      {applicant.purgedAt && (
+        <Notice tone="neutral">
+          The name, contact details, answers and notes of this application were removed on{' '}
+          {formatTime(applicant.purgedAt)}.
+        </Notice>
+      )}
+      {isPurging && (
+        <PurgeRequestDialog
+          kind="applicant"
+          id={applicant.id}
+          name={applicant.name}
+          onClose={() => setPurging(false)}
+        />
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="grid content-start gap-4">
           <Panel title="Contact">
@@ -365,7 +390,9 @@ function Notes({ applicant, mayManage }: { applicant: Detail; mayManage: boolean
         <ol className="grid gap-3">
           {applicant.notes.map((note) => (
             <li key={note.id} className="border-l-2 border-primary/30 pl-3">
-              <p className="text-sm whitespace-pre-wrap">{note.body}</p>
+              <p className="text-sm whitespace-pre-wrap">
+                {note.body || <span className="text-muted italic">Removed by a purge</span>}
+              </p>
               <p className="text-xs text-muted">
                 {note.author.name}, {formatTime(note.createdAt)}
               </p>
@@ -373,7 +400,7 @@ function Notes({ applicant, mayManage }: { applicant: Detail; mayManage: boolean
           ))}
         </ol>
       )}
-      {mayManage && (
+      {mayManage && !applicant.purgedAt && (
         <form
           className="mt-4 grid gap-2"
           onSubmit={(event) => {
@@ -394,7 +421,8 @@ function Notes({ applicant, mayManage }: { applicant: Detail; mayManage: boolean
         </form>
       )}
       <p className="mt-3 text-xs text-muted">
-        Notes are kept for good: a note cannot be changed or removed.
+        Notes are kept: a note cannot be changed or removed, except that a purge of the applicant's
+        personal data blanks its text.
       </p>
     </Panel>
   );

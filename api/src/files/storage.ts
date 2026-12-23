@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /**
@@ -10,6 +10,8 @@ export interface FileStorage {
   /** Stores the bytes under a new key and returns it. */
   put(bytes: Uint8Array, extension: string): Promise<string>;
   read(key: string): Promise<Buffer>;
+  /** Deletes the file for good. Deleting a file that is already gone succeeds. */
+  remove(key: string): Promise<void>;
 }
 
 const KEY = /^\d{4}\/\d{2}\/[0-9a-f-]{36}\.[a-z]{2,5}$/;
@@ -34,6 +36,10 @@ export class LocalFileStorage implements FileStorage {
 
   read(key: string): Promise<Buffer> {
     return readFile(this.pathOf(key));
+  }
+
+  remove(key: string): Promise<void> {
+    return rm(this.pathOf(key), { force: true });
   }
 
   private pathOf(key: string): string {

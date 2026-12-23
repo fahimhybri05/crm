@@ -21,6 +21,10 @@ const TAGS: Readonly<Record<string, [title: string, about: string]>> = {
     'API tokens',
     'Read-only tokens for other systems: send one as "Authorization: Bearer <token>". A token reads, as its owner, only what its scopes allow.',
   ],
+  retention: [
+    'Data retention',
+    'Personal data past its retention period, and the purges that remove it. A purge blanks personal fields and keeps every order and amount.',
+  ],
   orders: ['Orders', 'Sales from booking to install, with their full history.'],
   payouts: ['Payouts', 'Commission status and amounts.'],
   customers: ['Customers', 'People and businesses behind the orders.'],
