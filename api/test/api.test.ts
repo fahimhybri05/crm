@@ -23,6 +23,7 @@ import {
   type World,
 } from './harness.js';
 import { agreementLines, textPdf } from './pdf.js';
+import ExcelJS from 'exceljs';
 
 const today = businessToday('America/Vancouver');
 const missingId = '01900000-0000-7000-8000-00000000ffff';
@@ -406,6 +407,33 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       await owner.ok(api.orders.addNote, { params: { id }, body: { body: 'Call after 5' } });
       await owner.fails(api.orders.addNote, { params: { id }, body: { body: 'password: abc123' } });
     });
+
+    it('answers a note in a thread one level deep, on the same order only', async () => {
+      const { id } = await createOrder();
+      const other = await createOrder();
+      const params = { id };
+      const root = await owner.ok(api.orders.addNote, { params, body: { body: 'Install moved?' } });
+      const reply = await owner.ok(api.orders.addNote, {
+        params,
+        body: { body: 'Yes, to Friday', parentId: root.id },
+      });
+      const { items } = await owner.ok(api.orders.timeline, { params });
+      const notes = items.filter((item) => item.kind === 'note');
+      expect(notes.find((item) => item.id === root.id)?.parentId).toBeNull();
+      expect(notes.find((item) => item.id === reply.id)?.parentId).toBe(root.id);
+      expect(items.find((item) => item.kind === 'service')?.parentId).toBeNull();
+
+      const deeper = await owner.fails(api.orders.addNote, {
+        params,
+        body: { body: 'Thanks', parentId: reply.id },
+      });
+      expect(deeper.issues?.[0]?.path).toBe('parentId');
+      const elsewhere = await owner.fails(api.orders.addNote, {
+        params: { id: other.id },
+        body: { body: 'Wrong order', parentId: root.id },
+      });
+      expect(elsewhere.issues?.[0]?.path).toBe('parentId');
+    });
   });
 
   it('reveals contact details only with permission, and audits it', async () => {
@@ -536,6 +564,36 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     expect(csv).toContain('Order ID');
     expect(csv).toContain(`"'=HYPERLINK`);
     expect(csv).not.toMatch(/office@example|5550199/);
+
+    const xlsx = await finance.raw(
+      toHttpRequest(api.reports.exportOrdersXlsx, {
+        query: { saleFrom: today, columns: ['saleDate', 'customer', 'openExceptions'] },
+      } as never),
+    );
+    expect(xlsx.status).toBe(200);
+    expect(xlsx.headers['content-disposition']).toContain('orders.xlsx');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(new Uint8Array(xlsx.body as Buffer).buffer);
+    const sheet = workbook.getWorksheet('Orders');
+    expect(sheet?.getRow(1).values).toEqual([
+      undefined,
+      'Sale date',
+      'Customer',
+      'Open exceptions',
+    ]);
+    const rows = sheet?.getRows(2, (sheet.rowCount ?? 1) - 1) ?? [];
+    expect(rows.length).toBe(csv.trim().split('\n').length - 1);
+    const named = rows.find((row) => String(row.getCell(2).value).startsWith('=HYPERLINK'));
+    expect(named?.getCell(2).formula).toBeUndefined();
+    expect(named?.getCell(1).value).toEqual(new Date(`${today}T00:00:00Z`));
+    expect(typeof named?.getCell(3).value).toBe('number');
+    const exports = await world.app.prisma.auditLog.count({
+      where: { action: 'orders.exported', entityId: 'orders.xlsx' },
+    });
+    expect(exports).toBe(1);
+    expect((await dataEntry.fails(api.reports.exportOrdersXlsx, { query: {} } as never)).code).toBe(
+      'forbidden',
+    );
   });
 
   it('shows metrics only with the token', async () => {
@@ -3566,6 +3624,58 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         where: { action: 'applicant.received', entityId: id },
       });
       expect(received).toBe(1);
+
+      await world.runJobs();
+      const email = world.mail.find((item) => item.text.includes(`/applicants/${id}`));
+      expect(email?.subject).toBe('New agent application in the CRM');
+      expect(email?.text).not.toMatch(/Riley|Recruit|riley@|403/);
+      const message = await world.app.prisma.outboxMessage.findFirstOrThrow({
+        where: { topic: 'notify.applicant_created', payload: { equals: { applicationId: id } } },
+      });
+      expect(message).toMatchObject({ status: 'sent', attempts: 1 });
+
+      // An application deleted before the worker runs is not announced, and the message still
+      // is marked skipped instead of failing again and again.
+      await website().ok(api.publicServices.apply, {
+        body: application({ name: 'Gone Applicant', email: 'gone@example.test' }),
+      });
+      const gone = await world.app.prisma.agentApplication.findFirstOrThrow({
+        where: { email: 'gone@example.test' },
+      });
+      await world.app.prisma.agentApplication.update({
+        where: { id: gone.id },
+        data: { deletedAt: new Date() },
+      });
+      // A user who switched the email off is not sent it.
+      const ownerEmail = (await owner.ok(api.auth.me)).user.email;
+      await owner.ok(api.notifications.save, {
+        body: { items: [{ kind: 'applicant_created', email: false }] },
+      });
+      await website().ok(api.publicServices.apply, {
+        body: application({ name: 'Quiet Applicant', email: 'quiet@example.test' }),
+      });
+      const quiet = await world.app.prisma.agentApplication.findFirstOrThrow({
+        where: { email: 'quiet@example.test' },
+      });
+      await world.runJobs();
+      expect(world.mail.some((item) => item.text.includes(`/applicants/${gone.id}`))).toBe(false);
+      expect(
+        world.mail.some(
+          (item) => item.to.includes(ownerEmail) && item.text.includes(`/applicants/${quiet.id}`),
+        ),
+      ).toBe(false);
+      const statusOf = async (applicationId: string) =>
+        (
+          await world.app.prisma.outboxMessage.findFirstOrThrow({
+            where: { topic: 'notify.applicant_created', payload: { equals: { applicationId } } },
+          })
+        ).status;
+      expect(await statusOf(gone.id)).toBe('skipped');
+      // Other users who manage applicants may still get it; either way it is settled.
+      expect(['sent', 'skipped']).toContain(await statusOf(quiet.id));
+      await owner.ok(api.notifications.save, {
+        body: { items: [{ kind: 'applicant_created', email: true }] },
+      });
 
       const invalidPhone = await website().fails(api.publicServices.apply, {
         body: application({ phone: '12' }),

@@ -20,7 +20,7 @@ const TITLES: Readonly<Record<Step, [title: string, about: string]>> = {
   set_up_two_factor: ['Protect your account', 'Your role needs a code from your phone to sign in.'],
 };
 
-export function SignIn({ initialStep }: { initialStep: Step }) {
+export function SignIn({ initialStep, home }: { initialStep: Step; home: string }) {
   const router = useRouter();
   const [step, setStep] = useState(initialStep);
   const proceed = (session: Session) => {
@@ -28,7 +28,7 @@ export function SignIn({ initialStep }: { initialStep: Step }) {
       setStep(session.next);
       return;
     }
-    router.replace('/');
+    router.replace(home);
     router.refresh();
   };
   const reread = async () => {

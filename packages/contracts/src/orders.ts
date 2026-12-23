@@ -242,6 +242,9 @@ export const orders = {
           forced: z.boolean(),
           origin: z.enum(['user', 'system', 'import', 'legacy_import']),
           text: z.string().nullable().describe('Reason or note text'),
+          parentId: id
+            .nullable()
+            .describe('Notes: the note this one answers; null for a note that starts a thread'),
           amountCents: cents.nullable(),
           payPeriod: z.string().nullable(),
           reference: z.string().nullable(),
@@ -567,10 +570,16 @@ export const orders = {
     path: '/orders/:id/notes',
     tag: 'orders',
     summary: 'Add a note to an order',
-    notes: ['Text that looks like a customer’s sign-in details is refused.'],
+    notes: [
+      'Text that looks like a customer’s sign-in details is refused.',
+      'With "parentId", the note answers another note of the same order. Replies are one level deep: the parent must start a thread, so a reply to a reply is refused.',
+    ],
     permission: 'orders.view',
     params: idParams,
-    body: z.object({ body: text(5000) }),
+    body: z.object({
+      body: text(5000),
+      parentId: id.optional().describe('The note this one answers, on the same order'),
+    }),
     status: 201,
     response: z.object({ id }),
     errors: ['not_found', 'already_purged'],

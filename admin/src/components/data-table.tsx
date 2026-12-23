@@ -805,7 +805,9 @@ export function DataTable<Row>({
           keyboardEnabled
             ? (event) => {
                 const target = event.target as HTMLElement | null;
-                if (target?.closest('input, textarea, select, [contenteditable]')) return;
+                // Keys typed in a control inside a row belong to that control, not to the table.
+                if (target?.closest('input, textarea, select, button, a, [contenteditable]'))
+                  return;
                 if (event.key === '/' && searchInputRef.current) {
                   event.preventDefault();
                   searchInputRef.current.focus();

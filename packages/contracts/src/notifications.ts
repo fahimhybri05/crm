@@ -31,6 +31,7 @@ export const notifications = {
       'payout_paid: your monthly payout was marked paid. Offered to agent logins that see their own commission.',
       'lead_assigned: someone else assigned a lead to you. Needs leads.view.',
       'lead_created: a new lead arrived. Offered to users who manage users; they get it only when Website settings name no other recipients.',
+      'applicant_created: a new agent application arrived through the website. Needs applicants.manage.',
       'Emails hold no customer name, phone, email or address: they say what happened and link to the CRM.',
     ],
     response: preferences,

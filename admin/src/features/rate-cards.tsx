@@ -1,11 +1,14 @@
 'use client';
 
 import { api, type ResponseOf } from '@crm/contracts';
+import { COMMISSION_MODES } from '@crm/domain';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { DataTable, type GridSegmentGroup } from '@/components/data-table';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
@@ -14,9 +17,16 @@ import { Empty, ErrorNotice, Tag } from '@/components/ui/feedback';
 import { CheckField, SelectField, TextArea, TextField, type Option } from '@/components/ui/field';
 import { useAction, useApi } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
+import {
+  formLevelError,
+  MONEY_HINT,
+  moneyField,
+  requiredText,
+  showServerIssues,
+  useDialogForm,
+} from '@/lib/forms';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
-import { centsOf, MONEY_HINT, MONEY_PATTERN } from './agent-pay-parts';
 
 type Entry = ResponseOf<typeof api.commission.rateCard>['items'][number];
 type Settings = ResponseOf<typeof api.commission.settings>;
@@ -302,6 +312,28 @@ function RateCell({ cell, isSourceColumn }: { cell: Cell | undefined; isSourceCo
   );
 }
 
+const rateForm = z
+  .object({
+    clear: z.boolean(),
+    amount: z.string(),
+    effectiveFrom: z.iso.date('Pick the first day it applies.'),
+    reason: requiredText(1000, 'Say why the rate changes.'),
+  })
+  .transform(({ clear, amount, ...values }, context) => {
+    if (clear) return { ...values, amountCents: null };
+    const cents = moneyField.safeParse(amount);
+    if (!cents.success) {
+      context.addIssue({ code: 'custom', path: ['amount'], message: MONEY_HINT });
+      return z.NEVER;
+    }
+    return { ...values, amountCents: cents.data };
+  });
+const RATE_FIELDS = {
+  'rates.0.amountCents': 'amount',
+  effectiveFrom: 'effectiveFrom',
+  reason: 'reason',
+} as const;
+
 function SetRateDialog({
   card,
   cardName,
@@ -320,17 +352,38 @@ function SetRateDialog({
   onClose: () => void;
 }) {
   const { today } = useSession();
-  const [clear, setClear] = useState(false);
+  const amount = current?.current?.amountCents ?? null;
+  const { register, handleSubmit, setError, formState, control } = useDialogForm(rateForm, {
+    clear: false,
+    amount: amount === null ? '' : (amount / 100).toFixed(2),
+    effectiveFrom: today,
+    reason: '',
+  });
+  const { errors } = formState;
+  const clear = useWatch({ control, name: 'clear' });
   const action = useAction(api.commission.setRates, REFRESH, () => {
     onClose();
     toast.success('Rate saved');
   });
-  const amount = current?.current?.amountCents ?? null;
   const [kind, value] = card.split(':');
   const target =
     kind === 'agent'
       ? { kind: 'agent' as const, agentId: value ?? '' }
       : { kind: 'dealer_tier' as const, tier: Number(value) };
+  const submit = handleSubmit(({ amountCents, ...values }) =>
+    action.mutate(
+      {
+        request: {
+          body: {
+            ...values,
+            card: target,
+            rates: [{ productId: product.id, sourceId, amountCents }],
+          },
+        },
+      },
+      { onError: (error) => showServerIssues(error, setError, RATE_FIELDS) },
+    ),
+  );
 
   return (
     <Dialog
@@ -339,39 +392,14 @@ function SetRateDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim();
-          action.mutate({
-            request: {
-              body: {
-                card: target,
-                effectiveFrom: read('effectiveFrom') || today,
-                reason: read('reason'),
-                rates: [
-                  {
-                    productId: product.id,
-                    sourceId,
-                    amountCents: clear ? null : centsOf(read('amount')),
-                  },
-                ],
-              },
-            },
-          });
-        }}
-      >
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
         {!clear && (
           <TextField
             label="Amount per unit"
-            name="amount"
-            defaultValue={amount === null ? undefined : (amount / 100).toFixed(2)}
             inputMode="decimal"
-            pattern={MONEY_PATTERN}
             hint={MONEY_HINT}
-            required
+            error={errors.amount?.message}
+            {...register('amount')}
           />
         )}
         <CheckField
@@ -380,19 +408,22 @@ function SetRateDialog({
               ? 'Remove this source rate, so the "Any source" rate applies'
               : 'Remove this rate'
           }
-          checked={clear}
-          onChange={(event) => setClear(event.target.checked)}
+          {...register('clear')}
         />
         <TextField
           label="In force from"
-          name="effectiveFrom"
           type="date"
-          defaultValue={today}
           hint="Installs on or after this date use it. Lines already written keep their amount."
-          required
+          error={errors.effectiveFrom?.message}
+          {...register('effectiveFrom')}
         />
-        <TextArea label="Reason" name="reason" maxLength={1000} required />
-        <ErrorNotice error={action.error} />
+        <TextArea
+          label="Reason"
+          maxLength={1000}
+          error={errors.reason?.message}
+          {...register('reason')}
+        />
+        <ErrorNotice error={formLevelError(action.error, RATE_FIELDS)} />
         <Button type="submit" variant="primary" pending={action.isPending}>
           {clear ? 'Remove rate' : 'Save rate'}
         </Button>
@@ -501,6 +532,38 @@ function ProductModes({
   );
 }
 
+const productModeForm = z
+  .object({
+    mode: z.enum(COMMISSION_MODES),
+    refProductId: z.string(),
+    flat: z.string().trim(),
+  })
+  .transform(({ mode, refProductId, flat }, context) => {
+    if (mode === 'same_as_product' && !refProductId) {
+      context.addIssue({ code: 'custom', path: ['refProductId'], message: 'Pick a product.' });
+      return z.NEVER;
+    }
+    let flatAmountCents: number | null = null;
+    if (mode === 'flat' && flat) {
+      const cents = moneyField.safeParse(flat);
+      if (!cents.success) {
+        context.addIssue({ code: 'custom', path: ['flat'], message: MONEY_HINT });
+        return z.NEVER;
+      }
+      flatAmountCents = cents.data;
+    }
+    return {
+      mode,
+      refProductId: mode === 'same_as_product' ? refProductId : null,
+      flatAmountCents,
+    };
+  });
+const PRODUCT_MODE_FIELDS = {
+  mode: 'mode',
+  refProductId: 'refProductId',
+  flatAmountCents: 'flat',
+} as const;
+
 function ProductModeDialog({
   product,
   products,
@@ -510,7 +573,13 @@ function ProductModeDialog({
   products: readonly ProductSetting[];
   onClose: () => void;
 }) {
-  const [mode, setMode] = useState(product.mode);
+  const { register, handleSubmit, setError, formState, control } = useDialogForm(productModeForm, {
+    mode: product.mode,
+    refProductId: product.refProductId ?? '',
+    flat: product.flatAmountCents === null ? '' : (product.flatAmountCents / 100).toFixed(2),
+  });
+  const { errors } = formState;
+  const mode = useWatch({ control, name: 'mode' });
   const action = useAction(api.commission.setProductMode, [api.commission.settings.tag], () => {
     onClose();
     toast.success('Product saved');
@@ -518,6 +587,12 @@ function ProductModeDialog({
   const targets: Option[] = products
     .filter((other) => other.id !== product.id && other.mode !== 'same_as_product')
     .map((other) => [other.id, other.name] as const);
+  const submit = handleSubmit((body) =>
+    action.mutate(
+      { request: { params: { id: product.id }, body }, version: product.version },
+      { onError: (error) => showServerIssues(error, setError, PRODUCT_MODE_FIELDS) },
+    ),
+  );
   return (
     <Dialog
       title={`How ${product.name} finds its rate`}
@@ -525,57 +600,33 @@ function ProductModeDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim();
-          const flat = read('flat');
-          action.mutate({
-            request: {
-              params: { id: product.id },
-              body: {
-                mode,
-                refProductId: mode === 'same_as_product' ? read('refProductId') : null,
-                flatAmountCents: mode === 'flat' && flat ? centsOf(flat) : null,
-              },
-            },
-            version: product.version,
-          });
-        }}
-      >
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
         <SelectField
           label="Rate comes from"
-          value={mode}
           options={Object.entries(MODE_LABELS)}
-          onChange={(event) => setMode(event.target.value as ProductSetting['mode'])}
+          error={errors.mode?.message}
+          {...register('mode')}
         />
         {mode === 'same_as_product' && (
           <SelectField
             label="Product to copy"
-            name="refProductId"
-            defaultValue={product.refProductId ?? ''}
             options={targets}
+            empty="Pick a product"
             hint="It must use its own rate or a flat amount."
-            required
+            error={errors.refProductId?.message}
+            {...register('refProductId')}
           />
         )}
         {mode === 'flat' && (
           <TextField
             label="Flat amount per unit"
-            name="flat"
-            defaultValue={
-              product.flatAmountCents === null
-                ? undefined
-                : (product.flatAmountCents / 100).toFixed(2)
-            }
             inputMode="decimal"
-            pattern={MONEY_PATTERN}
             hint="Used when a card has no rate for this product. Leave empty to have none."
+            error={errors.flat?.message}
+            {...register('flat')}
           />
         )}
-        <ErrorNotice error={action.error} />
+        <ErrorNotice error={formLevelError(action.error, PRODUCT_MODE_FIELDS)} />
         <Button type="submit" variant="primary" pending={action.isPending}>
           Save
         </Button>

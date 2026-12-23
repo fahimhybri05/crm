@@ -34,6 +34,14 @@ export default tseslint.config(
     },
   },
   {
+    // The phone app's service worker runs in the worker scope, not in a page.
+    files: ['admin/public/sw.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: { self: 'readonly', caches: 'readonly', fetch: 'readonly', Response: 'readonly' },
+    },
+  },
+  {
     files: ['api/**/*.ts'],
     rules: {
       // NestJS modules are empty classes that carry a decorator.

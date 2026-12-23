@@ -9,9 +9,10 @@ import { DataTable, type GridSelection } from '@/components/data-table';
 import type { FilterChipItem } from '@/components/filter-bar';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
-import { Empty } from '@/components/ui/feedback';
+import { Dialog } from '@/components/ui/dialog';
+import { Empty, ErrorNotice, Loading } from '@/components/ui/feedback';
 import { SelectField, TextField, type Option } from '@/components/ui/field';
-import { usePaginatedApi } from '@/lib/api';
+import { useApi, usePaginatedApi } from '@/lib/api';
 import { useAssignableOptions, useOrderStatuses, useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import { useDebouncedValue } from '@/lib/use-debounce';
@@ -24,6 +25,8 @@ import {
   orderTypeLabel,
   SavedViews,
 } from './order-board-tools';
+import { NoteForm } from './order';
+import { TransitionDialog } from './order-dialogs';
 import { OrderQuickLook } from './order-quick-look';
 import {
   buildOrderColumns,
@@ -69,6 +72,9 @@ export function OrdersPage() {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkRows, setBulkRows] = useState<OrderRow[] | null>(null);
+  const [rowAction, setRowAction] = useState<{ kind: 'status' | 'note'; order: OrderRow } | null>(
+    null,
+  );
   const text = useDebouncedValue(search.trim(), 250);
 
   const rawFilterValues = useMemo(
@@ -154,8 +160,15 @@ export function OrdersPage() {
           value: values.hasExceptions ?? '',
           onChange: (hasExceptions) => set({ hasExceptions }),
         },
+        edit: {
+          installDate: can('orders.edit'),
+          ...(can('orders.transition') && {
+            onStatus: (order: OrderRow) => setRowAction({ kind: 'status', order }),
+          }),
+          onNote: (order: OrderRow) => setRowAction({ kind: 'note', order }),
+        },
       }),
-    [agents, assigns, people, products, search, set, values],
+    [agents, assigns, can, people, products, search, set, values],
   );
 
   const lookupLabel = (options: readonly Option[], id: string | undefined) =>
@@ -525,6 +538,24 @@ export function OrdersPage() {
         />
       </Panel>
       <OrderQuickLook orderId={previewId} onClose={() => setPreviewId(null)} />
+      {rowAction?.kind === 'status' && (
+        <RowStatusDialog orderId={rowAction.order.id} onClose={() => setRowAction(null)} />
+      )}
+      <Dialog
+        title={`Add a note for ${rowAction?.order.customer.name || 'this order'}`}
+        open={rowAction?.kind === 'note'}
+        onClose={() => setRowAction(null)}
+      >
+        {rowAction?.kind === 'note' && (
+          <NoteForm
+            orderId={rowAction.order.id}
+            label="Note"
+            submit="Add note"
+            onDone={() => setRowAction(null)}
+            onCancel={() => setRowAction(null)}
+          />
+        )}
+      </Dialog>
       <BulkOrdersDialog
         orders={bulkRows ?? []}
         open={bulkRows !== null}
@@ -535,5 +566,17 @@ export function OrdersPage() {
         }}
       />
     </ViewportPage>
+  );
+}
+
+/** Reads the order's allowed next statuses, then offers the same status change as its page. */
+function RowStatusDialog({ orderId, onClose }: { orderId: string; onClose: () => void }) {
+  const { data, error, isPending, refetch } = useApi(api.orders.get, { params: { id: orderId } });
+  if (data) return <TransitionDialog order={data} open onClose={onClose} />;
+  return (
+    <Dialog title="Change status" open onClose={onClose}>
+      {isPending && <Loading />}
+      <ErrorNotice error={error} onRetry={() => void refetch()} />
+    </Dialog>
   );
 }

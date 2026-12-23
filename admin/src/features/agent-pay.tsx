@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { DataTable, type GridSegmentGroup, type GridSelection } from '@/components/data-table';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,7 @@ import { TextArea, TextField } from '@/components/ui/field';
 import { callApi, newIdempotencyKey, useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatMoney, formatNumber, plural } from '@/lib/format';
+import { optionalText, useDialogForm } from '@/lib/forms';
 import { useSession } from '@/lib/session';
 import {
   AdjustmentModal,
@@ -580,6 +582,13 @@ export function AgentPayPage() {
   );
 }
 
+const batchForm = z.object({
+  paidOn: z.iso.date('Pick the day it was paid.'),
+  method: optionalText(50),
+  reference: optionalText(191),
+  note: optionalText(2000),
+});
+
 function BatchPaymentModal({
   rows,
   open,
@@ -596,7 +605,60 @@ function BatchPaymentModal({
   const keysRef = useRef<Map<string, string>>(new Map());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { register, handleSubmit, formState } = useDialogForm(batchForm, {
+    paidOn: today,
+    method: '',
+    reference: '',
+    note: '',
+  });
+  const { errors } = formState;
   const totalCents = rows.reduce((sum, row) => sum + row.closingCents, 0);
+  // One payment per agent, each with its own idempotency key kept until it succeeds, so a retry
+  // after a partial failure records only the payments still missing.
+  const record = async ({ paidOn, method, reference, note }: z.output<typeof batchForm>) => {
+    setPending(true);
+    setError(null);
+    let recorded = 0;
+    let failed = 0;
+    for (const row of rows) {
+      let key = keysRef.current.get(row.agent.id);
+      if (!key) {
+        key = newIdempotencyKey();
+        keysRef.current.set(row.agent.id, key);
+      }
+      try {
+        await callApi(
+          api.agentPay.recordPayment,
+          {
+            params: { id: row.agent.id },
+            body: {
+              amountCents: row.closingCents,
+              paidOn,
+              ...(method && { method }),
+              ...(reference && { reference }),
+              ...(note && { note }),
+            },
+          },
+          { idempotencyKey: key },
+        );
+        keysRef.current.delete(row.agent.id);
+        recorded += 1;
+      } catch (err) {
+        failed += 1;
+        if (err instanceof Error) setError(err);
+      }
+    }
+    setPending(false);
+    await queryClient.invalidateQueries({ queryKey: ['agent-pay'] });
+    if (recorded > 0) {
+      toast.success(`Recorded ${recorded} payment${recorded === 1 ? '' : 's'}`);
+    }
+    if (failed === 0) {
+      onDone();
+    } else {
+      toast.error(`${failed} payment${failed === 1 ? '' : 's'} failed — retry safely`);
+    }
+  };
 
   return (
     <Dialog
@@ -612,53 +674,8 @@ function BatchPaymentModal({
     >
       <form
         className="grid gap-4"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim() || undefined;
-          setPending(true);
-          setError(null);
-          let recorded = 0;
-          let failed = 0;
-          for (const row of rows) {
-            let key = keysRef.current.get(row.agent.id);
-            if (!key) {
-              key = newIdempotencyKey();
-              keysRef.current.set(row.agent.id, key);
-            }
-            try {
-              await callApi(
-                api.agentPay.recordPayment,
-                {
-                  params: { id: row.agent.id },
-                  body: {
-                    amountCents: row.closingCents,
-                    paidOn: read('paidOn') ?? today,
-                    ...(read('method') && { method: read('method') }),
-                    ...(read('reference') && { reference: read('reference') }),
-                    ...(read('note') && { note: read('note') }),
-                  },
-                },
-                { idempotencyKey: key },
-              );
-              keysRef.current.delete(row.agent.id);
-              recorded += 1;
-            } catch (err) {
-              failed += 1;
-              if (err instanceof Error) setError(err);
-            }
-          }
-          setPending(false);
-          await queryClient.invalidateQueries({ queryKey: ['agent-pay'] });
-          if (recorded > 0) {
-            toast.success(`Recorded ${recorded} payment${recorded === 1 ? '' : 's'}`);
-          }
-          if (failed === 0) {
-            onDone();
-          } else {
-            toast.error(`${failed} payment${failed === 1 ? '' : 's'} failed — retry safely`);
-          }
-        }}
+        noValidate
+        onSubmit={(event) => void handleSubmit(record)(event)}
       >
         <div className="max-h-40 overflow-y-auto rounded-xl border bg-surface-subtle/70 px-3 py-2 text-xs">
           <ul className="grid gap-1">
@@ -674,21 +691,31 @@ function BatchPaymentModal({
         </div>
         <TextField
           label="Paid on"
-          name="paidOn"
           type="date"
           max={today}
-          defaultValue={today}
           hint="Counts in the month of this date."
-          required
+          error={errors.paidOn?.message}
+          {...register('paidOn')}
         />
         <TextField
           label="Method"
-          name="method"
           placeholder="E-transfer, cheque, cash"
           maxLength={50}
+          error={errors.method?.message}
+          {...register('method')}
         />
-        <TextField label="Reference" name="reference" maxLength={191} />
-        <TextArea label="Note" name="note" maxLength={2000} />
+        <TextField
+          label="Reference"
+          maxLength={191}
+          error={errors.reference?.message}
+          {...register('reference')}
+        />
+        <TextArea
+          label="Note"
+          maxLength={2000}
+          error={errors.note?.message}
+          {...register('note')}
+        />
         <ErrorNotice error={error} />
         <Button type="submit" variant="primary" pending={pending}>
           Record {rows.length} payment{rows.length === 1 ? '' : 's'} ({formatMoney(totalCents)})

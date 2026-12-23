@@ -44,7 +44,9 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   const problem = problemSchema.safeParse(await response.json().catch(() => null));
   if (!problem.success) throw new Error('The server gave no usable answer. Try again in a minute.');
   if (problem.data.code === 'not_signed_in' && !location.pathname.startsWith('/sign-in')) {
-    location.assign('/sign-in');
+    // In the phone app, signing in again returns to it rather than to the full CRM.
+    const inPhoneApp = location.pathname === '/m' || location.pathname.startsWith('/m/');
+    location.assign(inPhoneApp ? '/sign-in?to=phone' : '/sign-in');
   }
   throw new ApiProblem(problem.data);
 }

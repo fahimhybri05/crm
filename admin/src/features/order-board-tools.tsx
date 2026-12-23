@@ -195,15 +195,26 @@ function RemoveViewDialog({ view, onClose }: { view: SavedView | null; onClose: 
 
 const ALL_EXPORT_COLUMNS = Object.keys(ORDER_EXPORT_COLUMNS) as OrderExportColumn[];
 
-/** Downloads the filtered orders as CSV, with the columns the user picks. */
+const EXPORT_FORMATS = {
+  csv: { label: 'CSV (any spreadsheet)', endpoint: api.reports.exportOrders },
+  xlsx: { label: 'Excel workbook (.xlsx)', endpoint: api.reports.exportOrdersXlsx },
+} as const;
+type ExportFormat = keyof typeof EXPORT_FORMATS;
+const FORMAT_OPTIONS: Option[] = Object.entries(EXPORT_FORMATS).map(([key, value]) => [
+  key,
+  value.label,
+]);
+
+/** Downloads the filtered orders as CSV or Excel, with the columns the user picks. */
 export function ExportOrders({ filters }: { filters: Filters }) {
   const [open, setOpen] = useState(false);
+  const [format, setFormat] = useState<ExportFormat>('csv');
   const [picked, setPicked] = useState<ReadonlySet<OrderExportColumn>>(
     () => new Set(ALL_EXPORT_COLUMNS),
   );
   const columns = ALL_EXPORT_COLUMNS.filter((column) => picked.has(column));
   const href = `/api/v1${
-    toHttpRequest(api.reports.exportOrders, {
+    toHttpRequest(EXPORT_FORMATS[format].endpoint, {
       query: {
         ...filters,
         ...(columns.length < ALL_EXPORT_COLUMNS.length && { columns: columns.join(',') }),
@@ -222,14 +233,20 @@ export function ExportOrders({ filters }: { filters: Filters }) {
     <>
       <Button className="h-8 px-2.5 text-xs" onClick={() => setOpen(true)}>
         <Download aria-hidden />
-        Download CSV
+        Download
       </Button>
       <Dialog
-        title="Download orders as CSV"
+        title="Download orders"
         description="Uses the filters on this page. Phone numbers, emails and street addresses are never included."
         open={open}
         onClose={() => setOpen(false)}
       >
+        <SelectField
+          label="Format"
+          options={FORMAT_OPTIONS}
+          value={format}
+          onChange={(event) => setFormat(event.target.value as ExportFormat)}
+        />
         <fieldset className="grid grid-cols-2 gap-x-4 gap-y-2">
           <legend className="mb-2 font-medium">Columns</legend>
           {ALL_EXPORT_COLUMNS.map((column) => (

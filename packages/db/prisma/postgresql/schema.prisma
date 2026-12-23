@@ -244,6 +244,7 @@ enum NotificationKind {
   payout_paid
   lead_assigned
   lead_created
+  applicant_created
 
   @@map("notification_kind")
 }
@@ -354,7 +355,6 @@ model Agent {
   commissionLines CommissionLine[]
   aliases         AgentAlias[]
   orders          Order[]
-  rates           AgentRate[]
   ledger          AgentLedgerEntry[]
   user            User?
   uploadBatches   UploadBatch[]
@@ -510,7 +510,6 @@ model Product {
   commissionRateLines    CommissionLine[] @relation("LineRateProduct")
   aliases                ProductAlias[]
   orderLines             OrderLine[]
-  agentRates             AgentRate[]
   pricingPlans           PricingPlan[]
   createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -758,34 +757,6 @@ model PayoutEvent {
   @@map("payout_events")
 }
 
-/// Append-only. What the company pays an agent for one unit of a product, from a date.
-/// A change is a new row with a later effective_from. agent_id null is the default rate card.
-model AgentRate {
-  id            String    @id @default(uuid(7)) @db.Uuid
-  /// The agent id, or "default". Keeps the unique key the same on both databases.
-  scopeKey      String    @map("scope_key") @db.VarChar(36)
-  agentId       String?   @map("agent_id") @db.Uuid
-  agent         Agent?    @relation(fields: [agentId], references: [id], onDelete: Restrict)
-  productId     String    @map("product_id") @db.Uuid
-  product       Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
-  amountCents   BigInt    @map("amount_cents")
-  currency      String    @default("CAD") @db.Char(3)
-  effectiveFrom DateTime  @map("effective_from") @db.Date
-  reason        String?   @db.Text
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
-  createdById   String    @map("created_by") @db.Uuid
-  version       Int       @default(1)
-
-  @@unique([scopeKey, productId, effectiveFrom])
-  @@index([agentId])
-  @@index([productId])
-  @@map("agent_rates")
-}
-
-/// Append-only. Money owed to and paid to agents: earned on install, clawbacks, adjustments
-/// and payments. An agent's balance is the sum of amount_cents.
 /// One versioned amount on a rate card: an agent's card, or a dealer tier's (spec §7.2). Rows are
 /// never changed: a new amount is a new row from a date, and a null amount clears the rate.
 model RateCardEntry {
@@ -982,6 +953,8 @@ model AgentPayout {
   @@map("agent_payouts")
 }
 
+/// Append-only. Money owed to and paid to agents: earned on install, clawbacks, adjustments
+/// and payments. An agent's balance is the sum of amount_cents.
 model AgentLedgerEntry {
   id             String          @id @default(uuid(7)) @db.Uuid
   agentId        String          @map("agent_id") @db.Uuid
@@ -1497,6 +1470,11 @@ model Note {
   id          String    @id @default(uuid(7)) @db.Uuid
   orderId     String    @map("order_id") @db.Uuid
   order       Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  /// The note this one answers, on the same order. Replies are one level deep: a reply's parent
+  /// is never itself a reply. Null: a note that starts a thread.
+  parentId    String?   @map("parent_id") @db.Uuid
+  parent      Note?     @relation("NoteReplies", fields: [parentId], references: [id], onDelete: Restrict)
+  replies     Note[]    @relation("NoteReplies")
   body        String    @db.Text
   /// When the personal data was removed (ADR 0013). The row stays; its personal fields are blank.
   purgedAt    DateTime? @map("purged_at") @db.Timestamptz(3)
@@ -1508,6 +1486,7 @@ model Note {
   version     Int       @default(1)
 
   @@index([orderId])
+  @@index([parentId])
   @@index([createdById])
   @@map("notes")
 }

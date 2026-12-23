@@ -19,6 +19,7 @@ import { ApiError, invalid } from '../common/api-error.js';
 import { audit, changes } from '../common/audit.js';
 import { toDate, toIsoDate } from '../common/format.js';
 import { PolicyService, type Today } from '../common/policy.service.js';
+import { lockRows } from '../common/row-locks.js';
 import { scopedCustomers, scopedOrders } from '../common/scope.js';
 import { accessInclude, accessOf, takesOrders } from '../common/user-access.js';
 import { PRISMA } from '../common/tokens.js';
@@ -226,6 +227,14 @@ export class OrderWriter {
 
   update(id: string, input: UpdateInput, version: number, actor: Actor): Promise<OrderDetail> {
     return this.change(async (tx, { policy, today }) => {
+      const owner = await tx.order.findFirst({
+        where: { AND: [scopedOrders(actor), { id, deletedAt: null }] },
+        select: { customerId: true },
+      });
+      if (!owner) throw new ApiError('not_found');
+      // The customer is read under a share lock: the search text below is rebuilt from its name,
+      // and a purge committing in between would otherwise get the old name written back.
+      await lockRows(tx, 'customers', [owner.customerId], 'share');
       const order = await tx.order.findFirst({
         where: { AND: [scopedOrders(actor), { id, deletedAt: null }] },
         include: { customer: true, account: true },
@@ -454,7 +463,11 @@ export class OrderWriter {
     );
   }
 
-  async addNote(orderId: string, body: string, actor: Actor): Promise<{ id: string }> {
+  async addNote(
+    orderId: string,
+    { body, parentId }: { body: string; parentId?: string | undefined },
+    actor: Actor,
+  ): Promise<{ id: string }> {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
         where: { AND: [scopedOrders(actor), { id: orderId, deletedAt: null }] },
@@ -462,8 +475,19 @@ export class OrderWriter {
       });
       if (!order) throw new ApiError('not_found');
       await refusePurgedCustomer(tx, order.customerId);
-      const id = await this.insertNote(tx, orderId, body, actor);
-      await audit(tx, actor, 'note.created', 'order', orderId, { noteId: id });
+      if (parentId) {
+        const parent = await tx.note.findFirst({
+          where: { id: parentId, orderId, deletedAt: null },
+          select: { parentId: true },
+        });
+        if (!parent) throw invalid('parentId', 'That note is not on this order');
+        if (parent.parentId) throw invalid('parentId', 'Answer the note that starts the thread');
+      }
+      const id = await this.insertNote(tx, orderId, body, actor, parentId ?? null);
+      await audit(tx, actor, 'note.created', 'order', orderId, {
+        noteId: id,
+        ...(parentId ? { parentId } : {}),
+      });
       return { id };
     });
   }
@@ -473,11 +497,14 @@ export class OrderWriter {
     orderId: string,
     body: string,
     actor: Actor,
+    parentId: string | null = null,
   ): Promise<string> {
     if (looksLikeCredentials(body)) {
       throw invalid('note', 'Do not store a customer’s sign-in details');
     }
-    const note = await tx.note.create({ data: { orderId, body, createdById: actor.userId } });
+    const note = await tx.note.create({
+      data: { orderId, parentId, body, createdById: actor.userId },
+    });
     return note.id;
   }
 
@@ -660,8 +687,14 @@ function creditedAgent(requested: string | undefined, actor: Actor): string {
   return requested;
 }
 
-/** A purged customer stays purged (ADR 0013): no new address or note may bring data back. */
+/**
+ * A purged customer stays purged (ADR 0013): no new address or note may bring data back, so a
+ * customer whose personal data was purged is refused. The share lock holds the customer row until
+ * the order change commits: a purge running at the same moment either finishes first and this
+ * refuses, or waits and then sees this change (retention.service lockForPurge).
+ */
 async function refusePurgedCustomer(tx: Prisma.TransactionClient, customerId: string) {
+  await lockRows(tx, 'customers', [customerId], 'share');
   const customer = await tx.customer.findUniqueOrThrow({
     where: { id: customerId },
     select: { purgedAt: true },

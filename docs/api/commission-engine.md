@@ -1221,7 +1221,7 @@ A CSV file (`text/csv`, UTF-8).
 ```bash
 curl -X GET "$API/commission/reports/agents.csv" \
   -b cookies.txt \
-  -o orders.csv
+  -o agents.csv
 ```
 
 ## Bonus multipliers suggested by the team install count

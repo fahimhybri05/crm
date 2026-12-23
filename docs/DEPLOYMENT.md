@@ -197,6 +197,12 @@ Other systems reach the API with API tokens (ADR 0012) at `https://YOUR-DOMAIN/a
 
 Open the domain, sign in, and import the first monthly file under **Imports**.
 
+### The phone app
+
+Agents open `https://YOUR-DOMAIN/m` on their phone and add it to the home screen: in Chrome on Android, menu > **Install app**; in Safari on iPhone, Share > **Add to Home Screen**. It signs in with the same account and shows that agent's installs, orders, a new-order form and pay. The phone icon at the foot of the CRM's side menu opens it too.
+
+A phone offers to install the app only over HTTPS, so this needs step 8. The app keeps nothing personal on the phone: its service worker (`/sw.js`, working only under `/m`) stores only the "No connection" page. Nginx needs no change; do not add long cache headers to `/sw.js`, or phones keep an old worker.
+
 ### The public website
 
 How the website works, its routes, its API and its troubleshooting: `docs/WEBSITE.md`.
@@ -365,6 +371,8 @@ run crm-worker api dist/worker.js
 run crm-admin admin node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3000
 run crm-website website node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3001
 ```
+
+Over plain HTTP the phone app at `/m` works in the browser, but phones do not offer to install it.
 
 Open `http://192.168.1.10:3000`, and the website at `http://192.168.1.10:3001`. The API is at `http://192.168.1.10:4000/api/v1`. People must use exactly one of the addresses in `ADMIN_ORIGIN`.
 

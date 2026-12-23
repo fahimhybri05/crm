@@ -18,6 +18,7 @@ import type { Email, Mailer } from '../outbox/mailer.js';
 import {
   enqueue,
   installDigestPayload,
+  applicantCreatedPayload,
   leadAssignedPayload,
   OUTBOX_TOPICS,
   payoutPaidPayload,
@@ -156,6 +157,8 @@ export class Notifier {
         return this.payoutPaid(payload);
       case OUTBOX_TOPICS.leadAssigned:
         return this.leadAssigned(payload);
+      case OUTBOX_TOPICS.applicantCreated:
+        return this.applicantCreated(payload);
       default:
         return null;
     }
@@ -329,6 +332,32 @@ export class Notifier {
         ...(lead.followUpOn ? [`Follow up on: ${longDate(toIsoDate(lead.followUpOn))}`] : []),
         '',
         `Open it: ${this.notifications.link(`/leads/${leadId}`)}`,
+        '',
+        'Switch this email off under Your account.',
+      ].join('\n'),
+    });
+    return { status: 'sent' };
+  }
+
+  /** Holds no applicant details: the link opens the application for those allowed to see it. */
+  private async applicantCreated(payload: unknown): Promise<Outcome> {
+    const { applicationId } = parse(applicantCreatedPayload, payload);
+    if (!this.mailer) return skipped('No mail server is set (SMTP_HOST)');
+    const application = await this.prisma.agentApplication.findUnique({
+      where: { id: applicationId },
+      select: { deletedAt: true, purgedAt: true },
+    });
+    if (!application || application.deletedAt || application.purgedAt) {
+      return skipped('The application no longer exists');
+    }
+    const to = await this.notifications.recipients(this.prisma, 'applicant_created');
+    if (to.length === 0) return skipped('Nobody receives new applications');
+    await this.sendEach(to, {
+      subject: 'New agent application in the CRM',
+      text: [
+        'Someone applied to become an agent through the website.',
+        '',
+        `Open it: ${this.notifications.link(`/applicants/${applicationId}`)}`,
         '',
         'Switch this email off under Your account.',
       ].join('\n'),

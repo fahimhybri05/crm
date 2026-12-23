@@ -71,6 +71,11 @@ interface JsonSchema {
 const cell = (text: string): string => text.replaceAll('|', '\\|').replaceAll('\n', ' ');
 const code = (value: unknown): string =>
   `\`${typeof value === 'string' ? value : JSON.stringify(value)}\``;
+/** The file name a curl example saves a download as: the path's last part when it has an extension. */
+const downloadName = (path: string): string => {
+  const last = path.split('/').at(-1) ?? '';
+  return /\.[a-z]+$/.test(last) ? last : 'agreement.pdf';
+};
 const isSafeLimit = (value: number | undefined): value is number =>
   value !== undefined && Math.abs(value) < Number.MAX_SAFE_INTEGER;
 
@@ -290,8 +295,9 @@ function curl(endpoint: Endpoint): string {
             : '-F "file=@orders.csv;type=text/csv"',
         ]
       : []),
-    ...(endpoint.response === 'csv' ? ['-o orders.csv'] : []),
-    ...(endpoint.response === 'file' ? ['-o agreement.pdf'] : []),
+    ...(endpoint.response === 'csv' || endpoint.response === 'file'
+      ? [`-o ${downloadName(endpoint.path)}`]
+      : []),
     ...(endpoint.example?.body
       ? [
           '-H "Content-Type: application/json"',
@@ -339,7 +345,7 @@ function section(endpoint: Endpoint): string {
       : response === 'csv'
         ? 'A CSV file (`text/csv`, UTF-8).'
         : response === 'file'
-          ? 'The file itself, in its own content type (such as `application/pdf`).'
+          ? 'The file itself, in its own content type (such as `application/pdf`, or for `.xlsx` paths an Excel workbook).'
           : table(response, 'output'),
     '### Errors',
     errorCodesOf(endpoint)

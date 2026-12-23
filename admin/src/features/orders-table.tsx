@@ -1,13 +1,18 @@
 'use client';
 
-import type { api, ResponseOf } from '@crm/contracts';
+import { api, type ResponseOf } from '@crm/contracts';
 import { COMMISSION_STATUSES, PROVINCES, SERVICE_STATUSES } from '@crm/domain';
 import type { ColumnDef } from '@tanstack/react-table';
+import { MessageSquarePlus, Pencil } from 'lucide-react';
 import Link from 'next/link';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type { ServerHeaderFilter } from '@/components/data-table';
 import { COMMISSION_LABELS, LineStatus, serviceLabel } from '@/components/line-status';
 import { Tag } from '@/components/ui/feedback';
 import { SelectField, type Option } from '@/components/ui/field';
+import { ApiProblem, useAction } from '@/lib/api';
 import { formatDate, plural } from '@/lib/format';
 import { ORDER_TYPE_OPTIONS, orderTypeLabel } from './order-board-tools';
 
@@ -49,6 +54,15 @@ export interface OrderColumnFilterHooks {
   orderType?: { value: string; onChange: (value: string) => void };
   province?: { value: string; onChange: (value: string) => void };
   hasExceptions?: { value: string; onChange: (value: string) => void };
+  /** Inline changes, offered only to users the API would allow them to. */
+  edit?: {
+    /** Install date changes in the cell (orders.edit). */
+    installDate: boolean;
+    /** Opens the status change for a row (orders.transition). */
+    onStatus?: (order: OrderRow) => void;
+    /** Opens a quick note for a row. */
+    onNote?: (order: OrderRow) => void;
+  };
 }
 
 export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<OrderRow>[] {
@@ -113,8 +127,19 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
           >
             {order.customer.name || 'No name'}
           </Link>
-          <div className="text-muted">
+          <div className="flex items-center gap-1 text-muted">
             {order.accountNumber ?? order.orderNumber ?? 'No account number'}
+            {hooks?.edit?.onNote && (
+              <button
+                type="button"
+                className="rounded p-0.5 text-muted hover:bg-primary/10 hover:text-primary"
+                aria-label={`Add a note to the order of ${order.customer.name || 'this customer'}`}
+                title="Add a note"
+                onClick={() => hooks.edit?.onNote?.(order)}
+              >
+                <MessageSquarePlus className="size-3.5" aria-hidden />
+              </button>
+            )}
           </div>
         </div>
       ),
@@ -126,13 +151,28 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
       meta: statusHeaderFilter
         ? { headerFilter: statusHeaderFilter }
         : { filterVariant: 'multiSelect' },
-      cell: ({ row: { original: order } }) => (
-        <LineStatus
-          service={order.serviceStatus}
-          commission={order.commissionStatus}
-          label={order.status.name}
-        />
-      ),
+      cell: ({ row: { original: order } }) => {
+        const status = (
+          <LineStatus
+            service={order.serviceStatus}
+            commission={order.commissionStatus}
+            label={order.status.name}
+          />
+        );
+        const onStatus = hooks?.edit?.onStatus;
+        return onStatus ? (
+          <button
+            type="button"
+            className="rounded text-left hover:bg-primary/10"
+            aria-label={`Change the status of ${order.customer.name || 'this order'}, now ${order.status.name}`}
+            onClick={() => onStatus(order)}
+          >
+            {status}
+          </button>
+        ) : (
+          status
+        );
+      },
     },
     {
       id: 'products',
@@ -186,9 +226,12 @@ export function buildOrderColumns(hooks?: OrderColumnFilterHooks): ColumnDef<Ord
             },
           }
         : { filterVariant: 'dateRange' },
-      cell: ({ row }) => (
-        <span className="whitespace-nowrap">{formatDate(row.original.installDate)}</span>
-      ),
+      cell: ({ row }) =>
+        hooks?.edit?.installDate ? (
+          <InstallDateCell order={row.original} />
+        ) : (
+          <span className="whitespace-nowrap">{formatDate(row.original.installDate)}</span>
+        ),
     },
     {
       id: 'agent',
@@ -292,4 +335,84 @@ function assignedColumn(
       <span className="whitespace-nowrap">{row.original.assignedEmployee?.name ?? '—'}</span>
     ),
   };
+}
+
+/**
+ * The install date, changed in place: the click opens a date field, Enter or leaving the field
+ * saves, Escape cancels. The save sends the row's version, so a change made meanwhile by someone
+ * else is refused and the list is read again.
+ */
+function InstallDateCell({ order }: { order: OrderRow }) {
+  const queries = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  // Enter saves and the field then loses focus; this keeps that from saving twice.
+  const sending = useRef(false);
+  // Escape removes the field, and the browser may then report it as left: that must not save.
+  const cancelled = useRef(false);
+  const save = useAction(api.orders.update, ['orders'], () => {
+    setEditing(false);
+    toast.success('Install date saved');
+  });
+  const commit = (value: string) => {
+    if (sending.current || cancelled.current) return;
+    const next = value || null;
+    if (next === order.installDate) return setEditing(false);
+    sending.current = true;
+    save.mutate(
+      {
+        request: { params: { id: order.id }, body: { installDate: next } },
+        version: order.version,
+      },
+      {
+        onSettled: () => {
+          sending.current = false;
+        },
+        onError: (error) => {
+          const conflict = error instanceof ApiProblem && error.problem.code === 'version_conflict';
+          toast.error(
+            conflict ? 'Someone else changed this order. The list was read again.' : error.message,
+          );
+          if (conflict) {
+            setEditing(false);
+            void queries.invalidateQueries({ queryKey: ['orders'] });
+          }
+        },
+      },
+    );
+  };
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        className="group inline-flex items-center gap-1 whitespace-nowrap rounded px-1 -mx-1 hover:bg-primary/10"
+        aria-label={`Change the install date of ${order.customer.name || 'this order'}, now ${order.installDate ? formatDate(order.installDate) : 'not set'}`}
+        onClick={() => {
+          cancelled.current = false;
+          setEditing(true);
+        }}
+      >
+        {formatDate(order.installDate)}
+        <Pencil className="size-3 opacity-0 group-hover:opacity-60" aria-hidden />
+      </button>
+    );
+  }
+  return (
+    <input
+      type="date"
+      autoFocus
+      aria-label="Install date"
+      className="w-36 rounded border bg-surface px-1 py-0.5 text-sm"
+      defaultValue={order.installDate ?? ''}
+      min={order.saleDate}
+      disabled={save.isPending}
+      onBlur={(event) => commit(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') commit(event.currentTarget.value);
+        if (event.key === 'Escape') {
+          cancelled.current = true;
+          setEditing(false);
+        }
+      }}
+    />
+  );
 }

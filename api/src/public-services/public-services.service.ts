@@ -16,6 +16,7 @@ import { toIsoDate } from '../common/format.js';
 import { PolicyService } from '../common/policy.service.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
 import type { Config } from '../config.js';
+import { enqueue, OUTBOX_TOPICS } from '../outbox/outbox.js';
 import { leadContact } from '../leads/leads.service.js';
 import { isBotSubmission, requireTurnstile } from '../website/public-form.js';
 import { loadSiteSettings } from '../website/site-settings.js';
@@ -147,6 +148,7 @@ export class PublicServicesService {
           sourcePage: body.sourcePage ?? null,
         },
       );
+      await enqueue(tx, OUTBOX_TOPICS.applicantCreated, { applicationId: application.id });
     });
     return reply;
   }

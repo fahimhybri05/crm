@@ -304,6 +304,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/reports/breakdown` | [Compare agents, sources or products](reports.md#compare-agents-sources-or-products) | `reports.view` |
 | GET | `/reports/status-counts` | [Count orders by service and commission status](reports.md#count-orders-by-service-and-commission-status) | `reports.view` |
 | GET | `/reports/orders.csv` | [Download orders as CSV](reports.md#download-orders-as-csv) | `reports.export` |
+| GET | `/reports/orders.xlsx` | [Download orders as an Excel workbook](reports.md#download-orders-as-an-excel-workbook) | `reports.export` |
 
 ### [Agent pay](agent-pay.md)
 

@@ -6,6 +6,7 @@ import { Download, Lock, LockOpen, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { DataTable, type GridSegmentGroup } from '@/components/data-table';
 import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
@@ -16,16 +17,17 @@ import { useAction, useApi } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatMoney, formatNumber, plural } from '@/lib/format';
 import { useReferenceOptions } from '@/lib/reference';
-import { useSession } from '@/lib/session';
 import {
-  centsOf,
-  formatMonth,
-  Money,
+  formLevelError,
   MONEY_HINT,
-  MONEY_PATTERN,
-  MonthNavigator,
-  useMonth,
-} from './agent-pay-parts';
+  moneyField,
+  optionalText,
+  requiredText,
+  showServerIssues,
+  useDialogForm,
+} from '@/lib/forms';
+import { useSession } from '@/lib/session';
+import { formatMonth, Money, MonthNavigator, useMonth } from './agent-pay-parts';
 
 type Month = ResponseOf<typeof api.commission.month>;
 type AgentRow = Month['agents'][number];
@@ -614,48 +616,82 @@ function Suggestions({ month }: { month: string }) {
   );
 }
 
+const multiplierForm = z.object({
+  agentId: z.string().min(1, 'Pick an agent.'),
+  sourceId: z.string().transform((value) => value || null),
+  factor: z
+    .string()
+    .trim()
+    .transform((value, context) => {
+      const basisPoints = Math.round(Number(value) * 10_000);
+      if (!value || !Number.isFinite(basisPoints) || basisPoints < 1 || basisPoints > 100_000) {
+        context.addIssue({ code: 'custom', message: 'Use a number above 0 and at most 10.' });
+        return z.NEVER;
+      }
+      return basisPoints;
+    }),
+  note: optionalText(1000),
+});
+const MULTIPLIER_FIELDS = {
+  agentId: 'agentId',
+  sourceId: 'sourceId',
+  basisPoints: 'factor',
+  note: 'note',
+} as const;
+
 function AddMultiplierDialog({ month, onClose }: { month: string; onClose: () => void }) {
   const { agents, sources } = useReferenceOptions({ activeOnly: true });
+  const { register, handleSubmit, setError, formState } = useDialogForm(multiplierForm, {
+    agentId: '',
+    sourceId: '',
+    factor: '1.5',
+    note: '',
+  });
+  const { errors } = formState;
   const action = useAction(api.commission.createMultiplier, REFRESH, () => {
     toast.success('Multiplier added. The month is repriced within a minute.');
     onClose();
   });
+  const submit = handleSubmit(({ factor, ...values }) =>
+    action.mutate(
+      { request: { body: { ...values, month, basisPoints: factor } } },
+      { onError: (error) => showServerIssues(error, setError, MULTIPLIER_FIELDS) },
+    ),
+  );
   return (
     <Dialog title={`Add a multiplier for ${formatMonth(month)}`} open onClose={onClose}>
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim();
-          action.mutate({
-            request: {
-              body: {
-                agentId: read('agentId'),
-                month,
-                sourceId: read('sourceId') || null,
-                basisPoints: Math.round(Number(read('factor')) * 10_000),
-                note: read('note') || null,
-              },
-            },
-          });
-        }}
-      >
-        <SelectField label="Agent" name="agentId" options={agents} required />
-        <SelectField label="Source" name="sourceId" options={sources} empty="Every source" />
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
+        <SelectField
+          label="Agent"
+          options={agents}
+          empty="Pick an agent"
+          error={errors.agentId?.message}
+          {...register('agentId')}
+        />
+        <SelectField
+          label="Source"
+          options={sources}
+          empty="Every source"
+          error={errors.sourceId?.message}
+          {...register('sourceId')}
+        />
         <TextField
           label="Multiply pay by"
-          name="factor"
           type="number"
           step="0.0001"
           min="0.0001"
           max="10"
-          defaultValue="1.5"
           hint="1.5 pays 150%. 0.5 pays half. A source multiplier wins over the every-source one."
-          required
+          error={errors.factor?.message}
+          {...register('factor')}
         />
-        <TextField label="Note" name="note" maxLength={1000} />
-        <ErrorNotice error={action.error} />
+        <TextField
+          label="Note"
+          maxLength={1000}
+          error={errors.note?.message}
+          {...register('note')}
+        />
+        <ErrorNotice error={formLevelError(action.error, MULTIPLIER_FIELDS)} />
         <Button type="submit" variant="primary" pending={action.isPending}>
           Add multiplier
         </Button>
@@ -663,6 +699,10 @@ function AddMultiplierDialog({ month, onClose }: { month: string; onClose: () =>
     </Dialog>
   );
 }
+
+const closeForm = z.object({ reason: optionalText(1000) });
+const reopenForm = z.object({ reason: requiredText(1000, 'Say why the month is reopened.') });
+const REASON_FIELDS = { reason: 'reason' } as const;
 
 function CloseDialog({
   month,
@@ -683,6 +723,22 @@ function CloseDialog({
     onClose();
   });
   const current = action === 'close' ? close : reopen;
+  // A closing note may be blank; a reopening needs its reason.
+  const { register, handleSubmit, setError, formState } = useDialogForm<
+    { reason: string },
+    { reason: string | null }
+  >(action === 'close' ? closeForm : reopenForm, { reason: '' });
+  const onError = (error: Error) => showServerIssues(error, setError, REASON_FIELDS);
+  const submit = handleSubmit(({ reason }) => {
+    if (action === 'close') {
+      close.mutate({ request: { params: { month }, body: { reason } } }, { onError });
+    } else {
+      reopen.mutate(
+        { request: { params: { month }, body: { reason: reason ?? '' } } },
+        { onError },
+      );
+    }
+  });
   return (
     <Dialog
       title={action === 'close' ? `Close ${formatMonth(month)}?` : `Reopen ${formatMonth(month)}?`}
@@ -694,25 +750,14 @@ function CloseDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
-          if (action === 'close') {
-            close.mutate({ request: { params: { month }, body: { reason: reason || null } } });
-          } else {
-            reopen.mutate({ request: { params: { month }, body: { reason } } });
-          }
-        }}
-      >
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
         <TextArea
           label={action === 'close' ? 'Note (optional)' : 'Why reopen it?'}
-          name="reason"
           maxLength={1000}
-          required={action === 'reopen'}
+          error={formState.errors.reason?.message}
+          {...register('reason')}
         />
-        <ErrorNotice error={current.error} />
+        <ErrorNotice error={formLevelError(current.error, REASON_FIELDS)} />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Cancel
@@ -876,6 +921,21 @@ function Payouts({
 
 const PAYOUT_REFRESH = [api.commission.payouts.tag, api.agentPay.summary.tag] as const;
 
+const markPaidForm = z.object({
+  amount: moneyField,
+  paidOn: z.iso.date('Pick the day it was paid.'),
+  method: optionalText(100),
+  reference: optionalText(200),
+  note: optionalText(1000),
+});
+const MARK_PAID_FIELDS = {
+  paidCents: 'amount',
+  paidOn: 'paidOn',
+  method: 'method',
+  reference: 'reference',
+  note: 'note',
+} as const;
+
 function MarkPaidDialog({
   month,
   row,
@@ -886,10 +946,24 @@ function MarkPaidDialog({
   onClose: () => void;
 }) {
   const { today } = useSession();
+  const { register, handleSubmit, setError, formState } = useDialogForm(markPaidForm, {
+    amount: (Math.max(row.owedCents, 0) / 100).toFixed(2),
+    paidOn: today,
+    method: '',
+    reference: '',
+    note: '',
+  });
+  const { errors } = formState;
   const action = useAction(api.commission.markPaid, PAYOUT_REFRESH, () => {
     toast.success(`${row.agent.name} marked paid for ${formatMonth(month)}`);
     onClose();
   });
+  const submit = handleSubmit(({ amount, ...values }) =>
+    action.mutate(
+      { request: { body: { ...values, agentId: row.agent.id, month, paidCents: amount } } },
+      { onError: (error) => showServerIssues(error, setError, MARK_PAID_FIELDS) },
+    ),
+  );
   return (
     <Dialog
       title={`Mark ${row.agent.name} paid for ${formatMonth(month)}`}
@@ -897,53 +971,41 @@ function MarkPaidDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim();
-          action.mutate({
-            request: {
-              body: {
-                agentId: row.agent.id,
-                month,
-                paidCents: centsOf(read('amount')),
-                paidOn: read('paidOn') || today,
-                method: read('method') || null,
-                reference: read('reference') || null,
-                note: read('note') || null,
-              },
-            },
-          });
-        }}
-      >
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
         <TextField
           label="Amount paid"
-          name="amount"
-          defaultValue={(Math.max(row.owedCents, 0) / 100).toFixed(2)}
           inputMode="decimal"
-          pattern={MONEY_PATTERN}
           hint={MONEY_HINT}
-          required
+          error={errors.amount?.message}
+          {...register('amount')}
         />
         <TextField
           label="Paid on"
-          name="paidOn"
           type="date"
-          defaultValue={today}
           max={today}
-          required
+          error={errors.paidOn?.message}
+          {...register('paidOn')}
         />
         <TextField
           label="Method"
-          name="method"
           maxLength={100}
           hint="For example e-transfer or cheque."
+          error={errors.method?.message}
+          {...register('method')}
         />
-        <TextField label="Reference" name="reference" maxLength={200} />
-        <TextArea label="Note" name="note" maxLength={1000} />
-        <ErrorNotice error={action.error} />
+        <TextField
+          label="Reference"
+          maxLength={200}
+          error={errors.reference?.message}
+          {...register('reference')}
+        />
+        <TextArea
+          label="Note"
+          maxLength={1000}
+          error={errors.note?.message}
+          {...register('note')}
+        />
+        <ErrorNotice error={formLevelError(action.error, MARK_PAID_FIELDS)} />
         <Button type="submit" variant="primary" pending={action.isPending}>
           Mark paid
         </Button>
@@ -951,6 +1013,8 @@ function MarkPaidDialog({
     </Dialog>
   );
 }
+
+const unmarkForm = z.object({ reason: requiredText(1000, 'Say why the payout is unmarked.') });
 
 function UnmarkDialog({
   month,
@@ -962,11 +1026,20 @@ function UnmarkDialog({
   onClose: () => void;
 }) {
   const payout = row.payout;
+  const { register, handleSubmit, setError, formState } = useDialogForm(unmarkForm, {
+    reason: '',
+  });
   const action = useAction(api.commission.unmarkPaid, PAYOUT_REFRESH, () => {
     toast.success('Payout unmarked');
     onClose();
   });
   if (!payout) return null;
+  const submit = handleSubmit((body) =>
+    action.mutate(
+      { request: { params: { id: payout.id }, body }, version: payout.version },
+      { onError: (error) => showServerIssues(error, setError, REASON_FIELDS) },
+    ),
+  );
   return (
     <Dialog
       title={`Unmark the payout of ${row.agent.name} for ${formatMonth(month)}?`}
@@ -974,19 +1047,14 @@ function UnmarkDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
-          action.mutate({
-            request: { params: { id: payout.id }, body: { reason } },
-            version: payout.version,
-          });
-        }}
-      >
-        <TextArea label="Why unmark it?" name="reason" maxLength={1000} required />
-        <ErrorNotice error={action.error} />
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
+        <TextArea
+          label="Why unmark it?"
+          maxLength={1000}
+          error={formState.errors.reason?.message}
+          {...register('reason')}
+        />
+        <ErrorNotice error={formLevelError(action.error, REASON_FIELDS)} />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Keep it

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { installDigestDue, notificationKindsFor, receives } from '../src/notifications.js';
+import { businessPolicySchema, INITIAL_POLICY } from '../src/policy.js';
 import type { Permission } from '../src/permissions.js';
 
 const access = (
@@ -42,6 +43,13 @@ describe('notificationKindsFor', () => {
     ).toEqual(['install_digest', 'lead_assigned', 'lead_created']);
   });
 
+  it('offers new agent applications to those who manage applications', () => {
+    expect(notificationKindsFor(access(['applicants.manage'], { kind: 'all' }))).toEqual([
+      'applicant_created',
+    ]);
+    expect(notificationKindsFor(access(['applicants.view'], { kind: 'all' }))).toEqual([]);
+  });
+
   it('offers nothing to a user who sees no orders and no leads', () => {
     expect(notificationKindsFor(access([], { kind: 'all' }))).toEqual([]);
   });
@@ -55,6 +63,7 @@ describe('receives', () => {
     payout_paid: true,
     lead_assigned: true,
     lead_created: true,
+    applicant_created: true,
   };
 
   it('follows the default until the user chooses', () => {
@@ -84,5 +93,19 @@ describe('installDigestDue', () => {
     expect(installDigestDue(17, 17)).toBe(true);
     expect(installDigestDue(23, 17)).toBe(true);
     expect(installDigestDue(0, 0)).toBe(true);
+  });
+});
+
+describe('email defaults in Business rules', () => {
+  it('reads a version saved before the new-application email existed', () => {
+    const older: Partial<typeof INITIAL_POLICY.notifications.emailDefaults> = {
+      ...INITIAL_POLICY.notifications.emailDefaults,
+    };
+    delete older.applicant_created;
+    const parsed = businessPolicySchema.parse({
+      ...INITIAL_POLICY,
+      notifications: { ...INITIAL_POLICY.notifications, emailDefaults: older },
+    });
+    expect(parsed.notifications.emailDefaults.applicant_created).toBe(true);
   });
 });

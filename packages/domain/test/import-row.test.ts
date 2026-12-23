@@ -136,6 +136,31 @@ describe('row plan', () => {
     expect(codes(change)).toContain(code);
   });
 
+  it('takes the one phone number and email address a note holds when their columns are blank', () => {
+    const planned = plan({
+      Phone: '',
+      Email: '',
+      Notes:
+        'Acct 099-1234-5678, BAN 123456789, order 0000123456789. Call 604.555.0188 or mail J.Doe@Example.test',
+    });
+    expect(planned.order?.customer).toMatchObject({
+      phone: '+16045550188',
+      email: 'j.doe@example.test',
+    });
+    expect(planned.issues.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['PHONE_FROM_NOTE', 'EMAIL_FROM_NOTE']),
+    );
+    expect(planned.issues.map((issue) => issue.code)).not.toContain('CONTACT_MISSING');
+  });
+
+  it('keeps the columns, and chooses nothing when a note holds several numbers', () => {
+    expect(plan({ Notes: 'Other number 604 555 0199' }).order?.customer.phone).toBe('+16045550123');
+    const several = plan({ Phone: '', Notes: 'Home (604) 555-0188, cell +1 604 555 0199' });
+    expect(several.order?.customer.phone).toBeNull();
+    expect(several.issues.map((issue) => issue.code)).toContain('PHONE_IN_NOTE');
+    expect(plan({ Phone: '', Notes: 'Account 099-1234-5678' }).order?.customer.phone).toBeNull();
+  });
+
   it('marks unconfirmed meanings', () => {
     expect(plan().usesUnconfirmedPolicy).toBe(false);
     expect(plan({ 'PAY STATUS': 'MISSING, PAY2' }).usesUnconfirmedPolicy).toBe(true);

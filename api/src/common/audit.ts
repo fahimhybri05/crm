@@ -61,3 +61,24 @@ export async function audit(
     data: { actorId: actor.userId, action, entity, entityId, diff: recorded, ip: actor.ip },
   });
 }
+
+/** Writes one audit entry per record in a single statement, for an action on many records. */
+export async function auditMany(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  action: string,
+  entity: string,
+  entries: readonly { entityId: string; diff: Prisma.InputJsonObject }[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  await tx.auditLog.createMany({
+    data: entries.map(({ entityId, diff }) => ({
+      actorId: actor.userId,
+      action,
+      entity,
+      entityId,
+      diff: actor.apiTokenId ? { ...diff, apiTokenId: actor.apiTokenId } : diff,
+      ip: actor.ip,
+    })),
+  });
+}

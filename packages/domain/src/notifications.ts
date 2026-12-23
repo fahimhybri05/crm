@@ -8,6 +8,7 @@ export const NOTIFICATION_KINDS = [
   'payout_paid',
   'lead_assigned',
   'lead_created',
+  'applicant_created',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -36,6 +37,8 @@ export function notificationKindsFor(access: NotificationAccess): NotificationKi
   if (has(access, 'leads.view')) kinds.push('lead_assigned');
   // New leads go to the addresses in Website settings, or else to those who manage users.
   if (has(access, 'users.manage')) kinds.push('lead_created');
+  // A new agent application, to those who handle applications.
+  if (has(access, 'applicants.manage')) kinds.push('applicant_created');
   return kinds;
 }
 

@@ -13,6 +13,7 @@ import type { FastifyReply } from 'fastify';
 import { can, type Actor } from '../common/actor.js';
 import { audit } from '../common/audit.js';
 import { safeCell } from '../common/csv.js';
+import { XLSX_TYPE, XlsxWriter, type XlsxKind } from '../common/xlsx.js';
 import { addDays, toDate, toIsoDate } from '../common/format.js';
 import { PolicyService } from '../common/policy.service.js';
 import { CurrentActor, Input, Route } from '../common/route.js';
@@ -75,6 +76,16 @@ const EXPORT_COLUMNS: Readonly<Record<OrderExportColumn, (order: OrderSummary) =
   openExceptions: (o) => o.openExceptions,
 };
 const ALL_COLUMNS = Object.keys(EXPORT_COLUMNS) as OrderExportColumn[];
+/** How each column is written in a workbook; everything else is text. */
+const XLSX_KINDS: Readonly<Record<OrderExportColumn, XlsxKind>> = {
+  ...(Object.fromEntries(ALL_COLUMNS.map((column) => [column, 'text'])) as Record<
+    OrderExportColumn,
+    XlsxKind
+  >),
+  saleDate: 'date',
+  installDate: 'date',
+  openExceptions: 'number',
+};
 
 @Controller()
 export class ReportsController {
@@ -302,6 +313,55 @@ export class ReportsController {
     const parts = [
       stringify([columns.map((column) => ORDER_EXPORT_COLUMNS[column])], { bom: true }),
     ];
+    const total = await this.eachExportChunk(filters, actor, (rows) => {
+      parts.push(
+        stringify(rows.map((o) => columns.map((column) => safeCell(EXPORT_COLUMNS[column](o))))),
+      );
+    });
+    await audit(this.prisma, actor, 'orders.exported', 'report', 'orders.csv', {
+      rows: total,
+      columns,
+      format: 'csv',
+    });
+    void reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="orders.csv"');
+    return parts.join('');
+  }
+
+  @Route(reports.exportOrdersXlsx)
+  async exportOrdersXlsx(
+    @Input() { query }: RequestOf<typeof reports.exportOrdersXlsx>,
+    @CurrentActor() actor: Actor,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<Buffer> {
+    const { columns = ALL_COLUMNS, ...filters } = query;
+    const workbook = new XlsxWriter(
+      'Orders',
+      columns.map((column) => ({ header: ORDER_EXPORT_COLUMNS[column], kind: XLSX_KINDS[column] })),
+    );
+    const total = await this.eachExportChunk(filters, actor, (rows) => {
+      for (const order of rows)
+        workbook.add(columns.map((column) => EXPORT_COLUMNS[column](order)));
+    });
+    const file = await workbook.finish();
+    await audit(this.prisma, actor, 'orders.exported', 'report', 'orders.xlsx', {
+      rows: total,
+      columns,
+      format: 'xlsx',
+    });
+    void reply
+      .header('content-type', XLSX_TYPE)
+      .header('content-disposition', 'attachment; filename="orders.xlsx"');
+    return file;
+  }
+
+  /** Reads the filtered orders in id order, chunk by chunk, up to the export limit. */
+  private async eachExportChunk(
+    filters: Omit<RequestOf<typeof reports.exportOrders>['query'], 'columns'>,
+    actor: Actor,
+    write: (rows: OrderSummary[]) => void,
+  ): Promise<number> {
     let total = 0;
     let after: string | undefined;
     const statuses = await loadStatusBook(this.prisma);
@@ -309,24 +369,14 @@ export class ReportsController {
       const orders = await this.prisma.order.findMany({
         where: { AND: [orderWhere(filters, actor), after ? { id: { gt: after } } : {}] },
         orderBy: { id: 'asc' },
-        take: EXPORT_CHUNK,
+        take: Math.min(EXPORT_CHUNK, EXPORT_LIMIT - total),
         include: orderInclude,
       });
-      const rows = orders.map((order) => summarizeOrder(order, statuses));
-      parts.push(
-        stringify(rows.map((o) => columns.map((column) => safeCell(EXPORT_COLUMNS[column](o))))),
-      );
+      write(orders.map((order) => summarizeOrder(order, statuses)));
       total += orders.length;
       after = orders.at(-1)?.id;
       if (orders.length < EXPORT_CHUNK) break;
     }
-    await audit(this.prisma, actor, 'orders.exported', 'report', 'orders.csv', {
-      rows: total,
-      columns,
-    });
-    void reply
-      .header('content-type', 'text/csv; charset=utf-8')
-      .header('content-disposition', 'attachment; filename="orders.csv"');
-    return parts.join('');
+    return total;
   }
 }

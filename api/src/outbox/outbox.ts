@@ -15,6 +15,8 @@ export const OUTBOX_TOPICS = {
   payoutPaid: 'notify.payout_paid',
   /** Email a user that a lead was assigned to them. */
   leadAssigned: 'notify.lead_assigned',
+  /** Email those who handle agent applications that one arrived. */
+  applicantCreated: 'notify.applicant_created',
 } as const;
 
 export const leadCreatedPayload = z.object({ leadId: z.uuid() });
@@ -22,6 +24,7 @@ export const installDigestPayload = z.object({ userId: z.uuid(), date: z.iso.dat
 export const statusChangedPayload = z.object({ eventId: z.uuid() });
 export const payoutPaidPayload = z.object({ payoutId: z.uuid() });
 export const leadAssignedPayload = z.object({ leadId: z.uuid(), userId: z.uuid() });
+export const applicantCreatedPayload = z.object({ applicationId: z.uuid() });
 export const websiteChangedPayload = z.object({
   paths: z.array(z.string().max(200)).max(50).describe('Website paths to refresh; empty: all'),
 });

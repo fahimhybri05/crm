@@ -14,7 +14,8 @@ import type { RequestOf, ResponseOf, api } from '@crm/contracts';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
-import { audit } from '../common/audit.js';
+import { audit, auditMany } from '../common/audit.js';
+import { lockRows, type LockedTable } from '../common/row-locks.js';
 import { customerName, toDate } from '../common/format.js';
 import { decodeCursor, toPage } from '../common/paging.js';
 import { PolicyService } from '../common/policy.service.js';
@@ -115,15 +116,21 @@ export class RetentionService {
     for (let start = 0; start < ids.length; start += CHUNK) {
       const chunk = ids.slice(start, start + CHUNK);
       const result = await this.prisma.$transaction(async (tx) => {
-        // Checked again inside the transaction: a record changed since the count is left alone.
+        // Locked, then checked again: a record changed since the count is left alone, and one
+        // being changed now waits for this transaction.
+        await lockForPurge(tx, body.kind, chunk);
         const still = await this.dueIds(body.kind, cutoff, today, tx, chunk);
         const done = await this.purgeKind(tx, body.kind, still, new Date());
-        for (const id of still) {
-          await audit(tx, actor, 'retention.purged', entityOf(body.kind), id, {
-            kind: body.kind,
-            policyVersion: policy.version,
-          });
-        }
+        await auditMany(
+          tx,
+          actor,
+          'retention.purged',
+          entityOf(body.kind),
+          still.map((entityId) => ({
+            entityId,
+            diff: { kind: body.kind, policyVersion: policy.version },
+          })),
+        );
         return { count: still.length, ...done };
       });
       purged += result.count;
@@ -138,15 +145,17 @@ export class RetentionService {
     actor: Actor,
   ): Promise<ResponseOf<Retention['request']>> {
     const now = new Date();
+    const kind: RetentionKind =
+      body.kind === 'customer' ? 'customers' : body.kind === 'lead' ? 'leads' : 'applicants';
     const result = await this.prisma.$transaction(async (tx) => {
+      // Locked before the checks, so an order created meanwhile is either seen or refused.
+      await lockForPurge(tx, kind, [body.id]);
       const name = await this.requestTarget(tx, body.kind, body.id);
       if (!purgeConfirmMatches(body.confirmName, name)) {
         throw new ApiError('validation_failed', 'The name does not match the record.', [
           { path: 'confirmName', message: "Type the record's name exactly as shown." },
         ]);
       }
-      const kind: RetentionKind =
-        body.kind === 'customer' ? 'customers' : body.kind === 'lead' ? 'leads' : 'applicants';
       const done = await this.purgeKind(tx, kind, [body.id], now);
       await audit(tx, actor, 'retention.requested', entityOf(kind), body.id, {
         reason: body.reason,
@@ -272,17 +281,23 @@ export class RetentionService {
       },
     });
     const orderIds = orders.map((order) => order.id);
+    // Without the name, the search text holds only the account and order numbers. Orders that end
+    // up with the same text are written together, so most purges take one statement here.
     const blank = { firstName: null, lastName: null, legalName: null };
+    const bySearchText = new Map<string, string[]>();
     for (const order of orders) {
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          searchText: buildSearchText({
-            customer: blank,
-            accountNumber: order.account?.number ?? null,
-            orderNumber: order.orderNumber,
-          }),
-        },
+      const searchText = buildSearchText({
+        customer: blank,
+        accountNumber: order.account?.number ?? null,
+        orderNumber: order.orderNumber,
+      });
+      bySearchText.set(searchText, [...(bySearchText.get(searchText) ?? []), order.id]);
+    }
+    for (const [searchText, sameText] of bySearchText) {
+      // The version moves, so an order change read before the purge is refused, not applied.
+      await tx.order.updateMany({
+        where: { id: { in: sameText } },
+        data: { searchText, version: { increment: 1 } },
       });
     }
     await tx.note.updateMany({
@@ -643,3 +658,19 @@ const entityOf = (kind: RetentionKind): string =>
     agreements: 'stored_file',
     imports: 'import',
   })[kind];
+
+const LOCKED_TABLES: Readonly<Record<RetentionKind, LockedTable>> = {
+  customers: 'customers',
+  leads: 'leads',
+  applicants: 'agent_applications',
+  agreements: 'stored_files',
+  imports: 'imports',
+};
+
+/**
+ * Holds the records a purge takes before it checks them again, so a write to one of them either
+ * finishes first and is seen, or waits for the purge. Writers that must not touch a purged
+ * record take a share lock on it (order-writer refusePurgedCustomer).
+ */
+const lockForPurge = (tx: Tx, kind: RetentionKind, ids: string[]): Promise<void> =>
+  lockRows(tx, LOCKED_TABLES[kind], ids, 'update');

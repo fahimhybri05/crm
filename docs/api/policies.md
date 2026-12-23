@@ -62,14 +62,15 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
 | `items[].config.retention.importMonths` | integer | minimum 12, maximum 240 |
 | `items[].config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
-| `items[].config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
+| `items[].config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}}` |
 | `items[].config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
-| `items[].config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
-| `items[].config.notifications.emailDefaults.install_digest` | boolean |  |
-| `items[].config.notifications.emailDefaults.status_changed` | boolean |  |
-| `items[].config.notifications.emailDefaults.payout_paid` | boolean |  |
-| `items[].config.notifications.emailDefaults.lead_assigned` | boolean |  |
-| `items[].config.notifications.emailDefaults.lead_created` | boolean |  |
+| `items[].config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}` |
+| `items[].config.notifications.emailDefaults.install_digest` | boolean | Default: `true` |
+| `items[].config.notifications.emailDefaults.status_changed` | boolean | Default: `true` |
+| `items[].config.notifications.emailDefaults.payout_paid` | boolean | Default: `true` |
+| `items[].config.notifications.emailDefaults.lead_assigned` | boolean | Default: `true` |
+| `items[].config.notifications.emailDefaults.lead_created` | boolean | Default: `true` |
+| `items[].config.notifications.emailDefaults.applicant_created` | boolean | Default: `true` |
 | `items[].reason` | string |  |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].createdBy` | string |  |
@@ -157,7 +158,8 @@ Response shape, with example values:
             "status_changed": true,
             "payout_paid": true,
             "lead_assigned": true,
-            "lead_created": true
+            "lead_created": true,
+            "applicant_created": true
           }
         }
       },
@@ -227,14 +229,15 @@ Response shape, with example values:
 | `config.retention.agreementMonths` | integer | yes | minimum 1, maximum 240 |
 | `config.retention.importMonths` | integer | yes | minimum 12, maximum 240 |
 | `config.retention.lookupLogDays` | integer | yes | minimum 7, maximum 365 |
-| `config.notifications` | object | no | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
+| `config.notifications` | object | no | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}}` |
 | `config.notifications.installDigestHour` | integer | yes | minimum 0, maximum 23 |
-| `config.notifications.emailDefaults` | object | no | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
-| `config.notifications.emailDefaults.install_digest` | boolean | yes |  |
-| `config.notifications.emailDefaults.status_changed` | boolean | yes |  |
-| `config.notifications.emailDefaults.payout_paid` | boolean | yes |  |
-| `config.notifications.emailDefaults.lead_assigned` | boolean | yes |  |
-| `config.notifications.emailDefaults.lead_created` | boolean | yes |  |
+| `config.notifications.emailDefaults` | object | no | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}` |
+| `config.notifications.emailDefaults.install_digest` | boolean | no | Default: `true` |
+| `config.notifications.emailDefaults.status_changed` | boolean | no | Default: `true` |
+| `config.notifications.emailDefaults.payout_paid` | boolean | no | Default: `true` |
+| `config.notifications.emailDefaults.lead_assigned` | boolean | no | Default: `true` |
+| `config.notifications.emailDefaults.lead_created` | boolean | no | Default: `true` |
+| `config.notifications.emailDefaults.applicant_created` | boolean | no | Default: `true` |
 | `reason` | string | yes | at most 1000 characters |
 
 ### Response 201
@@ -285,14 +288,15 @@ Response shape, with example values:
 | `config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
 | `config.retention.importMonths` | integer | minimum 12, maximum 240 |
 | `config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
-| `config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}}` |
+| `config.notifications` | object | Default: `{"installDigestHour":17,"emailDefaults":{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}}` |
 | `config.notifications.installDigestHour` | integer | minimum 0, maximum 23 |
-| `config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true}` |
-| `config.notifications.emailDefaults.install_digest` | boolean |  |
-| `config.notifications.emailDefaults.status_changed` | boolean |  |
-| `config.notifications.emailDefaults.payout_paid` | boolean |  |
-| `config.notifications.emailDefaults.lead_assigned` | boolean |  |
-| `config.notifications.emailDefaults.lead_created` | boolean |  |
+| `config.notifications.emailDefaults` | object | Default: `{"install_digest":true,"status_changed":true,"payout_paid":true,"lead_assigned":true,"lead_created":true,"applicant_created":true}` |
+| `config.notifications.emailDefaults.install_digest` | boolean | Default: `true` |
+| `config.notifications.emailDefaults.status_changed` | boolean | Default: `true` |
+| `config.notifications.emailDefaults.payout_paid` | boolean | Default: `true` |
+| `config.notifications.emailDefaults.lead_assigned` | boolean | Default: `true` |
+| `config.notifications.emailDefaults.lead_created` | boolean | Default: `true` |
+| `config.notifications.emailDefaults.applicant_created` | boolean | Default: `true` |
 | `reason` | string |  |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `createdBy` | string |  |
@@ -377,7 +381,8 @@ Response shape, with example values:
         "status_changed": true,
         "payout_paid": true,
         "lead_assigned": true,
-        "lead_created": true
+        "lead_created": true,
+        "applicant_created": true
       }
     }
   },

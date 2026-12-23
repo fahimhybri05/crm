@@ -23,7 +23,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 ### Response 200
 
-The file itself, in its own content type (such as `application/pdf`).
+The file itself, in its own content type (such as `application/pdf`, or for `.xlsx` paths an Excel workbook).
 
 ### Errors
 

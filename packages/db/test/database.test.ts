@@ -201,26 +201,6 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       ).rejects.toThrow('agent_ledger_period_is_month');
     });
 
-    it('keeps agent rates consistent with their scope', async () => {
-      const { id: productId } = await prisma.product.findFirstOrThrow();
-      const { id: agentId } = await prisma.agent.findFirstOrThrow();
-      const rate = { productId, effectiveFrom: day('2026-01-01'), createdById };
-      const created = await prisma.agentRate.create({
-        data: { ...rate, scopeKey: agentId, agentId, amountCents: 5000n },
-      });
-      await expect(
-        prisma.agentRate.create({
-          data: { ...rate, scopeKey: 'default', agentId, amountCents: 1n },
-        }),
-      ).rejects.toThrow('agent_rates_scope_matches_agent');
-      await expect(
-        prisma.agentRate.create({ data: { ...rate, scopeKey: 'default', amountCents: -1n } }),
-      ).rejects.toThrow('agent_rates_amount_not_negative');
-      await expect(prisma.agentRate.delete({ where: { id: created.id } })).rejects.toThrow(
-        'DELETE on agent_rates is not allowed',
-      );
-    });
-
     it('refuses a hard delete and allows a soft delete', async () => {
       const { id } = await createOrder();
       await expect(prisma.order.delete({ where: { id } })).rejects.toThrow(

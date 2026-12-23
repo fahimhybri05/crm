@@ -197,6 +197,7 @@ export class OrderReader {
       payPeriod: null,
       reference: null,
       legacyValue: null,
+      parentId: null,
     };
     const items: Timeline['items'] = [
       ...order.serviceEvents.map((e) => ({
@@ -231,6 +232,7 @@ export class OrderReader {
         payPeriod: e.payPeriod,
         reference: e.reference,
         legacyValue: e.legacyValue,
+        parentId: null,
       })),
       ...order.notes.map((note) => ({
         ...empty,
@@ -241,6 +243,7 @@ export class OrderReader {
         actor: names.get(note.createdById) ?? '',
         origin: 'user' as const,
         text: note.body,
+        parentId: note.parentId,
       })),
     ];
     // Ids sort by creation time, which settles entries with the same moment.

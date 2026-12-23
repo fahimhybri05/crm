@@ -132,6 +132,6 @@ export class OrdersController {
     @Input() { params, body }: RequestOf<typeof orders.addNote>,
     @CurrentActor() actor: Actor,
   ): Promise<{ id: string }> {
-    return this.writer.addNote(params.id, body.body, actor);
+    return this.writer.addNote(params.id, body, actor);
   }
 }

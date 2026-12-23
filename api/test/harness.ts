@@ -113,10 +113,16 @@ export class Client {
     });
     const session = response.cookies.find((cookie) => cookie.name === 'crm_session');
     if (session) this.cookie = `crm_session=${session.value}`;
-    const isJson = /json/.test(String(response.headers['content-type']));
+    const type = String(response.headers['content-type']);
+    const isJson = /json/.test(type);
     return {
       status: response.statusCode,
-      body: isJson ? response.json() : response.body,
+      // Workbooks are binary; decoding them as text would damage them.
+      body: isJson
+        ? response.json()
+        : /spreadsheetml/.test(type)
+          ? response.rawPayload
+          : response.body,
       headers: response.headers,
     };
   }

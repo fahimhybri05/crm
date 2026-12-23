@@ -343,6 +343,7 @@ curl -X POST "$API/auth/sign-out" \
 - payout_paid: your monthly payout was marked paid. Offered to agent logins that see their own commission.
 - lead_assigned: someone else assigned a lead to you. Needs leads.view.
 - lead_created: a new lead arrived. Offered to users who manage users; they get it only when Website settings name no other recipients.
+- applicant_created: a new agent application arrived through the website. Needs applicants.manage.
 - Emails hold no customer name, phone, email or address: they say what happened and link to the CRM.
 
 ### Response 200
@@ -351,7 +352,7 @@ curl -X POST "$API/auth/sign-out" \
 | --- | --- | --- |
 | `emailConfigured` | boolean | false: no mail server is set (SMTP_HOST), so no email is sent at all |
 | `items` | list of object | Only the kinds that can reach this user, from what they may see. Default: on |
-| `items[].kind` | choice | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created` |
+| `items[].kind` | choice | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created`, `applicant_created` |
 | `items[].email` | boolean | true: the user gets this email |
 
 ### Errors
@@ -392,8 +393,8 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `items` | list of object | yes | at least 1 items, at most 5 items |
-| `items[].kind` | choice | yes | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created` |
+| `items` | list of object | yes | at least 1 items, at most 6 items |
+| `items[].kind` | choice | yes | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created`, `applicant_created` |
 | `items[].email` | boolean | yes | true: the user gets this email |
 
 ### Response 200
@@ -402,7 +403,7 @@ Response shape, with example values:
 | --- | --- | --- |
 | `emailConfigured` | boolean | false: no mail server is set (SMTP_HOST), so no email is sent at all |
 | `items` | list of object | Only the kinds that can reach this user, from what they may see. Default: on |
-| `items[].kind` | choice | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created` |
+| `items[].kind` | choice | One of: `install_digest`, `status_changed`, `payout_paid`, `lead_assigned`, `lead_created`, `applicant_created` |
 | `items[].email` | boolean | true: the user gets this email |
 
 ### Errors

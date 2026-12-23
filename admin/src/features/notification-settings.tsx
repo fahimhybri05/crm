@@ -34,6 +34,10 @@ export const NOTIFICATION_LABELS: Record<NotificationKind, { label: string; abou
     label: 'New leads',
     about: 'When a lead arrives, unless Website settings name other people to tell.',
   },
+  applicant_created: {
+    label: 'New agent applications',
+    about: 'When someone applies to become an agent through the website.',
+  },
 };
 
 /** The user's own email choices. Each one saves as soon as it is ticked or cleared. */

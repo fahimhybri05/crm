@@ -372,6 +372,21 @@ const breakdownRow = z.object({
   paidRate: rate,
 });
 
+const exportOrdersQuery = orderFilters.extend({
+  columns: z
+    .string()
+    .max(1000)
+    .transform((value) => value.split(',').map((key) => key.trim()))
+    .pipe(z.array(z.enum(ORDER_EXPORT_COLUMN_KEYS)).min(1))
+    .optional()
+    .describe('Comma-separated column keys, for example "saleDate,customer,status"'),
+});
+const exportNotes = (format: string) => [
+  'Accepts the same filters as GET /orders and returns up to 50,000 rows.',
+  '"columns" picks the columns and their order, as comma-separated keys of ORDER_EXPORT_COLUMNS; without it, every column is included.',
+  `It does not include phone numbers, email addresses or street addresses. Each download is audited${format}.`,
+];
+
 export const reports = {
   summary: endpoint({
     method: 'GET',
@@ -462,22 +477,24 @@ export const reports = {
     path: '/reports/orders.csv',
     tag: 'reports',
     summary: 'Download orders as CSV',
+    notes: exportNotes(''),
+    permission: 'reports.export',
+    query: exportOrdersQuery,
+    response: 'csv',
+    rateLimit: 10,
+  }),
+  exportOrdersXlsx: endpoint({
+    method: 'GET',
+    path: '/reports/orders.xlsx',
+    tag: 'reports',
+    summary: 'Download orders as an Excel workbook',
     notes: [
-      'Accepts the same filters as GET /orders and returns up to 50,000 rows.',
-      '"columns" picks the columns and their order, as comma-separated keys of ORDER_EXPORT_COLUMNS; without it, every column is included.',
-      'It does not include phone numbers, email addresses or street addresses. Each download is audited.',
+      ...exportNotes(', with the format'),
+      'One sheet, "Orders", with a frozen header row and filters. Dates are date cells and "Open exceptions" is a number; every other value is text.',
     ],
     permission: 'reports.export',
-    query: orderFilters.extend({
-      columns: z
-        .string()
-        .max(1000)
-        .transform((value) => value.split(',').map((key) => key.trim()))
-        .pipe(z.array(z.enum(ORDER_EXPORT_COLUMN_KEYS)).min(1))
-        .optional()
-        .describe('Comma-separated column keys, for example "saleDate,customer,status"'),
-    }),
-    response: 'csv',
+    query: exportOrdersQuery,
+    response: 'file',
     rateLimit: 10,
   }),
 };

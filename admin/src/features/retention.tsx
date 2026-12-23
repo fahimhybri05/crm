@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { DataTable } from '@/components/data-table';
@@ -21,6 +22,7 @@ import { Empty, ErrorNotice, Loading, Notice } from '@/components/ui/feedback';
 import { TextArea, TextField } from '@/components/ui/field';
 import { ApiProblem, useAction, useApi, usePaginatedApi } from '@/lib/api';
 import { formatDate, formatTime } from '@/lib/format';
+import { formLevelError, requiredText, showServerIssues, useDialogForm } from '@/lib/forms';
 import { useFilters } from '@/lib/use-filters';
 
 type Summary = ResponseOf<typeof api.retention.summary>;
@@ -265,13 +267,40 @@ function PurgeDialog({
   count: number;
   onClose: () => void;
 }) {
-  const [typed, setTyped] = useState('');
+  const schema = useMemo(
+    () =>
+      z.object({
+        count: z
+          .string()
+          .trim()
+          .refine((typed) => typed === String(count), `Type ${count} to confirm.`)
+          .transform(() => count),
+      }),
+    [count],
+  );
+  const { register, handleSubmit, control, reset, formState } = useDialogForm(schema, {
+    count: '',
+  });
+  const matches = useWatch({ control, name: 'count' }).trim() === String(count);
   const queries = useQueryClient();
   const purge = useAction(api.retention.purge, REFRESH, ({ purged }) => {
     toast.success(`Purged the personal data of ${countOf(purged, kind)}`);
     onClose();
   });
-  const matches = typed.trim() === String(count);
+  const submit = handleSubmit((body) =>
+    purge.mutate(
+      { request: { body: { kind, count: body.count } } },
+      {
+        // The number due moved on: show the new one, to be confirmed again.
+        onError: (error) => {
+          if (error instanceof ApiProblem && error.problem.code === 'purge_count_changed') {
+            reset({ count: '' });
+            void queries.invalidateQueries({ queryKey: [api.retention.summary.tag] });
+          }
+        },
+      },
+    ),
+  );
   return (
     <Dialog
       title={`Purge the personal data of ${countOf(count, kind)}?`}
@@ -279,33 +308,13 @@ function PurgeDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!matches) return;
-          purge.mutate(
-            { request: { body: { kind, count } } },
-            {
-              // The number due moved on: show the new one, to be confirmed again.
-              onError: (error) => {
-                if (error instanceof ApiProblem && error.problem.code === 'purge_count_changed') {
-                  setTyped('');
-                  void queries.invalidateQueries({ queryKey: [api.retention.summary.tag] });
-                }
-              },
-            },
-          );
-        }}
-      >
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
         <TextField
           label={`Type ${count} to confirm`}
-          name="count"
           inputMode="numeric"
           autoComplete="off"
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          required
+          error={formState.errors.count?.message}
+          {...register('count')}
         />
         <ErrorNotice error={purge.error} />
         <div className="flex justify-end gap-2">
@@ -327,6 +336,8 @@ const REQUEST_LABELS: Readonly<Record<PurgeRequestKind, string>> = {
   applicant: 'application',
 };
 
+const REQUEST_FIELDS = { reason: 'reason', confirmName: 'confirmName' } as const;
+
 /** A privacy request: removes one person's data at once, after the name is typed back. */
 export function PurgeRequestDialog({
   kind,
@@ -339,12 +350,32 @@ export function PurgeRequestDialog({
   name: string;
   onClose: () => void;
 }) {
-  const [confirmName, setConfirmName] = useState('');
+  const schema = useMemo(
+    () =>
+      z.object({
+        reason: requiredText(500, 'Say when and how the person asked.'),
+        confirmName: z
+          .string()
+          .refine((typed) => purgeConfirmMatches(typed, name), `Type ${name} to confirm.`),
+      }),
+    [name],
+  );
+  const { register, handleSubmit, setError, control, formState } = useDialogForm(schema, {
+    reason: '',
+    confirmName: '',
+  });
+  const { errors } = formState;
+  const matches = purgeConfirmMatches(useWatch({ control, name: 'confirmName' }), name);
   const purge = useAction(api.retention.request, REFRESH, () => {
     toast.success(`Removed the personal data of ${name}`);
     onClose();
   });
-  const matches = purgeConfirmMatches(confirmName, name);
+  const submit = handleSubmit((values) =>
+    purge.mutate(
+      { request: { body: { ...values, kind, id } } },
+      { onError: (error) => showServerIssues(error, setError, REQUEST_FIELDS) },
+    ),
+  );
   return (
     <Dialog
       title={`Purge the personal data of ${name}?`}
@@ -352,30 +383,21 @@ export function PurgeRequestDialog({
       open
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
-          if (matches) purge.mutate({ request: { body: { kind, id, reason, confirmName } } });
-        }}
-      >
+      <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
         <TextArea
           label="Reason"
-          name="reason"
           maxLength={500}
           hint="Such as when and how the person asked. It is kept in the audit log."
-          required
+          error={errors.reason?.message}
+          {...register('reason')}
         />
         <TextField
           label={`Type ${name} to confirm`}
-          name="confirmName"
           autoComplete="off"
-          value={confirmName}
-          onChange={(event) => setConfirmName(event.target.value)}
-          required
+          error={errors.confirmName?.message}
+          {...register('confirmName')}
         />
-        <ErrorNotice error={purge.error} />
+        <ErrorNotice error={formLevelError(purge.error, REQUEST_FIELDS)} />
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
             Keep it

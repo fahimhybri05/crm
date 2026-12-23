@@ -418,8 +418,9 @@ was received, and nothing is saved.
 
 `POST /public/agent-applications` validates the phone (E.164, Canada by default) and email,
 stores the application with the consent text as shown and the time it was given, and writes the
-audit entry `applicant.received`. It answers `202` with the success message. No email is sent for
-a new application yet; applicants show in the admin's Applicants inbox.
+audit entry `applicant.received`. It answers `202` with the success message. Applicants show in
+the admin's Applicants inbox, and users who manage applications get an email with a link to it
+(no applicant details), unless they switched it off under Your account.
 
 ## 7. API: public endpoints
 

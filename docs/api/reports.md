@@ -346,3 +346,53 @@ curl -X GET "$API/reports/orders.csv" \
   -b cookies.txt \
   -o orders.csv
 ```
+
+## Download orders as an Excel workbook
+
+`GET /api/v1/reports/orders.xlsx`
+
+**Access:** Permission `reports.export`. Starting roles: Super Admin, Admin, Finance, Employee, Agent.
+
+**Limit:** 10 requests a minute for each address.
+
+- Accepts the same filters as GET /orders and returns up to 50,000 rows.
+- "columns" picks the columns and their order, as comma-separated keys of ORDER_EXPORT_COLUMNS; without it, every column is included.
+- It does not include phone numbers, email addresses or street addresses. Each download is audited, with the format.
+- One sheet, "Orders", with a frozen header row and filters. Dates are date cells and "Open exceptions" is a number; every other value is text.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `search` | string | no | Part of a name, account number or order number. at least 2 characters, at most 100 characters |
+| `saleFrom` | date | no | Business date, YYYY-MM-DD |
+| `saleTo` | date | no | Business date, YYYY-MM-DD |
+| `installFrom` | date | no | Business date, YYYY-MM-DD |
+| `installTo` | date | no | Business date, YYYY-MM-DD |
+| `serviceStatus` | choice | no | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `statusId` | UUID | no |  |
+| `commissionStatus` | choice | no | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `orderType` | choice | no | One of: `residential`, `business`, `mobile`, `5g` |
+| `agentId` | UUID | no |  |
+| `sourceId` | UUID | no |  |
+| `assignedEmployeeId` | UUID | no |  |
+| `productId` | UUID | no |  |
+| `province` | choice | no | One of: `AB`, `BC`, `MB`, `NB`, `NL`, `NS`, `NT`, `NU`, `ON`, `PE`, `QC`, `SK`, `YT` |
+| `hasExceptions` | choice | no | One of: `true`, `false` |
+| `columns` | string | no | Comma-separated column keys, for example "saleDate,customer,status". at most 1000 characters |
+
+### Response 200
+
+The file itself, in its own content type (such as `application/pdf`, or for `.xlsx` paths an Excel workbook).
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reports/orders.xlsx" \
+  -b cookies.txt \
+  -o orders.xlsx
+```

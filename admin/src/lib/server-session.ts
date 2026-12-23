@@ -3,6 +3,9 @@ import { cookies, headers } from 'next/headers';
 import { cache } from 'react';
 import type { Session } from './session';
 
+/** The business's time zone, in which "today" is counted for every user. */
+export const businessTimeZone = (): string => process.env.BUSINESS_TIMEZONE || 'America/Vancouver';
+
 /** Reads the session on the server, deduplicated per request. Returns null for a visitor; throws when the API is down. */
 export const readSession = cache(async (): Promise<Session | null> => {
   const address = (await headers()).get('x-forwarded-for');

@@ -496,5 +496,5 @@ A CSV file (`text/csv`, UTF-8).
 ```bash
 curl -X GET "$API/agent-pay.csv" \
   -b cookies.txt \
-  -o orders.csv
+  -o agent-pay.csv
 ```

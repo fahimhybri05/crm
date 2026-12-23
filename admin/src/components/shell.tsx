@@ -26,6 +26,7 @@ import {
   ScrollText,
   Search,
   Settings2,
+  Smartphone,
   Sun,
   Tag,
   Tags,
@@ -452,6 +453,15 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: (
         <Sun className="hidden size-4.5 dark:block" />
         <Moon className="size-4.5 dark:hidden" />
       </button>
+      <Link
+        href="/m"
+        className={button}
+        aria-label="Open the phone app"
+        title="Open the phone app"
+        onClick={onNavigate}
+      >
+        <Smartphone className="size-4.5" />
+      </Link>
       <button
         type="button"
         className={button}

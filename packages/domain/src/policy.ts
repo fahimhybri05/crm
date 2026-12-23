@@ -4,12 +4,13 @@ import { NOTIFICATION_KINDS } from './notifications.js';
 import { LOOKUP_LOG_MIN_DAYS, RETENTION_DEFAULTS } from './retention.js';
 
 /** Every email starts on; the owner may change this per kind in Business rules. */
-const EMAIL_DEFAULTS = {
+const EMAIL_DEFAULTS: Readonly<Record<(typeof NOTIFICATION_KINDS)[number], boolean>> = {
   install_digest: true,
   status_changed: true,
   payout_paid: true,
   lead_assigned: true,
   lead_created: true,
+  applicant_created: true,
 };
 
 const legacyPayoutSchema = z.strictObject({
@@ -148,10 +149,11 @@ export const businessPolicySchema = z.strictObject({
        */
       emailDefaults: z
         .strictObject(
-          Object.fromEntries(NOTIFICATION_KINDS.map((kind) => [kind, z.boolean()])) as Record<
-            (typeof NOTIFICATION_KINDS)[number],
-            z.ZodBoolean
-          >,
+          // Each kind falls back to its default, so a version saved before a kind existed
+          // still reads.
+          Object.fromEntries(
+            NOTIFICATION_KINDS.map((kind) => [kind, z.boolean().default(EMAIL_DEFAULTS[kind])]),
+          ) as Record<(typeof NOTIFICATION_KINDS)[number], z.ZodDefault<z.ZodBoolean>>,
         )
         .default(EMAIL_DEFAULTS),
     })

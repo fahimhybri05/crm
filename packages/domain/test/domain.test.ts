@@ -8,6 +8,8 @@ import {
   COMMISSION_STATUSES,
   COMMISSION_TRANSITIONS,
   commissionAfterService,
+  contactsInNote,
+  isMasked,
   INITIAL_POLICY,
   mapLegacyPayout,
   missingBookingContact,
@@ -174,6 +176,28 @@ describe('identifiers', () => {
 });
 
 describe('normalizers', () => {
+  it('finds phone numbers and emails written in a note', () => {
+    expect(
+      contactsInNote(
+        'Call +1 (416) 555-0100 or 416.555.0100; mail Pat@Example.test, pat@example.test',
+      ),
+    ).toEqual({ phones: ['+14165550100'], emails: ['pat@example.test'] });
+  });
+
+  it('tells a masked contact from one shown in full', () => {
+    expect(isMasked('••• ••• 0177')).toBe(true);
+    expect(isMasked('p•••@example.test')).toBe(true);
+    expect(isMasked('+14165550100')).toBe(false);
+    expect(isMasked('pat@example.test')).toBe(false);
+  });
+
+  it('does not read account, BAN or order numbers as phone numbers', () => {
+    expect(contactsInNote('Acct 099-1234-5678, BAN 123456789, order 0001234567890')).toEqual({
+      phones: [],
+      emails: [],
+    });
+  });
+
   it('parses both date formats and reports a stripped time', () => {
     const date = (timeStripped: boolean) => ({
       ok: true,

@@ -3,7 +3,13 @@ import { parseBusinessDate, type IsoDate } from './dates.js';
 import { classifyAccountNumber, isWirelineOrderNumber, type AccountType } from './identifiers.js';
 import { mapLegacyPayout } from './legacy-payout.js';
 import { SERVICE_STATUSES, type CommissionStatus, type ServiceStatus } from './lifecycle.js';
-import { normalizeName, normalizePhone, parseProducts, type CustomerName } from './normalize.js';
+import {
+  contactsInNote,
+  normalizeName,
+  normalizePhone,
+  parseProducts,
+  type CustomerName,
+} from './normalize.js';
 import type { BusinessPolicy } from './policy.js';
 
 export const IMPORT_FIELDS = [
@@ -290,6 +296,31 @@ export function planImportRow(
   if (get('email') !== '') {
     if (EMAIL.test(get('email'))) email = get('email').toLowerCase();
     else report('warning', 'EMAIL_INVALID', 'email', 'The email address is not valid.');
+  }
+  // Older exports kept the contact details in the notes (spec §14.1). A blank column takes the
+  // one number or address the note holds; with several, none is chosen. The note stays as written.
+  const fromNote = contactsInNote(get('notes'));
+  if (get('phone') === '' && fromNote.phones.length === 1) {
+    phone = fromNote.phones[0] ?? null;
+    report('warning', 'PHONE_FROM_NOTE', 'phone', 'The phone number was taken from the note.');
+  } else if (get('phone') === '' && fromNote.phones.length > 1) {
+    report(
+      'warning',
+      'PHONE_IN_NOTE',
+      'phone',
+      'The note holds several phone numbers. None was used.',
+    );
+  }
+  if (get('email') === '' && fromNote.emails.length === 1) {
+    email = fromNote.emails[0] ?? null;
+    report('warning', 'EMAIL_FROM_NOTE', 'email', 'The email address was taken from the note.');
+  } else if (get('email') === '' && fromNote.emails.length > 1) {
+    report(
+      'warning',
+      'EMAIL_IN_NOTE',
+      'email',
+      'The note holds several email addresses. None was used.',
+    );
   }
   if (!phone && !email && (values.has('phone') || values.has('email')))
     report('warning', 'CONTACT_MISSING', 'phone', 'There is no phone number or email address.');

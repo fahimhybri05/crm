@@ -361,6 +361,7 @@ Response shape, with example values:
 | `items[].forced` | boolean |  |
 | `items[].origin` | choice | One of: `user`, `system`, `import`, `legacy_import` |
 | `items[].text` | string or null | Reason or note text |
+| `items[].parentId` | UUID or null | Notes: the note this one answers; null for a note that starts a thread |
 | `items[].amountCents` | integer or null | Whole cents; null means the amount is unknown |
 | `items[].payPeriod` | string or null |  |
 | `items[].reference` | string or null |  |
@@ -395,6 +396,7 @@ Response shape, with example values:
       "forced": true,
       "origin": "user",
       "text": "text",
+      "parentId": "01900000-0000-7000-8000-000000000001",
       "amountCents": 1,
       "payPeriod": "text",
       "reference": "text",
@@ -1755,6 +1757,7 @@ Response shape, with example values:
 **Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
 
 - Text that looks like a customer’s sign-in details is refused.
+- With "parentId", the note answers another note of the same order. Replies are one level deep: the parent must start a thread, so a reply to a reply is refused.
 
 ### Path
 
@@ -1767,6 +1770,7 @@ Response shape, with example values:
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
 | `body` | string | yes | at most 5000 characters |
+| `parentId` | UUID | no | The note this one answers, on the same order |
 
 ### Response 201
 

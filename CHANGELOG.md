@@ -2,6 +2,71 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.26.0] - 2026-12-23
+
+### Added
+
+- The phone app (ADR 0014) at `/m`, which can be added to a phone's home screen. It has four tabs:
+  - **Today:** the week's installs, day by day, with past-due orders first (today and tomorrow for a login that sees every order; at most 100 shown, with a link to the full Installs page).
+  - **Orders:** the user's orders with search, each opening a short order page with the facts and a note field. With `customers.unmask`, "Show contact details" reads the full phone and email (audited, kept only on that page), then offers Call and Email buttons.
+  - **New:** the CRM's order form.
+  - **Pay:** six months of earnings, clawbacks, adjustments, payments and what is still owed (or how much was overpaid).
+
+  It uses the same account and permissions as the CRM, and the tabs follow them (Pay needs a login that belongs to an agent). A phone icon in the CRM's side menu opens it; the Today screen links back to the full CRM and signs out.
+- `admin`: web app manifest, app icons drawn from the product's mark, and a service worker (`/sw.js`, scope `/m`) that shows a "No connection" page when the network fails. It stores nothing else, so no customer data is kept on the phone.
+
+### Changed
+
+- Sign-in takes `?to=phone` and then returns to the phone app; an expired session inside the app sends there too.
+- The mark that hides a contact detail (`•`) is shared from `@crm/domain`, so the API and the app agree on what is masked.
+- The content security policy allows the app's own service worker and manifest.
+
+### Upgrade
+
+1. No migration and no new settings.
+2. Rebuild and restart the admin app (`./run.sh`, or `pnpm build` then restart).
+3. Phones offer to install the app only over HTTPS; see DEPLOYMENT.md, "The phone app".
+4. Rollback: deploy 0.25.0 again. A phone that installed the app keeps its icon, which then opens a missing page until removed.
+
+## [0.25.0] - 2026-12-23
+
+### Removed
+
+- Database: the `agent_rates` table, with its indexes, foreign keys, CHECKs and delete trigger. Rate cards (`rate_card_entries`) replaced it in 0.13.0 and nothing has read it since (ADR 0008). The migration refuses to run while the table holds a row, so no rate can be lost. The agent pay ledger (`agent_ledger`) stays: payments and adjustments are still recorded in it, and pay posted before the commission engine is read from it.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261223120000_drop_agent_rates` checks that `agent_rates` is empty, then drops it. If it stops with "agent_rates still holds rows", nothing was dropped: report it before going on. On MySQL, a stop leaves the procedure `refuse_agent_rates_rows` behind; the next run removes it.
+3. Rebuild and restart the API, the worker and the admin app. No new settings or dependencies.
+4. Rollback: deploy 0.24.0 again; it never reads `agent_rates`. To get the empty table back, restore the backup taken in step 1.
+
+## [0.24.0] - 2026-12-23
+
+### Added
+
+- Threaded order notes. Each note on an order page has a Reply button; replies appear under the note, oldest first. Replies are one level deep and stay on their order. `api`: `POST /orders/:id/notes` takes `parentId`; timeline items carry `parentId`. Database: `notes.parent_id` (foreign key to `notes`, indexed, never the note itself).
+- Excel export of orders: `GET /reports/orders.xlsx` takes the same filters and columns as the CSV download and writes one sheet, "Orders", with a frozen header and filters. Sale and install dates are date cells and "Open exceptions" is a number; text such as "=HYPERLINK(...)" stays text. The download dialog on the Orders page (now "Download") offers CSV or Excel. Each download is audited with its format.
+- Inline changes on the Orders list: the install date changes in its cell (Enter or leaving the field saves, Escape cancels; a change made meanwhile by someone else is refused and the list reloads), the status cell opens the status change, and a note button next to the account number adds a note without leaving the list. Each is offered only with the permission the API asks for.
+- Email for a new agent application (`applicant_created`), to users who manage applications (`applicants.manage`) and have not switched it off. It holds no applicant details, only a link. Business rules can set its default like the other emails.
+- Imports take a phone number and email address from the notes when their own column is blank, as older monthly exports kept them there (spec §14.1). A note holding several numbers or addresses uses none of them. Each case shows as a warning (`PHONE_FROM_NOTE`, `EMAIL_FROM_NOTE`, `PHONE_IN_NOTE`, `EMAIL_IN_NOTE`), so the row is checked; the note stays as written. Account numbers, 9-digit BANs and 13-digit order numbers are never read as phone numbers.
+
+### Changed
+
+- The dialogs that record money or end a period are checked in the browser with the same rules before they are sent, and the server's answer is shown on the field it concerns: add a multiplier, close or reopen a month, mark and unmark a payout, record a payment (one or several agents), add an adjustment, set a rate, set a product's rate mode, and both purge dialogs.
+- Purges lock the records they take before checking them again, and changing or adding to an order of a customer takes a share lock on that customer, so a purge and an order change at the same moment can no longer interleave. A purge raises the version of each order whose search text it clears, so an order form opened before the purge is refused instead of writing the name back. A purge writes its audit entries in one statement per batch, and the order search text in one statement per distinct value.
+- Business rules saved before a kind of email existed read that kind as its default.
+- The note field of a reply and of the Orders list's note dialog has the keyboard focus when it opens.
+- The payment and adjustment dialogs start fresh each time they open, so a list refresh while one is open no longer clears what was typed.
+- `api`: new dependency `exceljs` 4.4.0, with its `unzipper` and `uuid` dependencies raised to releases without known advisories (`pnpm-workspace.yaml` overrides).
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261223090000_threaded_notes` adds the nullable `notes.parent_id` with its index, foreign key and CHECK, and adds `applicant_created` to the email kinds; no data is rewritten and the locks are brief.
+3. Run `pnpm install` (new dependency), then rebuild and restart the API, the worker and the admin app. No new environment settings.
+4. Rollback: deploy 0.23.1 again. It ignores `notes.parent_id` (replies then show as ordinary notes) and the new email kind.
+
 ## [0.23.1] - 2026-12-22
 
 ### Fixed

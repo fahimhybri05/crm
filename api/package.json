@@ -1,6 +1,6 @@
 {
   "name": "@crm/api",
-  "version": "0.23.1",
+  "version": "0.26.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -30,6 +30,7 @@
     "@node-rs/argon2": "^2.2.2",
     "csv-parse": "^7.0.3",
     "csv-stringify": "^6.9.0",
+    "exceljs": "^4.4.0",
     "fastify": "5.12.8",
     "nodemailer": "10.6.8",
     "prom-client": "^15.1.3",

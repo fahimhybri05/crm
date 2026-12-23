@@ -5,13 +5,23 @@ import { addMonths, isIsoMonth } from '@crm/domain';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorNotice } from '@/components/ui/feedback';
 import { SelectField, TextArea, TextField } from '@/components/ui/field';
 import { useAction } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatMoney, parseCents } from '@/lib/format';
+import { formatMoney } from '@/lib/format';
+import {
+  formLevelError,
+  MONEY_HINT,
+  moneyField,
+  optionalText,
+  requiredText,
+  showServerIssues,
+  useDialogForm,
+} from '@/lib/forms';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
 
@@ -151,11 +161,26 @@ export function Money({
   );
 }
 
-const MONEY_PATTERN = '^\\$?\\d{1,3}(,?\\d{3})*(\\.\\d{1,2})?$';
-const MONEY_HINT = 'In dollars, for example 125 or 125.50.';
+const paymentForm = z.object({
+  amount: moneyField.refine((cents) => cents > 0, 'Enter what was paid.'),
+  paidOn: z.iso.date('Pick the day it was paid.'),
+  method: optionalText(50),
+  reference: optionalText(191),
+  note: optionalText(2000),
+});
+const PAYMENT_FIELDS = {
+  amountCents: 'amount',
+  paidOn: 'paidOn',
+  method: 'method',
+  reference: 'reference',
+  note: 'note',
+} as const;
 
-/** Reads a dollar field that the browser has already checked against MONEY_PATTERN. */
-const centsOf = (value: string | undefined): number => parseCents(value ?? '') ?? 0;
+/** Leaves out the optional fields that were left blank, as the API expects. */
+const filled = <T extends Record<string, unknown>>(values: T) =>
+  Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null)) as {
+    [K in keyof T]: Exclude<T[K], null>;
+  };
 
 export function PaymentModal({
   agentId,
@@ -170,77 +195,105 @@ export function PaymentModal({
   onClose: () => void;
   defaultAmountCents?: number;
 }) {
+  return (
+    <Dialog title={`Record a payment to ${agentName}`} open={open} onClose={onClose}>
+      <PaymentForm
+        agentId={agentId}
+        agentName={agentName}
+        onClose={onClose}
+        defaultAmountCents={defaultAmountCents}
+      />
+    </Dialog>
+  );
+}
+
+// The dialog mounts its content only while open, so each opening starts from the amount owed
+// at that moment, and a refetch while it is open never clears what the user typed.
+function PaymentForm({
+  agentId,
+  agentName,
+  onClose,
+  defaultAmountCents,
+}: {
+  agentId: string;
+  agentName: string;
+  onClose: () => void;
+  defaultAmountCents?: number;
+}) {
   const { today } = useSession();
+  const { register, handleSubmit, setError, formState } = useDialogForm(paymentForm, {
+    amount:
+      defaultAmountCents !== undefined && defaultAmountCents > 0
+        ? (defaultAmountCents / 100).toFixed(2)
+        : '',
+    paidOn: today,
+    method: '',
+    reference: '',
+    note: '',
+  });
+  const { errors } = formState;
   const action = useAction(api.agentPay.recordPayment, ['agent-pay'], () => {
     onClose();
     toast.success(`Payment to ${agentName} recorded`);
   });
-  const close = () => {
-    action.reset();
-    onClose();
-  };
-  const defaultAmount =
-    defaultAmountCents !== undefined && defaultAmountCents > 0
-      ? (defaultAmountCents / 100).toFixed(2)
-      : undefined;
+  const submit = handleSubmit(({ amount, method, reference, note, paidOn }) =>
+    action.mutate(
+      {
+        request: {
+          params: { id: agentId },
+          body: { amountCents: amount, paidOn, ...filled({ method, reference, note }) },
+        },
+      },
+      { onError: (error) => showServerIssues(error, setError, PAYMENT_FIELDS) },
+    ),
+  );
 
   return (
-    <Dialog title={`Record a payment to ${agentName}`} open={open} onClose={close}>
-      <form
-        key={`${agentId}-${defaultAmount ?? 'blank'}`}
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim() || undefined;
-          action.mutate({
-            request: {
-              params: { id: agentId },
-              body: {
-                amountCents: centsOf(read('amount')),
-                paidOn: read('paidOn') ?? today,
-                ...(read('method') && { method: read('method') }),
-                ...(read('reference') && { reference: read('reference') }),
-                ...(read('note') && { note: read('note') }),
-              },
-            },
-          });
-        }}
-      >
-        <TextField
-          label="Amount paid"
-          name="amount"
-          defaultValue={defaultAmount}
-          inputMode="decimal"
-          pattern={MONEY_PATTERN}
-          hint={MONEY_HINT}
-          required
-        />
-        <TextField
-          label="Paid on"
-          name="paidOn"
-          type="date"
-          max={today}
-          defaultValue={today}
-          hint="Counts in the month of this date."
-          required
-        />
-        <TextField
-          label="Method"
-          name="method"
-          placeholder="E-transfer, cheque, cash"
-          maxLength={50}
-        />
-        <TextField label="Reference" name="reference" maxLength={191} />
-        <TextArea label="Note" name="note" maxLength={2000} />
-        <ErrorNotice error={action.error} />
-        <Button type="submit" variant="primary" pending={action.isPending}>
-          Record payment
-        </Button>
-      </form>
-    </Dialog>
+    <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
+      <TextField
+        label="Amount paid"
+        inputMode="decimal"
+        hint={MONEY_HINT}
+        error={errors.amount?.message}
+        {...register('amount')}
+      />
+      <TextField
+        label="Paid on"
+        type="date"
+        max={today}
+        hint="Counts in the month of this date."
+        error={errors.paidOn?.message}
+        {...register('paidOn')}
+      />
+      <TextField
+        label="Method"
+        placeholder="E-transfer, cheque, cash"
+        maxLength={50}
+        error={errors.method?.message}
+        {...register('method')}
+      />
+      <TextField
+        label="Reference"
+        maxLength={191}
+        error={errors.reference?.message}
+        {...register('reference')}
+      />
+      <TextArea label="Note" maxLength={2000} error={errors.note?.message} {...register('note')} />
+      <ErrorNotice error={formLevelError(action.error, PAYMENT_FIELDS)} />
+      <Button type="submit" variant="primary" pending={action.isPending}>
+        Record payment
+      </Button>
+    </form>
   );
 }
+
+const adjustmentForm = z.object({
+  direction: z.enum(['add', 'take']),
+  amount: moneyField.refine((cents) => cents > 0, 'Enter an amount above 0.'),
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'Pick a month.'),
+  reason: requiredText(2000, 'Say why the amount changes.'),
+});
+const ADJUSTMENT_FIELDS = { amountCents: 'amount', month: 'month', reason: 'reason' } as const;
 
 export function AdjustmentModal({
   agentId,
@@ -255,67 +308,80 @@ export function AdjustmentModal({
   open: boolean;
   onClose: () => void;
 }) {
+  return (
+    <Dialog title={`Adjust what ${agentName} is owed`} open={open} onClose={onClose}>
+      <AdjustmentForm agentId={agentId} month={month} onClose={onClose} />
+    </Dialog>
+  );
+}
+
+function AdjustmentForm({
+  agentId,
+  month,
+  onClose,
+}: {
+  agentId: string;
+  month: string;
+  onClose: () => void;
+}) {
+  const { register, handleSubmit, setError, formState } = useDialogForm(adjustmentForm, {
+    direction: 'add',
+    amount: '',
+    month,
+    reason: '',
+  });
+  const { errors } = formState;
   const action = useAction(api.agentPay.addAdjustment, ['agent-pay'], () => {
     onClose();
     toast.success('Adjustment added');
   });
-  const close = () => {
-    action.reset();
-    onClose();
-  };
+  const submit = handleSubmit(({ direction, amount, ...values }) =>
+    action.mutate(
+      {
+        request: {
+          params: { id: agentId },
+          body: { ...values, amountCents: direction === 'take' ? -amount : amount },
+        },
+      },
+      { onError: (error) => showServerIssues(error, setError, ADJUSTMENT_FIELDS) },
+    ),
+  );
 
   return (
-    <Dialog title={`Adjust what ${agentName} is owed`} open={open} onClose={close}>
-      <form
-        key={`${agentId}-${month}`}
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) => String(form.get(name) ?? '').trim() || undefined;
-          const cents = centsOf(read('amount'));
-          action.mutate({
-            request: {
-              params: { id: agentId },
-              body: {
-                amountCents: read('direction') === 'take' ? -cents : cents,
-                reason: read('reason') ?? '',
-                month: read('month') ?? month,
-              },
-            },
-          });
-        }}
-      >
-        <SelectField
-          label="Change"
-          name="direction"
-          options={[
-            ['add', 'Add to what the agent is owed'],
-            ['take', 'Take away from what the agent is owed'],
-          ]}
-        />
-        <TextField
-          label="Amount"
-          name="amount"
-          inputMode="decimal"
-          pattern={MONEY_PATTERN}
-          hint={MONEY_HINT}
-          required
-        />
-        <TextField label="Counts in" name="month" type="month" defaultValue={month} required />
-        <TextArea
-          label="Reason"
-          name="reason"
-          hint="Kept with the entry and in the audit log."
-          maxLength={2000}
-          required
-        />
-        <ErrorNotice error={action.error} />
-        <Button type="submit" variant="primary" pending={action.isPending}>
-          Add adjustment
-        </Button>
-      </form>
-    </Dialog>
+    <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
+      <SelectField
+        label="Change"
+        options={[
+          ['add', 'Add to what the agent is owed'],
+          ['take', 'Take away from what the agent is owed'],
+        ]}
+        {...register('direction')}
+      />
+      <TextField
+        label="Amount"
+        inputMode="decimal"
+        hint={MONEY_HINT}
+        error={errors.amount?.message}
+        {...register('amount')}
+      />
+      <TextField
+        label="Counts in"
+        type="month"
+        error={errors.month?.message}
+        {...register('month')}
+      />
+      <TextArea
+        label="Reason"
+        hint="Kept with the entry and in the audit log."
+        maxLength={2000}
+        error={errors.reason?.message}
+        {...register('reason')}
+      />
+      <ErrorNotice error={formLevelError(action.error, ADJUSTMENT_FIELDS)} />
+      <Button type="submit" variant="primary" pending={action.isPending}>
+        Add adjustment
+      </Button>
+    </form>
   );
 }
 
@@ -370,5 +436,3 @@ export function AdjustmentDialog({
     </>
   );
 }
-
-export { MONEY_HINT, MONEY_PATTERN, centsOf };

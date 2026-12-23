@@ -204,74 +204,177 @@ function OrderExceptions({ order }: { order: Order }) {
 
 const DOTS = { service: 'bg-service', payout: 'bg-commission', note: 'bg-muted' } as const;
 
+type HistoryEntry = ResponseOf<typeof api.orders.timeline>['items'][number];
+
 function History({ orderId }: { orderId: string }) {
   const { data, error, isPending, refetch } = useApi(api.orders.timeline, {
     params: { id: orderId },
   });
-  const [note, setNote] = useState('');
-  const add = useAction(api.orders.addNote, ['orders'], () => {
-    setNote('');
-    toast.success('Note added');
-  });
+  const items = data?.items ?? [];
+  // Replies sit under the note they answer, oldest first; the history stays newest first.
+  const shown = new Set(items.filter((entry) => !entry.parentId).map((entry) => entry.id));
+  const replies = new Map<string, HistoryEntry[]>();
+  for (const entry of [...items].reverse()) {
+    if (!entry.parentId || !shown.has(entry.parentId)) continue;
+    replies.set(entry.parentId, [...(replies.get(entry.parentId) ?? []), entry]);
+  }
   return (
     <Panel title="History">
-      <form
-        className="mb-5 grid gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          add.mutate({ request: { params: { id: orderId }, body: { body: note } } });
-        }}
-      >
-        <TextArea
-          compact
-          label="New note"
-          rows={2}
-          placeholder="Write a note"
-          value={note}
-          error={add.error?.message}
-          onChange={(event) => setNote(event.target.value)}
-        />
-        <Button
-          type="submit"
-          className="justify-self-end"
-          pending={add.isPending}
-          disabled={!note.trim()}
-        >
-          Add note
-        </Button>
-      </form>
+      <NoteForm orderId={orderId} label="New note" submit="Add note" className="mb-5" />
       {isPending && <Loading />}
       <ErrorNotice error={error} onRetry={() => void refetch()} />
       <ol className="grid">
-        {data?.items.map((entry) => (
-          <li key={entry.id} className="relative grid gap-0.5 border-l pb-5 pl-5 last:pb-0">
-            <span
-              className={`absolute top-1.5 -left-[5px] size-2.5 rounded-full ring-4 ring-surface ${DOTS[entry.kind]}`}
-              aria-hidden
-            />
-            <p className="font-medium">
-              {describeHistoryEntry(entry)} {entry.forced && <Tag tone="warning">Forced</Tag>}
-            </p>
-            {(entry.amountCents !== null || entry.payPeriod || entry.reference) && (
-              <p>
-                {[
-                  entry.amountCents !== null && formatMoney(entry.amountCents),
-                  entry.payPeriod && `period ${entry.payPeriod}`,
-                  entry.reference && `reference ${entry.reference}`,
-                ]
-                  .filter(Boolean)
-                  .join(', ')}
-              </p>
-            )}
-            {entry.text && <p className="whitespace-pre-wrap">{entry.text}</p>}
-            {entry.legacyValue && <p className="text-muted">Spreadsheet: {entry.legacyValue}</p>}
-            <p className="text-sm text-muted">
-              {formatTime(entry.at)}, {entry.actor}
-              {entry.origin !== 'user' && ` (${humanize(entry.origin).toLowerCase()})`}
-            </p>
-          </li>
-        ))}
+        {items
+          .filter((entry) => !entry.parentId || !shown.has(entry.parentId))
+          .map((entry) => (
+            <li key={entry.id} className="relative grid gap-0.5 border-l pb-5 pl-5 last:pb-0">
+              <span
+                className={`absolute top-1.5 -left-[5px] size-2.5 rounded-full ring-4 ring-surface ${DOTS[entry.kind]}`}
+                aria-hidden
+              />
+              <HistoryItem entry={entry} />
+              {entry.kind === 'note' && !entry.parentId && (
+                <Thread orderId={orderId} noteId={entry.id} replies={replies.get(entry.id) ?? []} />
+              )}
+            </li>
+          ))}
       </ol>
     </Panel>
+  );
+}
+
+function HistoryItem({ entry }: { entry: HistoryEntry }) {
+  return (
+    <>
+      <p className="font-medium">
+        {describeHistoryEntry(entry)} {entry.forced && <Tag tone="warning">Forced</Tag>}
+      </p>
+      {(entry.amountCents !== null || entry.payPeriod || entry.reference) && (
+        <p>
+          {[
+            entry.amountCents !== null && formatMoney(entry.amountCents),
+            entry.payPeriod && `period ${entry.payPeriod}`,
+            entry.reference && `reference ${entry.reference}`,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+        </p>
+      )}
+      {entry.text && <p className="whitespace-pre-wrap">{entry.text}</p>}
+      {entry.legacyValue && <p className="text-muted">Spreadsheet: {entry.legacyValue}</p>}
+      <p className="text-sm text-muted">
+        {formatTime(entry.at)}, {entry.actor}
+        {entry.origin !== 'user' && ` (${humanize(entry.origin).toLowerCase()})`}
+      </p>
+    </>
+  );
+}
+
+/** The answers to one note, and a form to add one. */
+function Thread({
+  orderId,
+  noteId,
+  replies,
+}: {
+  orderId: string;
+  noteId: string;
+  replies: HistoryEntry[];
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2 grid gap-3">
+      {replies.length > 0 && (
+        <ol className="grid gap-3 border-l-2 border-line pl-4" aria-label="Replies">
+          {replies.map((reply) => (
+            <li key={reply.id} className="grid gap-0.5">
+              {reply.text && <p className="whitespace-pre-wrap">{reply.text}</p>}
+              <p className="text-sm text-muted">
+                {formatTime(reply.at)}, {reply.actor}
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+      {open ? (
+        <NoteForm
+          orderId={orderId}
+          parentId={noteId}
+          label="Reply"
+          submit="Add reply"
+          onDone={() => setOpen(false)}
+          onCancel={() => setOpen(false)}
+        />
+      ) : (
+        <Button
+          variant="quiet"
+          className="h-7 justify-self-start px-2 text-xs"
+          onClick={() => setOpen(true)}
+        >
+          Reply
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function NoteForm({
+  orderId,
+  parentId,
+  label,
+  submit,
+  className = '',
+  onDone,
+  onCancel,
+}: {
+  orderId: string;
+  parentId?: string;
+  label: string;
+  submit: string;
+  className?: string;
+  onDone?: () => void;
+  onCancel?: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const add = useAction(api.orders.addNote, ['orders'], () => {
+    setNote('');
+    toast.success(parentId ? 'Reply added' : 'Note added');
+    onDone?.();
+  });
+  return (
+    <form
+      className={`grid gap-2 ${className}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        add.mutate({
+          request: {
+            params: { id: orderId },
+            body: { body: note, ...(parentId ? { parentId } : {}) },
+          },
+        });
+      }}
+    >
+      <TextArea
+        compact
+        label={label}
+        rows={2}
+        placeholder={parentId ? 'Write a reply' : 'Write a note'}
+        // A form that can be cancelled was opened on purpose (a reply, the list's note dialog),
+        // so typing goes straight into it; the order page's own note field waits for a click.
+        autoFocus={onCancel !== undefined}
+        value={note}
+        error={add.error?.message}
+        onChange={(event) => setNote(event.target.value)}
+      />
+      <div className="flex justify-end gap-2">
+        {onCancel && (
+          <Button type="button" variant="quiet" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        <Button type="submit" pending={add.isPending} disabled={!note.trim()}>
+          {submit}
+        </Button>
+      </div>
+    </form>
   );
 }

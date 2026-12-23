@@ -290,5 +290,47 @@ test('a new owner sets up the CRM and runs an order from sale to payment', async
     expect(overflow).toBe(0);
   });
 
+  await test.step('install the phone app', async () => {
+    const manifest = await page.request.get('/manifest.webmanifest');
+    expect(await manifest.json()).toMatchObject({ start_url: '/m', display: 'standalone' });
+    expect((await page.request.get('/app-icon/maskable')).headers()['content-type']).toBe(
+      'image/png',
+    );
+
+    await page.goto('/m');
+    await expect(page.getByRole('heading', { name: 'Installs' })).toBeVisible();
+    const tabs = page.getByRole('navigation', { name: 'Phone app' });
+    // A login without an agent has no pay to show.
+    await expect(tabs.getByRole('link', { name: 'Pay' })).toHaveCount(0);
+    await tabs.getByRole('link', { name: 'Orders' }).click();
+    await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible();
+    await page.getByLabel('Search').fill('Sample Person');
+    await page
+      .getByRole('link', { name: /Sample Person/ })
+      .first()
+      .click();
+    await expect(
+      page.getByRole('link', { name: 'Open the full order, with its history' }),
+    ).toBeVisible();
+    await shot(page, '31-phone-app');
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(0);
+
+    // Signing out of the phone app and back in returns to it, never to another site.
+    await tabs.getByRole('link', { name: 'Today' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL(/\/sign-in\?to=phone$/);
+    await page.getByLabel('Email').fill('dana@example.com');
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/m$/);
+    // Only the name "phone" is read: any other value goes to the CRM's own start page.
+    await page.goto('/sign-in?to=//evil.example');
+    await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/orders');
+  });
+
   expect(problems).toEqual([]);
 });
