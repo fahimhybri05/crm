@@ -39,7 +39,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
 | `items[].config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
 | `items[].config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
-| `items[].config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[]}` |
+| `items[].config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[],"manualAmounts":{"per":"line","agentMultiplier":true}}` |
 | `items[].config.commission.startsOn` | date or null |  |
 | `items[].config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
 | `items[].config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
@@ -47,6 +47,9 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.commission.multiplierSuggestions[].fromInstalls` | integer | minimum 1, maximum 100000 |
 | `items[].config.commission.multiplierSuggestions[].basisPoints` | integer | minimum 1, maximum 100000 |
 | `items[].config.commission.multiplierSuggestions[].sourceCode` | string or null | at most 50 characters |
+| `items[].config.commission.manualAmounts` | object | Default: `{"per":"line","agentMultiplier":true}` |
+| `items[].config.commission.manualAmounts.per` | choice | One of: `line`, `unit` |
+| `items[].config.commission.manualAmounts.agentMultiplier` | boolean |  |
 | `items[].config.leads` | object | Default: `{"duplicateWindowDays":30}` |
 | `items[].config.leads.duplicateWindowDays` | integer | minimum 0, maximum 365 |
 | `items[].config.statusLookup` | object | Default: `{"failuresPerAccount":5,"failuresPerClient":20,"windowMinutes":60,"maxOrders":5}` |
@@ -54,13 +57,14 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `items[].config.statusLookup.failuresPerClient` | integer | minimum 1, maximum 1000 |
 | `items[].config.statusLookup.windowMinutes` | integer | minimum 5, maximum 1440 |
 | `items[].config.statusLookup.maxOrders` | integer | minimum 1, maximum 20 |
-| `items[].config.retention` | object | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"lookupLogDays":30}` |
+| `items[].config.retention` | object | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"statementMonths":24,"lookupLogDays":30}` |
 | `items[].config.retention.enabled` | boolean |  |
 | `items[].config.retention.customerMonths` | integer | minimum 12, maximum 240 |
 | `items[].config.retention.leadMonths` | integer | minimum 1, maximum 240 |
 | `items[].config.retention.applicantMonths` | integer | minimum 1, maximum 240 |
 | `items[].config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
 | `items[].config.retention.importMonths` | integer | minimum 12, maximum 240 |
+| `items[].config.retention.statementMonths` | integer | minimum 12, maximum 240. Default: `24` |
 | `items[].config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
 | `items[].config.reconciliation` | object | Default: `{"cancelKeywords":["cancel","cxl"],"clawbackKeywords":["disconnect","chargeback","charge back","clawback","claw back"],"varianceToleranceCents":500}` |
 | `items[].config.reconciliation.cancelKeywords` | list of string | at most 30 items |
@@ -135,7 +139,11 @@ Response shape, with example values:
               "basisPoints": 1,
               "sourceCode": "text"
             }
-          ]
+          ],
+          "manualAmounts": {
+            "per": "line",
+            "agentMultiplier": true
+          }
         },
         "leads": {
           "duplicateWindowDays": 1
@@ -153,6 +161,7 @@ Response shape, with example values:
           "applicantMonths": 1,
           "agreementMonths": 1,
           "importMonths": 1,
+          "statementMonths": 1,
           "lookupLogDays": 1
         },
         "reconciliation": {
@@ -219,7 +228,7 @@ Response shape, with example values:
 | `config.installOffsetDays.business` | integer | yes | minimum 0, maximum 365 |
 | `config.installOffsetDays.mobile` | integer | yes | minimum 0, maximum 365 |
 | `config.installOffsetDays.5g` | integer | yes | minimum 0, maximum 365 |
-| `config.commission` | object | no | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[]}` |
+| `config.commission` | object | no | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[],"manualAmounts":{"per":"line","agentMultiplier":true}}` |
 | `config.commission.startsOn` | date or null | yes |  |
 | `config.commission.tierCountUnit` | choice | yes | One of: `orders`, `lines` |
 | `config.commission.tierMinimums` | list of integer | yes | at least 1 items, at most 10 items |
@@ -227,6 +236,9 @@ Response shape, with example values:
 | `config.commission.multiplierSuggestions[].fromInstalls` | integer | yes | minimum 1, maximum 100000 |
 | `config.commission.multiplierSuggestions[].basisPoints` | integer | yes | minimum 1, maximum 100000 |
 | `config.commission.multiplierSuggestions[].sourceCode` | string or null | yes | at most 50 characters |
+| `config.commission.manualAmounts` | object | no | Default: `{"per":"line","agentMultiplier":true}` |
+| `config.commission.manualAmounts.per` | choice | yes | One of: `line`, `unit` |
+| `config.commission.manualAmounts.agentMultiplier` | boolean | yes |  |
 | `config.leads` | object | no | Default: `{"duplicateWindowDays":30}` |
 | `config.leads.duplicateWindowDays` | integer | yes | minimum 0, maximum 365 |
 | `config.statusLookup` | object | no | Default: `{"failuresPerAccount":5,"failuresPerClient":20,"windowMinutes":60,"maxOrders":5}` |
@@ -234,13 +246,14 @@ Response shape, with example values:
 | `config.statusLookup.failuresPerClient` | integer | yes | minimum 1, maximum 1000 |
 | `config.statusLookup.windowMinutes` | integer | yes | minimum 5, maximum 1440 |
 | `config.statusLookup.maxOrders` | integer | yes | minimum 1, maximum 20 |
-| `config.retention` | object | no | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"lookupLogDays":30}` |
+| `config.retention` | object | no | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"statementMonths":24,"lookupLogDays":30}` |
 | `config.retention.enabled` | boolean | yes |  |
 | `config.retention.customerMonths` | integer | yes | minimum 12, maximum 240 |
 | `config.retention.leadMonths` | integer | yes | minimum 1, maximum 240 |
 | `config.retention.applicantMonths` | integer | yes | minimum 1, maximum 240 |
 | `config.retention.agreementMonths` | integer | yes | minimum 1, maximum 240 |
 | `config.retention.importMonths` | integer | yes | minimum 12, maximum 240 |
+| `config.retention.statementMonths` | integer | no | minimum 12, maximum 240. Default: `24` |
 | `config.retention.lookupLogDays` | integer | yes | minimum 7, maximum 365 |
 | `config.reconciliation` | object | no | Default: `{"cancelKeywords":["cancel","cxl"],"clawbackKeywords":["disconnect","chargeback","charge back","clawback","claw back"],"varianceToleranceCents":500}` |
 | `config.reconciliation.cancelKeywords` | list of string | yes | at most 30 items |
@@ -282,7 +295,7 @@ Response shape, with example values:
 | `config.installOffsetDays.business` | integer | minimum 0, maximum 365 |
 | `config.installOffsetDays.mobile` | integer | minimum 0, maximum 365 |
 | `config.installOffsetDays.5g` | integer | minimum 0, maximum 365 |
-| `config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[]}` |
+| `config.commission` | object | Default: `{"startsOn":null,"tierCountUnit":"orders","tierMinimums":[0,200,250],"multiplierSuggestions":[],"manualAmounts":{"per":"line","agentMultiplier":true}}` |
 | `config.commission.startsOn` | date or null |  |
 | `config.commission.tierCountUnit` | choice | One of: `orders`, `lines` |
 | `config.commission.tierMinimums` | list of integer | at least 1 items, at most 10 items |
@@ -290,6 +303,9 @@ Response shape, with example values:
 | `config.commission.multiplierSuggestions[].fromInstalls` | integer | minimum 1, maximum 100000 |
 | `config.commission.multiplierSuggestions[].basisPoints` | integer | minimum 1, maximum 100000 |
 | `config.commission.multiplierSuggestions[].sourceCode` | string or null | at most 50 characters |
+| `config.commission.manualAmounts` | object | Default: `{"per":"line","agentMultiplier":true}` |
+| `config.commission.manualAmounts.per` | choice | One of: `line`, `unit` |
+| `config.commission.manualAmounts.agentMultiplier` | boolean |  |
 | `config.leads` | object | Default: `{"duplicateWindowDays":30}` |
 | `config.leads.duplicateWindowDays` | integer | minimum 0, maximum 365 |
 | `config.statusLookup` | object | Default: `{"failuresPerAccount":5,"failuresPerClient":20,"windowMinutes":60,"maxOrders":5}` |
@@ -297,13 +313,14 @@ Response shape, with example values:
 | `config.statusLookup.failuresPerClient` | integer | minimum 1, maximum 1000 |
 | `config.statusLookup.windowMinutes` | integer | minimum 5, maximum 1440 |
 | `config.statusLookup.maxOrders` | integer | minimum 1, maximum 20 |
-| `config.retention` | object | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"lookupLogDays":30}` |
+| `config.retention` | object | Default: `{"enabled":false,"customerMonths":84,"leadMonths":24,"applicantMonths":12,"agreementMonths":24,"importMonths":84,"statementMonths":24,"lookupLogDays":30}` |
 | `config.retention.enabled` | boolean |  |
 | `config.retention.customerMonths` | integer | minimum 12, maximum 240 |
 | `config.retention.leadMonths` | integer | minimum 1, maximum 240 |
 | `config.retention.applicantMonths` | integer | minimum 1, maximum 240 |
 | `config.retention.agreementMonths` | integer | minimum 1, maximum 240 |
 | `config.retention.importMonths` | integer | minimum 12, maximum 240 |
+| `config.retention.statementMonths` | integer | minimum 12, maximum 240. Default: `24` |
 | `config.retention.lookupLogDays` | integer | minimum 7, maximum 365 |
 | `config.reconciliation` | object | Default: `{"cancelKeywords":["cancel","cxl"],"clawbackKeywords":["disconnect","chargeback","charge back","clawback","claw back"],"varianceToleranceCents":500}` |
 | `config.reconciliation.cancelKeywords` | list of string | at most 30 items |
@@ -375,7 +392,11 @@ Response shape, with example values:
           "basisPoints": 1,
           "sourceCode": "text"
         }
-      ]
+      ],
+      "manualAmounts": {
+        "per": "line",
+        "agentMultiplier": true
+      }
     },
     "leads": {
       "duplicateWindowDays": 1
@@ -393,6 +414,7 @@ Response shape, with example values:
       "applicantMonths": 1,
       "agreementMonths": 1,
       "importMonths": 1,
+      "statementMonths": 1,
       "lookupLogDays": 1
     },
     "reconciliation": {

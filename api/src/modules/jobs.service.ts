@@ -77,7 +77,7 @@ export class JobsService {
   private async readAgreements(): Promise<void> {
     const until = Date.now() + AGREEMENT_PASS_MS;
     for (let read = 0; read < AGREEMENTS_PER_PASS && Date.now() < until; read += 1) {
-      if (!(await this.agreements.processNext())) return;
+      if (!(await this.agreements.processNext()) && !(await this.agreements.rereadNext())) return;
     }
   }
 

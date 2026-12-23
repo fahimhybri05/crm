@@ -8,6 +8,7 @@ import {
   parseStatementAmount,
   planForOrder,
   statementIdentifier,
+  isSummaryRow,
   statementOutcome,
   suggestMapping,
   transitionPath,
@@ -93,6 +94,54 @@ describe('statement identifiers', () => {
     });
     expect(statementIdentifier('4165550100', policy)).toBeNull();
     expect(statementIdentifier('', policy)).toBeNull();
+  });
+
+  it('puts back the leading zeros of an order number only in the order number column', () => {
+    expect(statementIdentifier('1234567890', policy, 'orderNumber')).toEqual({
+      kind: 'order_number',
+      number: '0001234567890',
+    });
+    expect(statementIdentifier('123456789012', policy, 'orderNumber')).toEqual({
+      kind: 'order_number',
+      number: '0123456789012',
+    });
+    expect(statementIdentifier('1234567890', policy)).toBeNull();
+    // A 9-digit account stays an account, whichever column it is in.
+    expect(statementIdentifier('123456789', policy, 'orderNumber')).toEqual({
+      kind: 'account',
+      number: '123456789',
+    });
+    // So does a wireline account Excel saved as a number.
+    expect(statementIdentifier('9912345678', policy, 'orderNumber')).toEqual({
+      kind: 'account',
+      number: '099-1234-5678',
+    });
+    expect(statementIdentifier('K1234567', policy, 'orderNumber')).toEqual({
+      kind: 'order_number',
+      number: 'K1234567',
+    });
+  });
+});
+
+describe('summary rows', () => {
+  const mapping = { account: 0, name: 1, phone: 2, amount: 3 };
+
+  it.each([
+    ['Total', ['', 'Total', '', '175.50']],
+    ['Grand total', ['Grand Total', '', '', '175.50']],
+    ['Sub-total', ['', 'Sub-total:', '', '80.00']],
+    ['Totals:', ['Totals:', '', '', '1,000.00']],
+    ['Total for October', ['', 'Total for October', '', '1,000.00']],
+  ])('reads %s as a summary', (_, cells) => {
+    expect(isSummaryRow(cells, mapping)).toBe(true);
+  });
+
+  it('keeps a line that names an account, or whose cells are no totals label', () => {
+    expect(isSummaryRow(['099-1234-5678', 'Total Care Ltd', '', '50.00'], mapping)).toBe(false);
+    expect(isSummaryRow(['', 'Totally Fine Inc', '', '50.00'], mapping)).toBe(false);
+    expect(isSummaryRow(['', 'Total Care Ltd', '', '50.00'], mapping)).toBe(false);
+    expect(isSummaryRow(['', 'Pat Example', '', '50.00'], mapping)).toBe(false);
+    expect(isSummaryRow(['', 'Total', '416-555-0100', '50.00'], mapping)).toBe(false);
   });
 });
 

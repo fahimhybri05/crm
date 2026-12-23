@@ -123,6 +123,15 @@ const changeSchema = z.object({
   rateMissing: z.boolean().describe('The new line has no rate'),
 });
 
+const manualLine = z.object({
+  lineId: id,
+  product: z.object({ id, name: z.string() }),
+  quantity: z.int(),
+  detail: z.string().nullable().describe('The plan the line is for'),
+  agentAmountCents: money.nullable(),
+  dealerAmountCents: money.nullable(),
+});
+
 export const commission = {
   settings: endpoint({
     method: 'GET',
@@ -153,7 +162,7 @@ export const commission = {
     tag,
     summary: "Set how a product's commission rate is found",
     notes: [
-      'own_rate: the product\'s own rate on each card. same_as_product: the rate of "refProductId", which must use its own rate. flat: the card\'s rate for this product, else "flatAmountCents".',
+      'own_rate: the product\'s own rate on each card. same_as_product: the rate of "refProductId", which must use its own rate. flat: the card\'s rate for this product, else "flatAmountCents". manual: no rate; the agent and dealer amounts are typed on each order line (PUT /commission/orders/:id/lines/:lineId), for products without a fixed value such as mobile plans.',
       'Written lines keep their amounts until their month is recalculated.',
     ],
     permission: 'commission.rates',
@@ -171,6 +180,42 @@ export const commission = {
       }),
     response: z.object({ id, version }),
     errors: ['not_found', 'version_conflict', 'invalid_reference'],
+  }),
+  manualLines: endpoint({
+    method: 'GET',
+    path: '/commission/orders/:id/lines',
+    tag,
+    summary: "An order's lines whose commission amounts are typed by hand",
+    notes: [
+      'Only lines of products in mode "manual". An amount not typed yet earns $0 and is flagged as rate not set.',
+    ],
+    permission: 'commission.rates',
+    params: idParams,
+    response: z.object({
+      orderVersion: version.describe('Send it as If-Match to change an amount'),
+      items: z.array(manualLine),
+    }),
+    errors: ['not_found'],
+  }),
+  setManualLine: endpoint({
+    method: 'PUT',
+    path: '/commission/orders/:id/lines/:lineId',
+    tag,
+    summary: 'Type the agent and dealer amounts of a manual order line',
+    notes: [
+      'Business rule commission.manualAmounts says whether an amount is for the whole line (default) or per unit, and whether the month\u2019s multiplier applies to the agent amount (default: it does).',
+      "If-Match takes the order's version. The worker then replaces the line's commission: in an open month the old line is voided, in a closed one it is taken back in the current month.",
+      'null clears an amount: the line earns $0 again, flagged as rate not set.',
+    ],
+    permission: 'commission.rates',
+    params: z.object({ id, lineId: id }),
+    ifMatch: true,
+    body: z.object({
+      agentAmountCents: rateCents.nullable(),
+      dealerAmountCents: rateCents.nullable(),
+    }),
+    response: z.object({ orderVersion: version, item: manualLine }),
+    errors: ['not_found', 'version_conflict', 'not_manual_line'],
   }),
   setAgentPayout: endpoint({
     method: 'PATCH',

@@ -68,6 +68,9 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | `suggestion_changed` | 409 | The suggestion changed since it was shown, for example the install count or the rules. Reload it. |
 | `commission_month_paid` | 409 | An agent payout of this month is marked paid. Unmark it before reopening the month. |
 | `agreement_not_ready` | 409 | The uploaded agreement is not in a state that allows this action. |
+| `agreement_file_removed` | 409 | The agreement file was removed under the retention rules. |
+| `two_factor_mandatory` | 409 | A role of the user requires two-factor sign-in, so it cannot be turned off. |
+| `not_manual_line` | 409 | The line is not of a product whose commission is typed per order line. |
 | `batch_full` | 409 | The upload batch holds as many files as allowed. Start a new batch. |
 | `order_not_deletable` | 409 | Only a draft or cancelled order with no commission owed can be deleted. Cancel it first. |
 | `lead_converted` | 409 | The lead was converted to an order, so its status no longer changes. |
@@ -105,6 +108,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/auth/two-factor/verify` | [Finish signing in with a two-factor code](auth.md#finish-signing-in-with-a-two-factor-code) | partial |
 | POST | `/auth/two-factor/start` | [Create a two-factor secret to scan](auth.md#create-a-two-factor-secret-to-scan) | partial |
 | POST | `/auth/two-factor/confirm` | [Turn on two-factor sign-in](auth.md#turn-on-two-factor-sign-in) | partial |
+| POST | `/auth/two-factor/disable` | [Turn off your own two-factor sign-in](auth.md#turn-off-your-own-two-factor-sign-in) | partial |
 | POST | `/auth/change-password` | [Change your own password](auth.md#change-your-own-password) | partial |
 | GET | `/auth/session` | [Read the current session](auth.md#read-the-current-session) | partial |
 | POST | `/auth/sign-out` | [Sign out](auth.md#sign-out) | partial |
@@ -289,6 +293,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/agreement-items/:id/confirm` | [Create the order from a reviewed agreement](agreements.md#create-the-order-from-a-reviewed-agreement) | `orders.create` |
 | POST | `/agreement-items/:id/skip` | [Set an uploaded agreement aside without creating an order](agreements.md#set-an-uploaded-agreement-aside-without-creating-an-order) | `orders.create` |
 | POST | `/agreement-items/:id/retry` | [Read an uploaded agreement again](agreements.md#read-an-uploaded-agreement-again) | `orders.create` |
+| GET | `/orders/:id/agreements` | [Read the order's agreements: raw text and how each reading compares with the order](agreements.md#read-the-orders-agreements-raw-text-and-how-each-reading-compares-with-the-order) | `agreements.inspect` |
+| POST | `/orders/:id/agreements/:itemId/reread` | [Read an order's agreement again with the current parser](agreements.md#read-an-orders-agreement-again-with-the-current-parser) | `agreements.inspect` |
 
 ### [Files](files.md)
 
@@ -325,6 +331,8 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | --- | --- | --- | --- |
 | GET | `/commission/settings` | [How each product's rate is found, and which agents earn pay](commission-engine.md#how-each-products-rate-is-found-and-which-agents-earn-pay) | `commission.rates` |
 | PATCH | `/commission/products/:id` | [Set how a product's commission rate is found](commission-engine.md#set-how-a-products-commission-rate-is-found) | `commission.rates` |
+| GET | `/commission/orders/:id/lines` | [An order's lines whose commission amounts are typed by hand](commission-engine.md#an-orders-lines-whose-commission-amounts-are-typed-by-hand) | `commission.rates` |
+| PUT | `/commission/orders/:id/lines/:lineId` | [Type the agent and dealer amounts of a manual order line](commission-engine.md#type-the-agent-and-dealer-amounts-of-a-manual-order-line) | `commission.rates` |
 | PATCH | `/commission/agents/:id` | [Set whether an agent earns pay](commission-engine.md#set-whether-an-agent-earns-pay) | `commission.rates` |
 | GET | `/rate-cards/entries` | [Every rate on one rate card, with its history](commission-engine.md#every-rate-on-one-rate-card-with-its-history) | `commission.rates` |
 | POST | `/rate-cards/entries` | [Set rates on a rate card from a date](commission-engine.md#set-rates-on-a-rate-card-from-a-date) | `commission.rates` |
@@ -348,11 +356,15 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 
 | Method | Path | Purpose | Permission |
 | --- | --- | --- | --- |
+| GET | `/reconciliation/providers` | [The providers a statement can be for](reconciliation.md#the-providers-a-statement-can-be-for) | `commission.reconcile` |
 | POST | `/reconciliation/imports` | [Upload the provider's commission statement for a month](reconciliation.md#upload-the-providers-commission-statement-for-a-month) | `commission.reconcile` |
 | GET | `/reconciliation/imports` | [List uploaded statements, newest first](reconciliation.md#list-uploaded-statements-newest-first) | `commission.reconcile` |
 | GET | `/reconciliation/imports/:id` | [A statement with what applying it would do](reconciliation.md#a-statement-with-what-applying-it-would-do) | `commission.reconcile` |
 | PUT | `/reconciliation/imports/:id/mapping` | [Say which column holds which field, then match the rows](reconciliation.md#say-which-column-holds-which-field-then-match-the-rows) | `commission.reconcile` |
 | GET | `/reconciliation/imports/:id/rows` | [The rows of a statement with their match](reconciliation.md#the-rows-of-a-statement-with-their-match) | `commission.reconcile` |
+| GET | `/reconciliation/imports/:id/plan/changes` | [The orders applying the statement changes, a page at a time](reconciliation.md#the-orders-applying-the-statement-changes-a-page-at-a-time) | `commission.reconcile` |
+| GET | `/reconciliation/imports/:id/plan/reviews` | [The orders a person decides on, a page at a time](reconciliation.md#the-orders-a-person-decides-on-a-page-at-a-time) | `commission.reconcile` |
+| GET | `/reconciliation/imports/:id/plan/missing` | [The orders installed in the month that no row matched, a page at a time](reconciliation.md#the-orders-installed-in-the-month-that-no-row-matched-a-page-at-a-time) | `commission.reconcile` |
 | PATCH | `/reconciliation/imports/:id/rows/:rowId` | [Match a row to an order by hand, or clear its match](reconciliation.md#match-a-row-to-an-order-by-hand-or-clear-its-match) | `commission.reconcile` |
 | POST | `/reconciliation/imports/:id/apply` | [Apply the plan to the orders, in one step](reconciliation.md#apply-the-plan-to-the-orders-in-one-step) | `commission.reconcile` |
 | GET | `/reconciliation/imports/:id/missing.xlsx` | [Download the Missing Sales report as an Excel workbook](reconciliation.md#download-the-missing-sales-report-as-an-excel-workbook) | `commission.reconcile` |

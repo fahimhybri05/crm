@@ -1,6 +1,6 @@
 'use client';
 
-import { api, type ResponseOf } from '@crm/contracts';
+import { api, DEFAULT_PROVIDER, type ResponseOf } from '@crm/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { FileUp } from 'lucide-react';
@@ -12,8 +12,8 @@ import { Panel, ViewportPage } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Tag, type Tone } from '@/components/ui/feedback';
-import { TextField } from '@/components/ui/field';
-import { uploadFile, usePaginatedApi } from '@/lib/api';
+import { SelectField, TextField } from '@/components/ui/field';
+import { uploadFile, useApi, usePaginatedApi } from '@/lib/api';
 import { formatNumber, formatTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
@@ -41,7 +41,7 @@ const columns: ColumnDef<Statement>[] = [
         href={`/commission/statements/${row.original.id}`}
         className="font-semibold text-primary hover:underline"
       >
-        {row.original.fileName}
+        {row.original.purgedAt ? 'Removed by retention' : row.original.fileName}
       </Link>
     ),
   },
@@ -52,6 +52,7 @@ const columns: ColumnDef<Statement>[] = [
     meta: { filterVariant: 'text' },
   },
   { id: 'sender', header: 'From', accessorKey: 'sender', meta: { filterVariant: 'text' } },
+  { id: 'provider', header: 'For', accessorKey: 'provider', meta: { filterVariant: 'text' } },
   {
     id: 'status',
     header: 'State',
@@ -150,9 +151,17 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const queries = useQueryClient();
   const { today } = useSession();
+  const providers = useApi(api.reconciliation.providers, {});
   const upload = useMutation({
-    mutationFn: ({ file, month, sender }: { file: File; month: string; sender: string }) =>
-      uploadFile(api.reconciliation.upload, file, { query: { month, sender } }),
+    mutationFn: ({
+      file,
+      ...query
+    }: {
+      file: File;
+      month: string;
+      sender: string;
+      provider: string;
+    }) => uploadFile(api.reconciliation.upload, file, { query }),
     onSuccess: (item) => {
       router.push(`/commission/statements/${item.id}`);
       return queries.invalidateQueries({ queryKey: [STATEMENTS_TAG] });
@@ -176,6 +185,7 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
               file,
               month: String(form.get('month') ?? ''),
               sender: String(form.get('sender') ?? ''),
+              provider: String(form.get('provider') ?? DEFAULT_PROVIDER),
             });
           }
         }}
@@ -205,6 +215,16 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
           required
           hint="The columns you choose are remembered for the next file from the same sender."
         />
+        <SelectField
+          label="Pays for"
+          name="provider"
+          defaultValue={DEFAULT_PROVIDER}
+          options={(providers.data?.items ?? [DEFAULT_PROVIDER]).map(
+            (name) => [name, name] as const,
+          )}
+          hint="Only this provider's orders are matched and listed as missing."
+        />
+        <ErrorNotice error={providers.error} onRetry={() => void providers.refetch()} />
         <ErrorNotice error={upload.error} />
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>

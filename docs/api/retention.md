@@ -13,7 +13,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 **Access:** Permission `retention.purge`. Starting roles: Super Admin.
 
 - A record is due when its last change is before the cutoff: today less the period in Business rules (retention).
-- customers: every order of the customer is cancelled or disconnected with its commission paid, void or clawed back and no exception open, and nothing changed since the cutoff. leads: never became an order. applicants: not accepted. agreements: the uploaded file, by upload date, once its order (if any) is settled with no open exception, or an upload never confirmed once its review period is over. imports: the raw rows of an imported order file (the file itself is not stored), by import date.
+- customers: every order of the customer is cancelled or disconnected with its commission paid, void or clawed back and no exception open, and nothing changed since the cutoff. leads: never became an order. applicants: not accepted. agreements: the uploaded file, by upload date, once its order (if any) is settled with no open exception, or an upload never confirmed once its review period is over. imports: the raw rows of an imported order file (the file itself is not stored), by import date. statements: an uploaded commission statement, by upload date: the file is removed and the cells of its rows blanked; amounts, matches and what applying did stay.
 - The status lookup log is cleaned every day on its own and is not listed.
 
 ### Response 200
@@ -27,18 +27,21 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `months.applicants` | integer |  |
 | `months.agreements` | integer |  |
 | `months.imports` | integer |  |
+| `months.statements` | integer |  |
 | `cutoffs` | object |  |
 | `cutoffs.customers` | date | Business date, YYYY-MM-DD |
 | `cutoffs.leads` | date | Business date, YYYY-MM-DD |
 | `cutoffs.applicants` | date | Business date, YYYY-MM-DD |
 | `cutoffs.agreements` | date | Business date, YYYY-MM-DD |
 | `cutoffs.imports` | date | Business date, YYYY-MM-DD |
+| `cutoffs.statements` | date | Business date, YYYY-MM-DD |
 | `due` | object |  |
 | `due.customers` | integer |  |
 | `due.leads` | integer |  |
 | `due.applicants` | integer |  |
 | `due.agreements` | integer |  |
 | `due.imports` | integer |  |
+| `due.statements` | integer |  |
 | `lookupLogDays` | integer |  |
 
 ### Errors
@@ -62,21 +65,24 @@ Response shape, with example values:
     "leads": 1,
     "applicants": 1,
     "agreements": 1,
-    "imports": 1
+    "imports": 1,
+    "statements": 1
   },
   "cutoffs": {
     "customers": "2027-01-04",
     "leads": "2027-01-04",
     "applicants": "2027-01-04",
     "agreements": "2027-01-04",
-    "imports": "2027-01-04"
+    "imports": "2027-01-04",
+    "statements": "2027-01-04"
   },
   "due": {
     "customers": 1,
     "leads": 1,
     "applicants": 1,
     "agreements": 1,
-    "imports": 1
+    "imports": 1,
+    "statements": 1
   },
   "lookupLogDays": 1
 }
@@ -94,7 +100,7 @@ Response shape, with example values:
 | --- | --- | --- | --- |
 | `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
 | `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
-| `kind` | choice | yes | One of: `customers`, `leads`, `applicants`, `agreements`, `imports` |
+| `kind` | choice | yes | One of: `customers`, `leads`, `applicants`, `agreements`, `imports`, `statements` |
 
 ### Response 200
 
@@ -102,7 +108,7 @@ Response shape, with example values:
 | --- | --- | --- |
 | `items` | list of object |  |
 | `items[].id` | UUID |  |
-| `items[].label` | string | Name, or file name for agreements and imports |
+| `items[].label` | string | Name, or file name for agreements, imports and statements |
 | `items[].lastChangeAt` | timestamp | UTC time, ISO 8601 |
 | `nextCursor` | string or null | null on the last page |
 
@@ -147,7 +153,7 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `kind` | choice | yes | One of: `customers`, `leads`, `applicants`, `agreements`, `imports` |
+| `kind` | choice | yes | One of: `customers`, `leads`, `applicants`, `agreements`, `imports`, `statements` |
 | `count` | integer | yes | minimum 1 |
 
 ### Response 200

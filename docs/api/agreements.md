@@ -555,6 +555,7 @@ Response shape, with example values:
 | `order.lines[].productId` | UUID | yes |  |
 | `order.lines[].quantity` | integer | no | minimum 1, maximum 100. Default: `1` |
 | `order.lines[].monthlyPriceCents` | integer or null | no | minimum 0 |
+| `order.lines[].detail` | string or null | no | The plan the line is for, such as a mobile plan. at most 200 characters |
 | `order.note` | string or null | no | at most 5000 characters |
 | `order.leadId` | UUID or null | no | The lead this order comes from. The lead becomes converted, linked to the order |
 | `rememberProducts` | list of object | no | at most 20 items. Default: `[]` |
@@ -1250,5 +1251,175 @@ Response shape, with example values:
     "saleDate": "2027-01-04"
   },
   "method": "text"
+}
+```
+
+## Read the order's agreements: raw text and how each reading compares with the order
+
+`GET /api/v1/orders/:id/agreements`
+
+**Access:** Permission `agreements.inspect`. Starting roles: Super Admin.
+
+- The text and the compared values hold unmasked personal data (phone, email, address), so every read is audited.
+- The order is never changed from a reading; differences are for a person to check.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].itemId` | UUID |  |
+| `items[].fileId` | UUID |  |
+| `items[].fileName` | string |  |
+| `items[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `items[].fileRemoved` | boolean | The PDF was removed under the retention rules |
+| `items[].rereadRequestedAt` | timestamp or null | A new reading was asked for and has not finished yet |
+| `items[].rereadError` | string or null | Why the last reading asked for failed |
+| `items[].readings` | list of object | Newest first, at most 10 |
+| `items[].readings[].id` | UUID |  |
+| `items[].readings[].method` | choice | One of: `text`, `ocr` |
+| `items[].readings[].template` | choice | One of: `rogers_cis`, `oasys_confirmation`, `unknown` |
+| `items[].readings[].parserVersion` | integer | Readings by an older parser may differ from newer ones |
+| `items[].readings[].readAt` | timestamp | UTC time, ISO 8601 |
+| `items[].readings[].purged` | boolean | Removed under the retention rules: the text and fields are blank |
+| `items[].readings[].text` | string | What pdftotext or OCR read from the file |
+| `items[].readings[].differences` | list of object | Fields this reading found that differ from the order. A field not read is never listed |
+| `items[].readings[].differences[].field` | choice | One of: `customerName`, `accountNumber`, `orderNumber`, `phone`, `email`, `address`, `saleDate` |
+| `items[].readings[].differences[].read` | string |  |
+| `items[].readings[].differences[].saved` | string or null | What the order holds now |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/orders/01900000-0000-7000-8000-000000000001/agreements" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "itemId": "01900000-0000-7000-8000-000000000001",
+      "fileId": "01900000-0000-7000-8000-000000000001",
+      "fileName": "text",
+      "uploadedAt": "2027-01-04T17:30:00.000Z",
+      "fileRemoved": true,
+      "rereadRequestedAt": "2027-01-04T17:30:00.000Z",
+      "rereadError": "text",
+      "readings": [
+        {
+          "id": "01900000-0000-7000-8000-000000000001",
+          "method": "text",
+          "template": "rogers_cis",
+          "parserVersion": 1,
+          "readAt": "2027-01-04T17:30:00.000Z",
+          "purged": true,
+          "text": "text",
+          "differences": [
+            {
+              "field": "customerName",
+              "read": "text",
+              "saved": "text"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+## Read an order's agreement again with the current parser
+
+`POST /api/v1/orders/:id/agreements/:itemId/reread`
+
+**Access:** Permission `agreements.inspect`. Starting roles: Super Admin.
+
+- The worker reads the stored PDF again and adds a reading; the order and its confirmed agreement do not change.
+- Asking again while a reading is waiting changes nothing.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+| `itemId` | UUID | yes |  |
+
+### Response 202
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `itemId` | UUID |  |
+| `fileId` | UUID |  |
+| `fileName` | string |  |
+| `uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `fileRemoved` | boolean | The PDF was removed under the retention rules |
+| `rereadRequestedAt` | timestamp or null | A new reading was asked for and has not finished yet |
+| `rereadError` | string or null | Why the last reading asked for failed |
+| `readings` | list of object | Newest first, at most 10 |
+| `readings[].id` | UUID |  |
+| `readings[].method` | choice | One of: `text`, `ocr` |
+| `readings[].template` | choice | One of: `rogers_cis`, `oasys_confirmation`, `unknown` |
+| `readings[].parserVersion` | integer | Readings by an older parser may differ from newer ones |
+| `readings[].readAt` | timestamp | UTC time, ISO 8601 |
+| `readings[].purged` | boolean | Removed under the retention rules: the text and fields are blank |
+| `readings[].text` | string | What pdftotext or OCR read from the file |
+| `readings[].differences` | list of object | Fields this reading found that differ from the order. A field not read is never listed |
+| `readings[].differences[].field` | choice | One of: `customerName`, `accountNumber`, `orderNumber`, `phone`, `email`, `address`, `saleDate` |
+| `readings[].differences[].read` | string |  |
+| `readings[].differences[].saved` | string or null | What the order holds now |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `agreement_file_removed` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/orders/01900000-0000-7000-8000-000000000001/agreements/01900000-0000-7000-8000-000000000001/reread" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "itemId": "01900000-0000-7000-8000-000000000001",
+  "fileId": "01900000-0000-7000-8000-000000000001",
+  "fileName": "text",
+  "uploadedAt": "2027-01-04T17:30:00.000Z",
+  "fileRemoved": true,
+  "rereadRequestedAt": "2027-01-04T17:30:00.000Z",
+  "rereadError": "text",
+  "readings": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "method": "text",
+      "template": "rogers_cis",
+      "parserVersion": 1,
+      "readAt": "2027-01-04T17:30:00.000Z",
+      "purged": true,
+      "text": "text",
+      "differences": [
+        {
+          "field": "customerName",
+          "read": "text",
+          "saved": "text"
+        }
+      ]
+    }
+  ]
 }
 ```

@@ -1,6 +1,6 @@
 'use client';
 
-import { api, orderFilters } from '@crm/contracts';
+import { api, orderFilters, ORDER_SORTS, type OrderSort } from '@crm/contracts';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
@@ -58,10 +58,12 @@ const ALL_URL_KEYS = [...FILTER_PARAMS, 'sort', 'limit'] as const;
 const SORT_OPTIONS: Option[] = [
   ['-saleDate', 'Newest sold first'],
   ['saleDate', 'Oldest sold first'],
+  ['installDate', 'Installs soonest first'],
+  ['-installDate', 'Installs latest first'],
   ['-createdAt', 'Recently added'],
   ['createdAt', 'Oldest added'],
 ];
-const VALID_SORTS = new Set(['-saleDate', 'saleDate', '-createdAt', 'createdAt']);
+const VALID_SORTS = new Set<string>(ORDER_SORTS);
 const VALID_LIMITS = new Set([25, 50, 100, 200]);
 
 export function OrdersPage() {
@@ -93,8 +95,9 @@ export function OrdersPage() {
     [parsedFilters.success, rawFilterValues, text],
   );
 
-  const sort = (values.sort && VALID_SORTS.has(values.sort) ? values.sort : '-saleDate') as
-    '-saleDate' | 'saleDate' | '-createdAt' | 'createdAt';
+  const sort = (
+    values.sort && VALID_SORTS.has(values.sort) ? values.sort : '-saleDate'
+  ) as OrderSort;
   const parsedLimit = Number(values.limit);
   const limit = VALID_LIMITS.has(parsedLimit) ? parsedLimit : 50;
 
@@ -372,7 +375,7 @@ export function OrdersPage() {
             value: search,
             onChange: setSearch,
             label: 'Search by name, account or order number',
-            placeholder: 'Name, account, order number',
+            placeholder: 'Name, phone, email, account or order number',
           }}
           toolbarExtra={
             <>

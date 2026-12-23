@@ -7,7 +7,11 @@ import type { IsoDate } from './dates.js';
  * difference as new, append-only lines.
  */
 
-export const COMMISSION_MODES = ['own_rate', 'same_as_product', 'flat'] as const;
+/**
+ * `manual`: no fixed rate; each order line carries the amounts typed for it (spec §17 G10, for
+ * mobile plans). Approved by the owner on 2026-12-23.
+ */
+export const COMMISSION_MODES = ['own_rate', 'same_as_product', 'flat', 'manual'] as const;
 export type CommissionMode = (typeof COMMISSION_MODES)[number];
 
 export const COMMISSION_LAYERS = ['dealer', 'agent'] as const;
@@ -106,7 +110,8 @@ export function resolveRate(
   return { rateCents: 0n, missing: true, entryId: null, rateProductId };
 }
 
-export type ProductRuleProblem = 'missing_reference' | 'self_reference' | 'reference_chain';
+export type ProductRuleProblem =
+  'missing_reference' | 'self_reference' | 'reference_chain' | 'manual_reference';
 
 /**
  * Checks the commission mode of one product against the others: a `same_as_product` product must
@@ -116,12 +121,23 @@ export function checkProductRule(
   product: ProductRule,
   products: ReadonlyMap<string, ProductRule>,
 ): ProductRuleProblem | null {
+  if (product.mode === 'manual') {
+    // Products copying this one's rate would find none on any card.
+    for (const other of products.values()) {
+      if (other.id !== product.id && other.mode === 'same_as_product') {
+        if (other.refProductId === product.id) return 'manual_reference';
+      }
+    }
+    return null;
+  }
   if (product.mode !== 'same_as_product') return null;
   if (!product.refProductId) return 'missing_reference';
   if (product.refProductId === product.id) return 'self_reference';
   const target = products.get(product.refProductId);
   if (!target) return 'missing_reference';
   if (target.mode === 'same_as_product') return 'reference_chain';
+  // A manual product has no rate on any card to copy.
+  if (target.mode === 'manual') return 'manual_reference';
   // Another product pointing at this one would form a chain once this one points elsewhere.
   for (const other of products.values()) {
     if (other.id !== product.id && other.mode === 'same_as_product') {
@@ -198,6 +214,11 @@ export interface DesiredLine {
   rateMissing: boolean;
   rateEntryId: string | null;
   amountCents: bigint;
+  /**
+   * Priced from the amount typed on the order line (mode `manual`). Changing that amount is an
+   * edit of the line, so it reprices the written line, unlike a rate card change.
+   */
+  manual: boolean;
 }
 
 /**
@@ -225,7 +246,24 @@ export interface OrderForCommission {
   installed: boolean;
   /** The provider took its commission back (commission status `clawed_back`). */
   providerClawedBack: boolean;
-  lines: readonly { id: string; productId: string; quantity: number }[];
+  lines: readonly OrderLineForCommission[];
+}
+
+export interface OrderLineForCommission {
+  id: string;
+  productId: string;
+  quantity: number;
+  /** Mode `manual` only: the agent's amount per unit typed on the line; null until typed. */
+  agentAmountCents?: bigint | null;
+  /** Mode `manual` only: the dealer's amount per unit typed on the line; null until typed. */
+  dealerAmountCents?: bigint | null;
+}
+
+/** The amount typed on a `manual` line, as a resolved rate: $0 and flagged until it is typed. */
+function manualRate(productId: string, cents: bigint | null | undefined): ResolvedRate {
+  return cents === null || cents === undefined
+    ? { rateCents: 0n, missing: true, entryId: null, rateProductId: productId }
+    : { rateCents: cents, missing: false, entryId: null, rateProductId: productId };
 }
 
 export interface CommissionContext {
@@ -234,7 +272,17 @@ export interface CommissionContext {
   multipliers: readonly Multiplier[];
   /** The dealer tier of each month that has installs. */
   tierOf: (month: IsoMonth) => number;
+  /** How typed amounts are paid (business rule `commission.manualAmounts`). */
+  manualAmounts?: ManualAmountRule;
 }
+
+export interface ManualAmountRule {
+  per: 'line' | 'unit';
+  agentMultiplier: boolean;
+}
+
+/** The provisional reading of G10 until the owner confirms it: per line, multiplier applies. */
+export const DEFAULT_MANUAL_AMOUNTS: ManualAmountRule = { per: 'line', agentMultiplier: true };
 
 /**
  * The lines an order should have: one dealer line and, unless the agent is the dealer's own, one
@@ -246,7 +294,11 @@ export function desiredLines(order: OrderForCommission, context: CommissionConte
   const on = order.installDate;
   const month = on.slice(0, 7);
   const tier = context.tierOf(month);
+  const rule = context.manualAmounts ?? DEFAULT_MANUAL_AMOUNTS;
   return order.lines.flatMap((line) => {
+    const manual = context.products.get(line.productId)?.mode === 'manual';
+    // A typed amount for the whole line counts once, whatever the quantity.
+    const units = manual && rule.per === 'line' ? 1 : line.quantity;
     const base = {
       orderLineId: line.id,
       productId: line.productId,
@@ -254,15 +306,11 @@ export function desiredLines(order: OrderForCommission, context: CommissionConte
       month,
       agentId: order.agentId,
       sourceId: order.sourceId,
+      manual,
     };
-    const dealer = resolveRate(
-      context.entries,
-      context.products,
-      tierCard(tier),
-      line.productId,
-      null,
-      on,
-    );
+    const dealer = manual
+      ? manualRate(line.productId, line.dealerAmountCents)
+      : resolveRate(context.entries, context.products, tierCard(tier), line.productId, null, on);
     const lines: DesiredLine[] = [
       {
         ...base,
@@ -273,19 +321,26 @@ export function desiredLines(order: OrderForCommission, context: CommissionConte
         rateCents: dealer.rateCents,
         rateMissing: dealer.missing,
         rateEntryId: dealer.entryId,
-        amountCents: lineAmount(dealer.rateCents, line.quantity, UNIT_MULTIPLIER),
+        amountCents: lineAmount(dealer.rateCents, units, UNIT_MULTIPLIER),
       },
     ];
     if (order.agentEarnsPayout) {
-      const agent = resolveRate(
-        context.entries,
-        context.products,
-        agentCard(order.agentId),
-        line.productId,
-        order.sourceId,
-        on,
-      );
-      const basisPoints = multiplierFor(context.multipliers, order.agentId, month, order.sourceId);
+      const agent = manual
+        ? manualRate(line.productId, line.agentAmountCents)
+        : resolveRate(
+            context.entries,
+            context.products,
+            agentCard(order.agentId),
+            line.productId,
+            order.sourceId,
+            on,
+          );
+      // Only a typed amount skips the multiplier: until one is typed, the line keeps the card
+      // price it was written with, multiplier included, so the mode switch alone reprices nothing.
+      const basisPoints =
+        manual && !agent.missing && !rule.agentMultiplier
+          ? UNIT_MULTIPLIER
+          : multiplierFor(context.multipliers, order.agentId, month, order.sourceId);
       lines.push({
         ...base,
         layer: 'agent',
@@ -295,7 +350,7 @@ export function desiredLines(order: OrderForCommission, context: CommissionConte
         rateCents: agent.rateCents,
         rateMissing: agent.missing,
         rateEntryId: agent.entryId,
-        amountCents: lineAmount(agent.rateCents, line.quantity, basisPoints),
+        amountCents: lineAmount(agent.rateCents, units, basisPoints),
       });
     }
     return lines;
@@ -308,6 +363,8 @@ export function desiredLines(order: OrderForCommission, context: CommissionConte
  * A tier or multiplier change does reprice, because it is part of the identity.
  */
 export function lineIdentity(line: DesiredLine, withRate = false): string {
+  // A typed amount does not depend on the dealer tier, so a tier change leaves it alone.
+  const typed = line.manual && !line.rateMissing;
   return [
     line.layer,
     line.orderLineId,
@@ -316,7 +373,7 @@ export function lineIdentity(line: DesiredLine, withRate = false): string {
     line.month,
     line.agentId,
     line.sourceId,
-    line.tier ?? '-',
+    typed ? '-' : (line.tier ?? '-'),
     line.basisPoints ?? '-',
     ...(withRate ? [line.rateCents.toString(), line.rateMissing ? 'missing' : 'set'] : []),
   ].join('|');
@@ -374,13 +431,26 @@ export function planCommission(
     wanted.set(key, [...(wanted.get(key) ?? []), line]);
   }
   const reverse: Reversal[] = [];
+  /** Wanted lines that replace a written one whose typed amount changed. */
+  const retyped: DesiredLine[] = [];
   for (const line of active) {
     const key = lineIdentity(line, repriced(line));
     const same = wanted.get(key);
-    if (same && same.length > 0) {
-      same.shift();
-      continue;
-    }
+    const match = same?.shift();
+    // A typed amount is part of the line: a new amount replaces it. Switching a product's mode
+    // alone does not, so written lines keep their amounts (spec §7.2, effective dating).
+    const amountRetyped =
+      match !== undefined &&
+      match.manual &&
+      (line.manual
+        ? // The amount also moves when the rule "per line or per unit" changes.
+          line.rateCents !== match.rateCents ||
+          line.rateMissing !== match.rateMissing ||
+          line.amountCents !== match.amountCents
+        : // Written before the product took typed amounts: a typed amount now replaces it.
+          !match.rateMissing);
+    if (match && !amountRetyped) continue;
+    if (match) retyped.push(match);
     const keeps =
       line.layer === 'agent' &&
       options.agentKeepsOnReversal === true &&
@@ -392,7 +462,10 @@ export function planCommission(
         : { lineId: line.id, kind: 'clawback', month: options.adjustmentMonth },
     );
   }
-  const create = keepRates([...wanted.values()].flat(), active, reverse, repriced).map((line) => ({
+  const create = [
+    ...keepRates([...wanted.values()].flat(), active, reverse, repriced),
+    ...retyped,
+  ].map((line) => ({
     ...line,
     countsIn: options.isMonthOpen(line.month) ? line.month : options.adjustmentMonth,
   }));
@@ -436,7 +509,8 @@ function keepRates(
   const reversed = new Set(reverse.map((reversal) => reversal.lineId));
   const pool = active.filter((line) => reversed.has(line.id));
   return create.map((line) => {
-    if (repriced(line)) return line;
+    // A typed amount is the line's own price; never carry an old one over it.
+    if (repriced(line) || (line.manual && !line.rateMissing)) return line;
     const index = pool.findIndex(
       (old) =>
         old.layer === line.layer &&
@@ -447,13 +521,17 @@ function keepRates(
     );
     if (index < 0) return line;
     const [old] = pool.splice(index, 1);
-    if (!old) return line;
+    // An amount cleared on purpose stays cleared, and a typed amount is never carried onto a
+    // product priced from its card again: the card is read anew.
+    if (!old || old.manual) return line;
     return {
       ...line,
       rateCents: old.rateCents,
       rateMissing: old.rateMissing,
       rateEntryId: old.rateEntryId,
       amountCents: lineAmount(old.rateCents, line.quantity, line.basisPoints ?? UNIT_MULTIPLIER),
+      // A card price carried onto a product now typed by hand is still a card price.
+      manual: old.manual,
     };
   });
 }

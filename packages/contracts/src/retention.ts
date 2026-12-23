@@ -22,7 +22,7 @@ export const retention = {
     summary: 'How many records are past their retention period, kind by kind',
     notes: [
       'A record is due when its last change is before the cutoff: today less the period in Business rules (retention).',
-      'customers: every order of the customer is cancelled or disconnected with its commission paid, void or clawed back and no exception open, and nothing changed since the cutoff. leads: never became an order. applicants: not accepted. agreements: the uploaded file, by upload date, once its order (if any) is settled with no open exception, or an upload never confirmed once its review period is over. imports: the raw rows of an imported order file (the file itself is not stored), by import date.',
+      'customers: every order of the customer is cancelled or disconnected with its commission paid, void or clawed back and no exception open, and nothing changed since the cutoff. leads: never became an order. applicants: not accepted. agreements: the uploaded file, by upload date, once its order (if any) is settled with no open exception, or an upload never confirmed once its review period is over. imports: the raw rows of an imported order file (the file itself is not stored), by import date. statements: an uploaded commission statement, by upload date: the file is removed and the cells of its rows blanked; amounts, matches and what applying did stay.',
       'The status lookup log is cleaned every day on its own and is not listed.',
     ],
     permission: 'retention.purge',
@@ -44,7 +44,7 @@ export const retention = {
     response: page(
       z.object({
         id,
-        label: z.string().describe('Name, or file name for agreements and imports'),
+        label: z.string().describe('Name, or file name for agreements, imports and statements'),
         lastChangeAt: timestamp,
       }),
     ),

@@ -429,6 +429,12 @@ export function OrderForm({
                 error={error(`lines.${index}.quantity`)}
                 {...register(`lines.${index}.quantity`, { valueAsNumber: true })}
               />
+              <PlanField
+                control={control}
+                index={index}
+                register={register}
+                error={error(`lines.${index}.detail`)}
+              />
               <Button
                 variant="quiet"
                 className="mt-6.5"
@@ -522,6 +528,32 @@ function LinkOrder({
         )}
       </div>
     </Panel>
+  );
+}
+
+/** The plan name of a mobile line (spec §5.2); other products have no plan to name. */
+function PlanField({
+  control,
+  index,
+  register,
+  error,
+}: {
+  control: Control<Values>;
+  index: number;
+  register: UseFormRegister<Values>;
+  error: string | undefined;
+}) {
+  const productId = useWatch({ control, name: `lines.${index}.productId` });
+  const products = useApi(api.reference.products, {}, { staleTime: 5 * 60_000 });
+  const category = products.data?.items.find((item) => item.id === productId)?.category;
+  if (category !== 'mobile') return null;
+  return (
+    <TextField
+      className="w-48"
+      label="Plan"
+      error={error}
+      {...register(`lines.${index}.detail`, blankToUndefined)}
+    />
   );
 }
 

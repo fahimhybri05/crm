@@ -1,5 +1,6 @@
 import type { api, RequestOf, ResponseOf } from '@crm/contracts';
 import {
+  DEFAULT_PROVIDER,
   MAX_STATEMENT_BYTES,
   STATEMENT_HIGHLIGHTS,
   STATEMENT_REVIEW_REASONS,
@@ -9,6 +10,7 @@ import {
   COMMISSION_TRANSITIONS,
   findHeaderRow,
   hasVariance,
+  isSummaryRow,
   normalizePhone,
   parseStatementAmount,
   planForOrder,
@@ -40,6 +42,13 @@ import { readStatement } from './read-statement.js';
 
 type R = typeof api.reconciliation;
 type Detail = ResponseOf<R['get']>;
+type PlanSummary = NonNullable<Detail['plan']>;
+type PlanSection = 'changes' | 'reviews' | 'missing';
+type PlanItems = {
+  changes: ResponseOf<R['planChanges']>['items'];
+  reviews: ResponseOf<R['planReviews']>['items'];
+  missing: ResponseOf<R['planMissing']>['items'];
+};
 type Summary = ResponseOf<R['list']>['items'][number];
 type Counts = Detail['counts'];
 type RowItem = ResponseOf<R['rows']>['items'][number];
@@ -113,6 +122,8 @@ interface PlanIds {
   zeroLines: number;
 }
 
+const EMPTY_PLAN: PlanIds = { changes: [], reviews: [], unchanged: 0, missing: [], zeroLines: 0 };
+
 const monthDate = (month: string): Date => toDate(`${month}-01` as IsoDate);
 const monthOf = (date: Date): string => toIsoDate(date).slice(0, 7);
 const nextMonth = (month: string): Date => {
@@ -152,6 +163,25 @@ function highlightOf(match: Match, amountCents: number | null): Highlight {
 /** The statement may only take a step the commission state machine allows directly. */
 const canStep = (from: CommissionStatus, to: CommissionStatus): boolean =>
   COMMISSION_TRANSITIONS[from].includes(to);
+
+function summarize(plan: PlanIds): PlanSummary {
+  const paid = plan.changes.filter((change) => change.to === 'paid').length;
+  return {
+    paid,
+    clawedBack: plan.changes.length - paid,
+    variances: plan.changes.filter((change) => change.variance).length,
+    reviews: plan.reviews.length,
+    unchanged: plan.unchanged,
+    missing: plan.missing.length,
+    markMissing: plan.missing.filter((item) => item.willMarkMissing).length,
+    zeroLines: plan.zeroLines,
+  };
+}
+
+/** A purged statement keeps its amounts and matches but can no longer be worked on. */
+function refusePurged(statement: { purgedAt: Date | null }): void {
+  if (statement.purgedAt) throw new ApiError('already_purged');
+}
 
 function toRef(order: OrderRow): OrderRef {
   return {
@@ -317,12 +347,7 @@ export class ReconciliationService {
       where: { sender: row.sender, deletedAt: null },
       select: { columns: true },
     });
-    let planIds: PlanIds | null = null;
-    if (row.status === 'applied') planIds = row.result as unknown as PlanIds;
-    else if (mapping) {
-      const { config } = (await this.policies.current(db)).policy;
-      planIds = await this.plan(db, row, mapping, config);
-    }
+    const planIds = await this.currentPlan(db, row);
     return {
       ...this.summary(row),
       headerRow,
@@ -330,8 +355,44 @@ export class ReconciliationService {
       preview: sheetRows.filter((r) => r.rowNumber > headerRow + 1).map((r) => cellsOf(r.cells)),
       mapping,
       suggestedMapping: mappingOf(saved?.columns ?? null) ?? suggestMapping(header),
-      plan: planIds && (await this.hydrate(db, planIds)),
+      plan: planIds && summarize(planIds),
     };
+  }
+
+  /** One part of the plan, a page at a time, ordered by order id. */
+  async planList<S extends PlanSection>(
+    id: string,
+    section: S,
+    { cursor, limit }: RequestOf<R['planChanges']>['query'],
+  ): Promise<{ items: PlanItems[S]; nextCursor: string | null }> {
+    const row = await this.load(this.prisma, id);
+    const planIds = await this.currentPlan(this.prisma, row);
+    if (!planIds) throw new ApiError('statement_not_mapped');
+    const after = cursor ? decodeCursor(cursor)[1] : '';
+    const all = planIds[section] as PlanIds[S];
+    const sorted = [...all]
+      .sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0))
+      .filter((item) => item.orderId > after);
+    const pageIds = sorted.slice(0, limit);
+    const hydrated = await this.hydrate(this.prisma, {
+      ...EMPTY_PLAN,
+      [section]: pageIds,
+    } as PlanIds);
+    const last = pageIds.at(-1);
+    return {
+      items: hydrated[section] as PlanItems[S],
+      nextCursor: sorted.length > limit && last ? encodeCursor('', last.orderId) : null,
+    };
+  }
+
+  /** Every provider an order is booked with, and the default one. */
+  async providers(): Promise<ResponseOf<R['providers']>> {
+    const rows = await this.prisma.order.groupBy({
+      by: ['provider'],
+      where: { deletedAt: null },
+    });
+    const names = new Set([DEFAULT_PROVIDER, ...rows.map((row) => row.provider)]);
+    return { items: [...names].sort() };
   }
 
   async setMapping(
@@ -343,9 +404,10 @@ export class ReconciliationService {
     return this.prisma.$transaction(
       async (tx) => {
         const row = await this.load(tx, id);
+        refusePurged(row);
         if (row.status === 'applied') throw new ApiError('statement_applied');
         const { count } = await tx.reconciliationImport.updateMany({
-          where: { id, version, status: { not: 'applied' }, deletedAt: null },
+          where: { id, version, status: { not: 'applied' }, deletedAt: null, purgedAt: null },
           data: { columns: mapping, headerRow, status: 'previewed', version: { increment: 1 } },
         });
         if (count === 0) throw new ApiError('version_conflict');
@@ -409,13 +471,17 @@ export class ReconciliationService {
   ): Promise<RowItem> {
     return this.prisma.$transaction(async (tx) => {
       const statement = await this.load(tx, id);
+      refusePurged(statement);
       if (!mappingOf(statement.columns)) throw new ApiError('statement_not_mapped');
       // Moving the import's version makes an apply confirmed before this change refuse.
       const { count: open } = await tx.reconciliationImport.updateMany({
-        where: { id, status: { not: 'applied' }, deletedAt: null },
+        where: { id, status: { not: 'applied' }, deletedAt: null, purgedAt: null },
         data: { version: { increment: 1 } },
       });
-      if (open === 0) throw new ApiError('statement_applied');
+      if (open === 0) {
+        refusePurged(await this.load(tx, id));
+        throw new ApiError('statement_applied');
+      }
       const headerRow = statement.headerRow ?? 0;
       const row = await tx.reconciliationRow.findFirst({
         where: { ...dataRows(id, headerRow), id: rowId },
@@ -454,10 +520,11 @@ export class ReconciliationService {
     return this.prisma.$transaction(
       async (tx) => {
         const row = await this.load(tx, id);
+        refusePurged(row);
         const mapping = mappingOf(row.columns);
         if (!mapping) throw new ApiError('statement_not_mapped');
         const { count } = await tx.reconciliationImport.updateMany({
-          where: { id, version, status: 'previewed', deletedAt: null },
+          where: { id, version, status: 'previewed', deletedAt: null, purgedAt: null },
           data: { version: { increment: 1 } },
         });
         if (count === 0) throw new ApiError('version_conflict');
@@ -532,9 +599,12 @@ export class ReconciliationService {
 
   async missingReport(id: string, actor: Actor): Promise<Buffer> {
     if (!can(actor, 'reports.export')) throw new ApiError('forbidden');
-    const detail = await this.get(id);
-    const mapping = detail.mapping;
-    if (!mapping || !detail.plan) throw new ApiError('statement_not_mapped');
+    const statement = await this.load(this.prisma, id);
+    const mapping = mappingOf(statement.columns);
+    const planIds = await this.currentPlan(this.prisma, statement);
+    if (!mapping || !planIds) throw new ApiError('statement_not_mapped');
+    const plan = await this.hydrate(this.prisma, planIds);
+    const headerRow = statement.headerRow ?? 0;
     const orderColumns = [
       { header: 'Order number', kind: 'text' },
       { header: 'Account', kind: 'text' },
@@ -550,7 +620,7 @@ export class ReconciliationService {
       ref.commissionStatus,
     ];
     const workbook = new XlsxWriter('Missing sales', orderColumns);
-    for (const item of detail.plan.missing) workbook.add(refCells(item.order));
+    for (const item of plan.missing) workbook.add(refCells(item.order));
 
     workbook.addSheet('$0 lines', [
       { header: 'Row', kind: 'number' },
@@ -560,7 +630,7 @@ export class ReconciliationService {
       { header: 'Matched order', kind: 'text' },
     ]);
     const zero = await this.prisma.reconciliationRow.findMany({
-      where: { ...dataRows(id, detail.headerRow), amountCents: 0 },
+      where: { ...dataRows(id, headerRow), amountCents: 0 },
       orderBy: { rowNumber: 'asc' },
       select: rowSelect,
     });
@@ -585,14 +655,14 @@ export class ReconciliationService {
       { header: 'Reason', kind: 'text' },
       { header: 'Statement total', kind: 'money' },
     ]);
-    for (const item of detail.plan.reviews) {
+    for (const item of plan.reviews) {
       workbook.add([...refCells(item.order), REVIEW_TEXT[item.reason], item.netCents / 100]);
     }
     const file = await workbook.finish();
     await audit(this.prisma, actor, 'statement.report_exported', 'reconciliation_import', id, {
-      missing: detail.plan.missing.length,
+      missing: plan.missing.length,
       zeroLines: zero.length,
-      reviews: detail.plan.reviews.length,
+      reviews: plan.reviews.length,
     });
     return file;
   }
@@ -618,6 +688,7 @@ export class ReconciliationService {
       counts: countsOf(row.counts),
       createdAt: row.createdAt.toISOString(),
       appliedAt: row.appliedAt?.toISOString() ?? null,
+      purgedAt: row.purgedAt?.toISOString() ?? null,
     };
   }
 
@@ -635,7 +706,10 @@ export class ReconciliationService {
     });
     const byAmount = new Map<number, string[]>();
     for (const row of rows) {
-      const amount = parseStatementAmount(cell(cellsOf(row.cells), mapping.amount));
+      const cells = cellsOf(row.cells);
+      // A totals line repeats the lines above it; read as a payment it would pay nobody.
+      if (isSummaryRow(cells, mapping)) continue;
+      const amount = parseStatementAmount(cell(cells, mapping.amount));
       if (amount !== null) byAmount.set(amount, [...(byAmount.get(amount) ?? []), row.id]);
     }
     // One statement per distinct amount: statements repeat the same few rates.
@@ -688,9 +762,10 @@ export class ReconciliationService {
     });
     const keys = rows.map((row) => {
       const cells = cellsOf(row.cells);
-      const found = [cell(cells, mapping.account), cell(cells, mapping.orderNumber)].map((value) =>
-        statementIdentifier(value, policy),
-      );
+      const found = [
+        statementIdentifier(cell(cells, mapping.account), policy, 'account'),
+        statementIdentifier(cell(cells, mapping.orderNumber), policy, 'orderNumber'),
+      ];
       const phone = normalizePhone(cell(cells, mapping.phone));
       return {
         rowId: row.id,
@@ -765,6 +840,17 @@ export class ReconciliationService {
         data: { match, orderId, version: { increment: 1 } },
       });
     }
+  }
+
+  /** What applying did, once applied; otherwise what it would do now. Null until mapped. */
+  private async currentPlan(db: Db, statement: ImportRecord): Promise<PlanIds | null> {
+    if (statement.status === 'applied') return statement.result as unknown as PlanIds;
+    // Its memos are blanked, so a plan worked out now would not be the statement's.
+    if (statement.purgedAt) return null;
+    const mapping = mappingOf(statement.columns);
+    if (!mapping) return null;
+    const { config } = (await this.policies.current(db)).policy;
+    return this.plan(db, statement, mapping, config);
   }
 
   /** What applying would do now. The rules are in the domain; this gathers the orders. */
@@ -860,7 +946,8 @@ export class ReconciliationService {
     return map;
   }
 
-  private async hydrate(db: Db, plan: PlanIds): Promise<NonNullable<Detail['plan']>> {
+  /** The plan's orders as the lists show them. */
+  private async hydrate(db: Db, plan: PlanIds): Promise<PlanItems> {
     const orders = await this.ordersById(db, [
       ...plan.changes.map((item) => item.orderId),
       ...plan.reviews.map((item) => item.orderId),
@@ -874,9 +961,7 @@ export class ReconciliationService {
     return {
       changes: withOrder(plan.changes),
       reviews: withOrder(plan.reviews),
-      unchanged: plan.unchanged,
       missing: withOrder(plan.missing),
-      zeroLines: plan.zeroLines,
     };
   }
 }

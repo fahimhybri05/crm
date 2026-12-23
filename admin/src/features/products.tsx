@@ -22,6 +22,7 @@ const CATEGORIES: readonly (readonly [NewProduct['category'], string])[] = [
   ['phone', 'Phone'],
   ['5g', '5G'],
   ['business', 'Business'],
+  ['mobile', 'Mobile'],
 ];
 const categoryLabel = (value: string) =>
   CATEGORIES.find(([category]) => category === value)?.[1] ?? value;

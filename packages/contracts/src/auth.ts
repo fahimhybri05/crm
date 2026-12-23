@@ -31,6 +31,9 @@ export const sessionSchema = z.object({
     .nullable()
     .describe('Step needed before other endpoints work; null when fully signed in'),
   twoFactorEnabled: z.boolean(),
+  twoFactorRequired: z
+    .boolean()
+    .describe('A role of the user requires two-factor sign-in, so it cannot be turned off'),
 });
 
 export const auth = {
@@ -87,6 +90,24 @@ export const auth = {
     body: z.object({ code }),
     response: z.object({ recoveryCodes: z.array(z.string()) }),
     errors: ['invalid_credentials', 'already_exists', 'two_factor_required'],
+    rateLimit: 10,
+  }),
+  disableTwoFactor: endpoint({
+    method: 'POST',
+    path: '/auth/two-factor/disable',
+    tag,
+    summary: 'Turn off your own two-factor sign-in',
+    notes: [
+      'Needs the current password and a current app code or an unused recovery code.',
+      'Refused with 409 two_factor_mandatory while a role of the user requires two-factor sign-in.',
+      'Removes the secret and every recovery code, and signs out every other session of the user.',
+      'A wrong password or code counts towards the account lockout, as at sign-in.',
+    ],
+    access: 'partial',
+    body: z.object({ password: z.string().min(1).max(200), code }),
+    status: 204,
+    response: null,
+    errors: ['invalid_credentials', 'two_factor_required', 'two_factor_mandatory', 'not_found'],
     rateLimit: 10,
   }),
   changePassword: endpoint({

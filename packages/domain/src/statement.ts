@@ -104,13 +104,26 @@ export function parseStatementAmount(input: string): number | null {
 export type StatementIdentifier =
   { kind: 'account'; number: string } | { kind: 'order_number'; number: string } | null;
 
+/** The length of a provider order number; Excel drops its leading zeros in a number cell. */
+const ORDER_NUMBER_DIGITS = 13;
+
 /**
  * An account or order number from a statement cell, written the way the CRM stores it. Statements
- * may drop the dashes of a wireline account ("09912345678") or add spaces.
+ * may drop the dashes of a wireline account ("09912345678") or add spaces. A number cell in the
+ * order number column has lost the leading zeros of a 13-digit order number; they are put back.
  */
-export function statementIdentifier(input: string, policy: BusinessPolicy): StatementIdentifier {
+export function statementIdentifier(
+  input: string,
+  policy: BusinessPolicy,
+  column: 'account' | 'orderNumber' = 'account',
+): StatementIdentifier {
   const compact = input.trim().toUpperCase().replace(/[\s-]/g, '');
   if (compact === '') return null;
+  // A wireline account Excel saved as a number is read as the account, in any column.
+  if (column === 'orderNumber' && /^\d{10,12}$/.test(compact) && !/^0?99\d{8}$/.test(compact)) {
+    const padded = compact.padStart(ORDER_NUMBER_DIGITS, '0');
+    if (isOrderNumber(padded, policy)) return { kind: 'order_number', number: padded };
+  }
   // A number cell in Excel drops the leading 0 of a wireline account: 99 and 8 digits.
   const wireline = /^0?99\d{8}$/.test(compact) ? compact.padStart(11, '0') : null;
   const value = wireline
@@ -122,6 +135,26 @@ export function statementIdentifier(input: string, policy: BusinessPolicy): Stat
   if (identifier.kind === 'order_number')
     return { kind: 'order_number', number: identifier.number };
   return null;
+}
+
+/**
+ * A cell that labels a totals line: "Total", "Sub-total", "Grand total", "Totals:", "Total for
+ * October". A name such as "Total Care Ltd" is not one.
+ */
+const TOTAL_LABEL = /^(grand\s*|sub\s*-?\s*)?totals?\s*(:.*|\s+for\b.*)?$/i;
+
+/**
+ * Whether a row sums up the lines above it rather than paying an order: it names no account, order
+ * number or phone, and one of its cells is a totals label. Such a row is not read as a payment.
+ */
+export function isSummaryRow(cells: readonly string[], mapping: StatementMapping): boolean {
+  const at = (column: number | undefined) => (column === undefined ? '' : (cells[column] ?? ''));
+  // Statements often put the label in the first column, which may be the account column.
+  const identifies = [mapping.account, mapping.orderNumber, mapping.phone].some((column) => {
+    const value = at(column).trim();
+    return value !== '' && !TOTAL_LABEL.test(value);
+  });
+  return !identifies && cells.some((value) => TOTAL_LABEL.test(value.trim()));
 }
 
 /** What the statement says about one order, from all its lines together. */

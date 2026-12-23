@@ -62,7 +62,15 @@ const KINDS: Readonly<
       `${span(m)} after upload, or once an upload is left unconfirmed past its review period`,
   },
   imports: { name: 'Imported order files', one: 'import', rule: (m) => `${span(m)} after import` },
+  statements: {
+    name: 'Commission statements',
+    one: 'statement',
+    rule: (m) => `${span(m)} after upload; amounts and matches stay`,
+  },
 };
+
+/** Kinds listed by their file rather than a person's name. */
+const FILE_KINDS: ReadonlySet<RetentionKind> = new Set(['agreements', 'imports', 'statements']);
 
 function span(months: number): string {
   if (months % 12 === 0) return months === 12 ? '1 year' : `${months / 12} years`;
@@ -216,14 +224,14 @@ function DueList({ kind }: { kind: RetentionKind }) {
     () => [
       {
         id: 'label',
-        header: kind === 'agreements' || kind === 'imports' ? 'File' : 'Name',
+        header: FILE_KINDS.has(kind) ? 'File' : 'Name',
         accessorKey: 'label',
         meta: { hideable: false },
         cell: ({ row }) => <span className="font-medium">{row.original.label || '—'}</span>,
       },
       {
         id: 'lastChangeAt',
-        header: kind === 'agreements' || kind === 'imports' ? 'Uploaded' : 'Last change',
+        header: FILE_KINDS.has(kind) ? 'Uploaded' : 'Last change',
         accessorKey: 'lastChangeAt',
         cell: ({ row }) => (
           <span className="whitespace-nowrap">{formatTime(row.original.lastChangeAt)}</span>

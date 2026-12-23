@@ -47,6 +47,12 @@ describe('inferOrderType', () => {
 
   it('reads 5G-only and business-product-only orders', () => {
     expect(inferOrderType({ customerType: 'person', productCategories: ['5g'] })).toBe('5g');
+    expect(inferOrderType({ customerType: 'person', productCategories: ['mobile'] })).toBe(
+      'mobile',
+    );
+    expect(inferOrderType({ customerType: 'person', productCategories: ['mobile', 'tv'] })).toBe(
+      'residential',
+    );
     expect(inferOrderType({ customerType: 'person', productCategories: ['business'] })).toBe(
       'business',
     );

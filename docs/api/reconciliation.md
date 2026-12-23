@@ -6,6 +6,41 @@
 
 Read [the overview](README.md) first: it explains sign-in, errors, paging and headers.
 
+## The providers a statement can be for
+
+`GET /api/v1/reconciliation/providers`
+
+**Access:** Permission `commission.reconcile`. Starting roles: Super Admin, Admin.
+
+- Every provider an order is booked with, and "rogers", in alphabetical order.
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of string |  |
+
+### Errors
+
+`not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reconciliation/providers" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    "text"
+  ]
+}
+```
+
 ## Upload the provider's commission statement for a month
 
 `POST /api/v1/reconciliation/imports`
@@ -16,6 +51,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 
 - An .xlsx workbook (its first sheet) or a .csv file, up to 10 MB and 5,000 rows. The file is kept.
 - The row with the column names is found by itself; statements often start with a title. The mapping saved for the sender is offered first, otherwise one guessed from the column names.
+- An order number Excel stored as a number has lost its leading zeros; in the order number column, 10 to 12 digits are read as a 13-digit order number.
 - Nothing changes on any order until the import is applied. The same file for the same sender, provider and month is refused while the earlier upload exists.
 
 ### Query
@@ -46,9 +82,10 @@ One field named `file` that holds the CSV file.
 | `counts.green` | integer |  |
 | `counts.amber` | integer |  |
 | `counts.red` | integer |  |
-| `counts.ignored` | integer | Rows without an amount, such as titles and blank lines |
+| `counts.ignored` | integer | Rows not read as a payment: no amount, or a totals line such as "Total" |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `appliedAt` | timestamp or null | UTC time, ISO 8601 |
+| `purgedAt` | timestamp or null | When retention blanked the rows' cells and removed the file; amounts stay |
 | `headerRow` | integer | 0-based row index of the column names |
 | `header` | list of string |  |
 | `preview` | list of list of string | The first rows below the header |
@@ -68,42 +105,14 @@ One field named `file` that holds the CSV file.
 | `suggestedMapping.product` | integer | 0-based column index. minimum 0, maximum 49 |
 | `suggestedMapping.amount` | integer | 0-based column index. minimum 0, maximum 49 |
 | `suggestedMapping.memo` | integer | 0-based column index. minimum 0, maximum 49 |
-| `plan` | object or null | null until the columns are mapped |
-| `plan.changes` | list of object |  |
-| `plan.changes[].order` | object |  |
-| `plan.changes[].order.id` | UUID |  |
-| `plan.changes[].order.orderNumber` | string or null |  |
-| `plan.changes[].order.accountNumber` | string or null |  |
-| `plan.changes[].order.customerName` | string |  |
-| `plan.changes[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.changes[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.changes[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.changes[].to` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.changes[].netCents` | integer | The sum of the lines for the order |
-| `plan.changes[].expectedCents` | integer or null | Dealer commission the CRM expected; null when it has none |
-| `plan.changes[].variance` | boolean | Paid and expected differ by more than the tolerance |
-| `plan.reviews` | list of object |  |
-| `plan.reviews[].order` | object |  |
-| `plan.reviews[].order.id` | UUID |  |
-| `plan.reviews[].order.orderNumber` | string or null |  |
-| `plan.reviews[].order.accountNumber` | string or null |  |
-| `plan.reviews[].order.customerName` | string |  |
-| `plan.reviews[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.reviews[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.reviews[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.reviews[].reason` | choice | One of: `not_installed`, `never_paid`, `cancelled_by_provider`, `zero_no_reason`, `not_allowed` |
-| `plan.reviews[].netCents` | integer |  |
+| `plan` | object or null | How many orders each part of the plan holds; null until the columns are mapped |
+| `plan.paid` | integer | Orders the statement marks paid |
+| `plan.clawedBack` | integer | Orders the statement marks clawed back |
+| `plan.variances` | integer | Payments that differ from the expected amount |
+| `plan.reviews` | integer | Orders a person decides on; not changed |
 | `plan.unchanged` | integer | Matched orders already where the statement puts them |
-| `plan.missing` | list of object | Orders installed in the month that no row matched |
-| `plan.missing[].order` | object |  |
-| `plan.missing[].order.id` | UUID |  |
-| `plan.missing[].order.orderNumber` | string or null |  |
-| `plan.missing[].order.accountNumber` | string or null |  |
-| `plan.missing[].order.customerName` | string |  |
-| `plan.missing[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.missing[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.missing[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.missing[].willMarkMissing` | boolean |  |
+| `plan.missing` | integer | Orders installed in the month that no row matched |
+| `plan.markMissing` | integer | Of those, orders whose commission becomes missing |
 | `plan.zeroLines` | integer | Rows with an amount of $0 |
 
 ### Errors
@@ -138,6 +147,7 @@ Response shape, with example values:
   },
   "createdAt": "2027-01-04T17:30:00.000Z",
   "appliedAt": "2027-01-04T17:30:00.000Z",
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "headerRow": 1,
   "header": [
     "text"
@@ -166,53 +176,13 @@ Response shape, with example values:
     "memo": 1
   },
   "plan": {
-    "changes": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "to": "not_due",
-        "netCents": 1,
-        "expectedCents": 1,
-        "variance": true
-      }
-    ],
-    "reviews": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "reason": "not_installed",
-        "netCents": 1
-      }
-    ],
+    "paid": 1,
+    "clawedBack": 1,
+    "variances": 1,
+    "reviews": 1,
     "unchanged": 1,
-    "missing": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "willMarkMissing": true
-      }
-    ],
+    "missing": 1,
+    "markMissing": 1,
     "zeroLines": 1
   }
 }
@@ -249,9 +219,10 @@ Response shape, with example values:
 | `items[].counts.green` | integer |  |
 | `items[].counts.amber` | integer |  |
 | `items[].counts.red` | integer |  |
-| `items[].counts.ignored` | integer | Rows without an amount, such as titles and blank lines |
+| `items[].counts.ignored` | integer | Rows not read as a payment: no amount, or a totals line such as "Total" |
 | `items[].createdAt` | timestamp | UTC time, ISO 8601 |
 | `items[].appliedAt` | timestamp or null | UTC time, ISO 8601 |
+| `items[].purgedAt` | timestamp or null | When retention blanked the rows' cells and removed the file; amounts stay |
 | `nextCursor` | string or null | null on the last page |
 
 ### Errors
@@ -286,7 +257,8 @@ Response shape, with example values:
         "ignored": 1
       },
       "createdAt": "2027-01-04T17:30:00.000Z",
-      "appliedAt": "2027-01-04T17:30:00.000Z"
+      "appliedAt": "2027-01-04T17:30:00.000Z",
+      "purgedAt": "2027-01-04T17:30:00.000Z"
     }
   ],
   "nextCursor": "text"
@@ -302,6 +274,8 @@ Response shape, with example values:
 - The plan groups the matched rows per order: a positive sum marks the commission paid, a negative one clawed back. A sum of $0 reads the memo against the keyword lists in Business rules (reconciliation); a cancelled order, or a $0 line with no known word, is listed for review and never changed.
 - An order of the statement's provider installed in the month that no row of this or another statement for the month matches is listed as missing; one whose commission is expected becomes missing when the import is applied.
 - Once applied, the plan shows what the import did then; it is not worked out again.
+- plan holds counts only; read its orders with the plan/changes, plan/reviews and plan/missing lists.
+- A totals line (a row that names no account, order number or phone, with a cell such as "Total" or "Grand total") is not read as a payment and counts as ignored.
 
 ### Path
 
@@ -325,9 +299,10 @@ Response shape, with example values:
 | `counts.green` | integer |  |
 | `counts.amber` | integer |  |
 | `counts.red` | integer |  |
-| `counts.ignored` | integer | Rows without an amount, such as titles and blank lines |
+| `counts.ignored` | integer | Rows not read as a payment: no amount, or a totals line such as "Total" |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `appliedAt` | timestamp or null | UTC time, ISO 8601 |
+| `purgedAt` | timestamp or null | When retention blanked the rows' cells and removed the file; amounts stay |
 | `headerRow` | integer | 0-based row index of the column names |
 | `header` | list of string |  |
 | `preview` | list of list of string | The first rows below the header |
@@ -347,42 +322,14 @@ Response shape, with example values:
 | `suggestedMapping.product` | integer | 0-based column index. minimum 0, maximum 49 |
 | `suggestedMapping.amount` | integer | 0-based column index. minimum 0, maximum 49 |
 | `suggestedMapping.memo` | integer | 0-based column index. minimum 0, maximum 49 |
-| `plan` | object or null | null until the columns are mapped |
-| `plan.changes` | list of object |  |
-| `plan.changes[].order` | object |  |
-| `plan.changes[].order.id` | UUID |  |
-| `plan.changes[].order.orderNumber` | string or null |  |
-| `plan.changes[].order.accountNumber` | string or null |  |
-| `plan.changes[].order.customerName` | string |  |
-| `plan.changes[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.changes[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.changes[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.changes[].to` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.changes[].netCents` | integer | The sum of the lines for the order |
-| `plan.changes[].expectedCents` | integer or null | Dealer commission the CRM expected; null when it has none |
-| `plan.changes[].variance` | boolean | Paid and expected differ by more than the tolerance |
-| `plan.reviews` | list of object |  |
-| `plan.reviews[].order` | object |  |
-| `plan.reviews[].order.id` | UUID |  |
-| `plan.reviews[].order.orderNumber` | string or null |  |
-| `plan.reviews[].order.accountNumber` | string or null |  |
-| `plan.reviews[].order.customerName` | string |  |
-| `plan.reviews[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.reviews[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.reviews[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.reviews[].reason` | choice | One of: `not_installed`, `never_paid`, `cancelled_by_provider`, `zero_no_reason`, `not_allowed` |
-| `plan.reviews[].netCents` | integer |  |
+| `plan` | object or null | How many orders each part of the plan holds; null until the columns are mapped |
+| `plan.paid` | integer | Orders the statement marks paid |
+| `plan.clawedBack` | integer | Orders the statement marks clawed back |
+| `plan.variances` | integer | Payments that differ from the expected amount |
+| `plan.reviews` | integer | Orders a person decides on; not changed |
 | `plan.unchanged` | integer | Matched orders already where the statement puts them |
-| `plan.missing` | list of object | Orders installed in the month that no row matched |
-| `plan.missing[].order` | object |  |
-| `plan.missing[].order.id` | UUID |  |
-| `plan.missing[].order.orderNumber` | string or null |  |
-| `plan.missing[].order.accountNumber` | string or null |  |
-| `plan.missing[].order.customerName` | string |  |
-| `plan.missing[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.missing[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.missing[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.missing[].willMarkMissing` | boolean |  |
+| `plan.missing` | integer | Orders installed in the month that no row matched |
+| `plan.markMissing` | integer | Of those, orders whose commission becomes missing |
 | `plan.zeroLines` | integer | Rows with an amount of $0 |
 
 ### Errors
@@ -416,6 +363,7 @@ Response shape, with example values:
   },
   "createdAt": "2027-01-04T17:30:00.000Z",
   "appliedAt": "2027-01-04T17:30:00.000Z",
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "headerRow": 1,
   "header": [
     "text"
@@ -444,53 +392,13 @@ Response shape, with example values:
     "memo": 1
   },
   "plan": {
-    "changes": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "to": "not_due",
-        "netCents": 1,
-        "expectedCents": 1,
-        "variance": true
-      }
-    ],
-    "reviews": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "reason": "not_installed",
-        "netCents": 1
-      }
-    ],
+    "paid": 1,
+    "clawedBack": 1,
+    "variances": 1,
+    "reviews": 1,
     "unchanged": 1,
-    "missing": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "willMarkMissing": true
-      }
-    ],
+    "missing": 1,
+    "markMissing": 1,
     "zeroLines": 1
   }
 }
@@ -545,9 +453,10 @@ Response shape, with example values:
 | `counts.green` | integer |  |
 | `counts.amber` | integer |  |
 | `counts.red` | integer |  |
-| `counts.ignored` | integer | Rows without an amount, such as titles and blank lines |
+| `counts.ignored` | integer | Rows not read as a payment: no amount, or a totals line such as "Total" |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `appliedAt` | timestamp or null | UTC time, ISO 8601 |
+| `purgedAt` | timestamp or null | When retention blanked the rows' cells and removed the file; amounts stay |
 | `headerRow` | integer | 0-based row index of the column names |
 | `header` | list of string |  |
 | `preview` | list of list of string | The first rows below the header |
@@ -567,47 +476,19 @@ Response shape, with example values:
 | `suggestedMapping.product` | integer | 0-based column index. minimum 0, maximum 49 |
 | `suggestedMapping.amount` | integer | 0-based column index. minimum 0, maximum 49 |
 | `suggestedMapping.memo` | integer | 0-based column index. minimum 0, maximum 49 |
-| `plan` | object or null | null until the columns are mapped |
-| `plan.changes` | list of object |  |
-| `plan.changes[].order` | object |  |
-| `plan.changes[].order.id` | UUID |  |
-| `plan.changes[].order.orderNumber` | string or null |  |
-| `plan.changes[].order.accountNumber` | string or null |  |
-| `plan.changes[].order.customerName` | string |  |
-| `plan.changes[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.changes[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.changes[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.changes[].to` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.changes[].netCents` | integer | The sum of the lines for the order |
-| `plan.changes[].expectedCents` | integer or null | Dealer commission the CRM expected; null when it has none |
-| `plan.changes[].variance` | boolean | Paid and expected differ by more than the tolerance |
-| `plan.reviews` | list of object |  |
-| `plan.reviews[].order` | object |  |
-| `plan.reviews[].order.id` | UUID |  |
-| `plan.reviews[].order.orderNumber` | string or null |  |
-| `plan.reviews[].order.accountNumber` | string or null |  |
-| `plan.reviews[].order.customerName` | string |  |
-| `plan.reviews[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.reviews[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.reviews[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.reviews[].reason` | choice | One of: `not_installed`, `never_paid`, `cancelled_by_provider`, `zero_no_reason`, `not_allowed` |
-| `plan.reviews[].netCents` | integer |  |
+| `plan` | object or null | How many orders each part of the plan holds; null until the columns are mapped |
+| `plan.paid` | integer | Orders the statement marks paid |
+| `plan.clawedBack` | integer | Orders the statement marks clawed back |
+| `plan.variances` | integer | Payments that differ from the expected amount |
+| `plan.reviews` | integer | Orders a person decides on; not changed |
 | `plan.unchanged` | integer | Matched orders already where the statement puts them |
-| `plan.missing` | list of object | Orders installed in the month that no row matched |
-| `plan.missing[].order` | object |  |
-| `plan.missing[].order.id` | UUID |  |
-| `plan.missing[].order.orderNumber` | string or null |  |
-| `plan.missing[].order.accountNumber` | string or null |  |
-| `plan.missing[].order.customerName` | string |  |
-| `plan.missing[].order.installDate` | date or null | Business date, YYYY-MM-DD |
-| `plan.missing[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
-| `plan.missing[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
-| `plan.missing[].willMarkMissing` | boolean |  |
+| `plan.missing` | integer | Orders installed in the month that no row matched |
+| `plan.markMissing` | integer | Of those, orders whose commission becomes missing |
 | `plan.zeroLines` | integer | Rows with an amount of $0 |
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `statement_applied` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `statement_applied` (409), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -647,6 +528,7 @@ Response shape, with example values:
   },
   "createdAt": "2027-01-04T17:30:00.000Z",
   "appliedAt": "2027-01-04T17:30:00.000Z",
+  "purgedAt": "2027-01-04T17:30:00.000Z",
   "headerRow": 1,
   "header": [
     "text"
@@ -675,53 +557,13 @@ Response shape, with example values:
     "memo": 1
   },
   "plan": {
-    "changes": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "to": "not_due",
-        "netCents": 1,
-        "expectedCents": 1,
-        "variance": true
-      }
-    ],
-    "reviews": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "reason": "not_installed",
-        "netCents": 1
-      }
-    ],
+    "paid": 1,
+    "clawedBack": 1,
+    "variances": 1,
+    "reviews": 1,
     "unchanged": 1,
-    "missing": [
-      {
-        "order": {
-          "id": "01900000-0000-7000-8000-000000000001",
-          "orderNumber": "text",
-          "accountNumber": "text",
-          "customerName": "text",
-          "installDate": "2027-01-04",
-          "serviceStatus": "draft",
-          "commissionStatus": "not_due"
-        },
-        "willMarkMissing": true
-      }
-    ],
+    "missing": 1,
+    "markMissing": 1,
     "zeroLines": 1
   }
 }
@@ -812,6 +654,224 @@ Response shape, with example values:
 }
 ```
 
+## The orders applying the statement changes, a page at a time
+
+`GET /api/v1/reconciliation/imports/:id/plan/changes`
+
+**Access:** Permission `commission.reconcile`. Starting roles: Super Admin, Admin.
+
+- Worked out again on every request until the statement is applied, then read from what applying did. Ordered by order id, so a page stays where it is.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
+| `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].order` | object |  |
+| `items[].order.id` | UUID |  |
+| `items[].order.orderNumber` | string or null |  |
+| `items[].order.accountNumber` | string or null |  |
+| `items[].order.customerName` | string |  |
+| `items[].order.installDate` | date or null | Business date, YYYY-MM-DD |
+| `items[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `items[].to` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `items[].netCents` | integer | The sum of the lines for the order |
+| `items[].expectedCents` | integer or null | Dealer commission the CRM expected; null when it has none |
+| `items[].variance` | boolean | Paid and expected differ by more than the tolerance |
+| `nextCursor` | string or null | null on the last page |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `not_found` (404), `statement_not_mapped` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reconciliation/imports/01900000-0000-7000-8000-000000000001/plan/changes" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "order": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "orderNumber": "text",
+        "accountNumber": "text",
+        "customerName": "text",
+        "installDate": "2027-01-04",
+        "serviceStatus": "draft",
+        "commissionStatus": "not_due"
+      },
+      "to": "not_due",
+      "netCents": 1,
+      "expectedCents": 1,
+      "variance": true
+    }
+  ],
+  "nextCursor": "text"
+}
+```
+
+## The orders a person decides on, a page at a time
+
+`GET /api/v1/reconciliation/imports/:id/plan/reviews`
+
+**Access:** Permission `commission.reconcile`. Starting roles: Super Admin, Admin.
+
+- Not changed by applying. Ordered by order id.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
+| `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].order` | object |  |
+| `items[].order.id` | UUID |  |
+| `items[].order.orderNumber` | string or null |  |
+| `items[].order.accountNumber` | string or null |  |
+| `items[].order.customerName` | string |  |
+| `items[].order.installDate` | date or null | Business date, YYYY-MM-DD |
+| `items[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `items[].reason` | choice | One of: `not_installed`, `never_paid`, `cancelled_by_provider`, `zero_no_reason`, `not_allowed` |
+| `items[].netCents` | integer |  |
+| `nextCursor` | string or null | null on the last page |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `not_found` (404), `statement_not_mapped` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reconciliation/imports/01900000-0000-7000-8000-000000000001/plan/reviews" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "order": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "orderNumber": "text",
+        "accountNumber": "text",
+        "customerName": "text",
+        "installDate": "2027-01-04",
+        "serviceStatus": "draft",
+        "commissionStatus": "not_due"
+      },
+      "reason": "not_installed",
+      "netCents": 1
+    }
+  ],
+  "nextCursor": "text"
+}
+```
+
+## The orders installed in the month that no row matched, a page at a time
+
+`GET /api/v1/reconciliation/imports/:id/plan/missing`
+
+**Access:** Permission `commission.reconcile`. Starting roles: Super Admin, Admin.
+
+- Ordered by order id. willMarkMissing says whether applying marks the commission missing.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
+| `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].order` | object |  |
+| `items[].order.id` | UUID |  |
+| `items[].order.orderNumber` | string or null |  |
+| `items[].order.accountNumber` | string or null |  |
+| `items[].order.customerName` | string |  |
+| `items[].order.installDate` | date or null | Business date, YYYY-MM-DD |
+| `items[].order.serviceStatus` | choice | One of: `draft`, `booked`, `scheduled`, `installed`, `cancelled`, `disconnected` |
+| `items[].order.commissionStatus` | choice | One of: `not_due`, `expected`, `paid`, `missing`, `disputed`, `clawed_back`, `void` |
+| `items[].willMarkMissing` | boolean |  |
+| `nextCursor` | string or null | null on the last page |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `not_found` (404), `statement_not_mapped` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reconciliation/imports/01900000-0000-7000-8000-000000000001/plan/missing" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "order": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "orderNumber": "text",
+        "accountNumber": "text",
+        "customerName": "text",
+        "installDate": "2027-01-04",
+        "serviceStatus": "draft",
+        "commissionStatus": "not_due"
+      },
+      "willMarkMissing": true
+    }
+  ],
+  "nextCursor": "text"
+}
+```
+
 ## Match a row to an order by hand, or clear its match
 
 `PATCH /api/v1/reconciliation/imports/:id/rows/:rowId`
@@ -857,7 +917,7 @@ Response shape, with example values:
 
 ### Errors
 
-`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `statement_applied` (409), `statement_not_mapped` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `invalid_reference` (422), `statement_applied` (409), `statement_not_mapped` (409), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -928,13 +988,14 @@ Response shape, with example values:
 | `counts.green` | integer |  |
 | `counts.amber` | integer |  |
 | `counts.red` | integer |  |
-| `counts.ignored` | integer | Rows without an amount, such as titles and blank lines |
+| `counts.ignored` | integer | Rows not read as a payment: no amount, or a totals line such as "Total" |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `appliedAt` | timestamp or null | UTC time, ISO 8601 |
+| `purgedAt` | timestamp or null | When retention blanked the rows' cells and removed the file; amounts stay |
 
 ### Errors
 
-`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `statement_not_mapped` (409), `rate_limited` (429), `internal_error` (500)
+`validation_failed` (400), `idempotency_key_required` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `statement_not_mapped` (409), `already_purged` (409), `rate_limited` (429), `internal_error` (500)
 
 ### Example
 
@@ -964,7 +1025,8 @@ Response shape, with example values:
     "ignored": 1
   },
   "createdAt": "2027-01-04T17:30:00.000Z",
-  "appliedAt": "2027-01-04T17:30:00.000Z"
+  "appliedAt": "2027-01-04T17:30:00.000Z",
+  "purgedAt": "2027-01-04T17:30:00.000Z"
 }
 ```
 

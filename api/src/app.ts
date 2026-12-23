@@ -13,8 +13,13 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { collectDefaultMetrics, Histogram, Registry } from 'prom-client';
 import { AgentPayController } from './agent-pay/agent-pay.controller.js';
 import { AgentPayService } from './agent-pay/agent-pay.service.js';
-import { AgreementsController } from './agreements/agreements.controller.js';
+import {
+  AgreementsController,
+  OrderAgreementsController,
+} from './agreements/agreements.controller.js';
 import { AgreementsService } from './agreements/agreements.service.js';
+import { OrderAgreementsService } from './agreements/order-agreements.service.js';
+import { ManualLinesController, ManualLinesService } from './commission/manual-lines.service.js';
 import { CommissionController } from './commission/commission.controller.js';
 import { CommissionService } from './commission/commission.service.js';
 import { CommissionEngine } from './commission/engine.js';
@@ -113,6 +118,8 @@ export function appModule(
       ApiTokensController,
       RetentionController,
       AgreementsController,
+      OrderAgreementsController,
+      ManualLinesController,
       FilesController,
       ReportsController,
       AgentPayController,
@@ -146,6 +153,8 @@ export function appModule(
       BulkOrders,
       OrderDeletion,
       AgreementsService,
+      OrderAgreementsService,
+      ManualLinesService,
       SavedViews,
       AgentPayService,
       CommissionEngine,

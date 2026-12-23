@@ -238,6 +238,117 @@ These answers are provisional. Each is stored as versioned policy and can be cha
 | Personal data leaks through the repo, logs or raw rows | Git-ignore exports, use synthetic fixtures, mask by role, restrict and expire raw rows |
 | No statement sample arrives | Ship manual payout entry first; add matching later |
 
+## 8. Deferred: infrastructure drivers (M10b)
+
+Decided on 2026-12-23: not built now. Phase 1 runs on one server with local files and the database for jobs and search (ADR 0003), and none of the triggers below has happened yet. This section keeps the design so the work can start when one does.
+
+**Rule for every driver:** data and services stay local by default. A remote driver is used only when its settings are in `.env`; with nothing set, the CRM runs exactly as it does today. Switching needs no code change. Each driver ships as its own release, with its variables in `.env.example`, steps in `docs/DEPLOYMENT.md` and an ADR that supersedes the matching row of ADR 0003.
+
+| Driver | Add it when | Today | Settings that switch it on | New package |
+| --- | --- | --- | --- | --- |
+| S3-compatible file storage (AWS S3, MinIO, Backblaze, and so on) | Files must live off this server, or more than one server needs them | Local disk in `FILE_STORAGE_DIR`, copied by `pnpm db:backup` | `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `@aws-sdk/client-s3` |
+| Redis + BullMQ jobs, shared rate limits | A second API or worker process runs, or jobs need sub-second starts | The worker polls the database every 2 seconds (`api/src/worker.ts`, `JobsService`); rate limits live in the one API process | `REDIS_URL` | `bullmq`, `ioredis` |
+| Meilisearch | Order or customer search is slow, or must forgive spelling mistakes | Indexed `search_text` queries in the database | `MEILI_URL`, `MEILI_KEY` | `meilisearch` |
+
+### What each one needs
+
+1. **S3 storage.** Lowest effort: `api/src/files/storage.ts` already has the `FileStorage` interface (`put`, `read`, `remove`), so this is a second implementation chosen from the settings. Keys and SHA-256 stay as they are in `stored_files`. Needs:
+   - a one-off batched job that copies existing files from disk to the bucket and checks each SHA-256 before the disk copy is removed;
+   - bucket versioning and off-site replication, as CLAUDE.md asks for object storage;
+   - `pnpm db:backup` to stop copying files once they are in the bucket.
+2. **Redis + BullMQ.** Jobs run from the database today, so there is no queue interface yet; one has to be cut out of `JobsService` first. The database stays the source of truth:
+   - the outbox relay hands rows to BullMQ queues (imports, emails, nightly rules, agreement reading), with 5 attempts and a dead-letter queue shown in the admin;
+   - every job can be rebuilt from the database;
+   - `@nestjs/throttler` moves to a Redis store, so rate limits hold across API processes;
+   - Redis runs with AOF on.
+3. **Meilisearch.** Search is a `search_text contains` filter written into several readers (orders, customers, leads, applicants, public services), so a search interface has to be extracted first. Index names and numbers only: customer name, account number, order number, postal code and city. Phone and email stay out of the index, so it never holds contact details. Masking for Data Entry and agents still applies to results. A retention purge or a customer purge removes the record from the index, through the outbox.
+
+### Testing
+
+Like PostgreSQL and MySQL, each driver is tested against a real temporary server started by the tests, installed natively with no Docker. Redis is installed on the development machine. MinIO and Meilisearch are not yet; install them before building those drivers.
+
+## 9. What is left (as of 0.28.0, 2026-12-23)
+
+Everything in the client spec (`docs/NEW_PLAN.MD`) up to M10a is built. This is the list of what remains, by what it waits for. Update it when an item is done or decided.
+
+### Can be built now
+
+Gaps found on 2026-12-23 by checking `docs/NEW_PLAN.MD` section by section against the code. They are grouped into M11 releases; mark each one done here when it ships.
+
+**M11a: order board and agreements (§5, §6)**
+
+- Done in 0.29.0: board search by phone (any format) and email for users who may see contact details; sort by install date; the agreement's raw text and a field-by-field comparison with the order (Super Admin, audited); reading a confirmed agreement again, kept beside the order without changing it.
+- Not built: clicking a field on the review screen to show where it was found in the PDF (§6.5 says "where feasible"). The text layer has no positions the parser keeps, and scans have none at all.
+- Done in 0.29.0 too (approved by the owner on 2026-12-23): a mobile line holds its plan name, and mobile commission is an amount typed per line (G10), commission mode `manual` (ADR 0008 addendum).
+
+**M11b: dashboards per role (§10.1)**
+
+- One dashboard serves everyone. Missing for the Super Admin: installs today and tomorrow, the current tier with progress to the next, the provisional commission summary (dealer, agent payouts, kept), top agents by installs and payout, leads waiting (New, overdue follow-up), the "rate not set" count and past-due Scheduled orders.
+- Missing for employees: today's and tomorrow's installs, orders needing follow-up, new and assigned leads, and commission widgets only with `can_view_commission`.
+- Agents have the `/m` app; their desktop dashboard should show the same own figures (sales, installs, earnings pending and paid, payout history, upcoming installs, cancellations and clawbacks).
+
+**M11c: reports (§10.2)**
+
+- Monthly summary by order type, with a conversion rate (sales to installs).
+- Cancellation and clawback rates by agent, source and product.
+- Lead funnel: leads, contacted, converted, by source and service.
+- Every report exportable to CSV and XLSX; today only orders, ad performance and agent commission export.
+- Deactivated agents shown as "(inactive)" in reports (§3.5 rule 5); today only rate cards mark them.
+
+**M11d: sign-in and audit (§3.5, §13.1)**
+
+- Self-service password reset (`/auth/password/forgot` and `/reset`) with a token that expires after 60 minutes; today only an admin can reset access.
+- (Already built, found while checking: an account locks after 10 failed sign-ins.)
+- The session idle timeout is fixed at 1 hour; the spec wants it configurable.
+- The audit log stores the IP but not the user agent (§3.5 rule 4).
+
+**M11e: operations and handover (§13.3, §13.4)**
+
+- Backup retention of 30 daily and 12 monthly copies (today: 30 days), plus the off-site copy below.
+- Runbooks for re-running an extraction and closing a month, and an architecture document for the handover package; only `restore-log.md` exists.
+- Log rotation for the systemd services, and error tracking with personal data scrubbed (Sentry or similar, off until its DSN is in `.env`).
+- Dependency scanning (`pnpm audit`) as part of CI.
+
+**Deliberate differences from the spec**
+
+- Agreement PDFs download through a permission-checked, audited streaming endpoint instead of a ≤ 5-minute signed URL (§13.1). No URL to the file ever exists, which meets the spec's intent; a signed URL comes with the S3 driver (§8).
+- The parser regression suite (§6.3 rule 6) runs on synthetic agreements; real samples stay in `resources/` and are never committed.
+- Lighthouse ≥ 90 and TTFB < 400 ms for the website (§4.5, §13.2) are measured on the production host, not in development.
+
+**Other**
+
+- **Google Calendar install sync (M10c).** Each scheduled install becomes a calendar event that moves when the install date changes. Off until the Google keys are in `.env`; which customer details go to Google is decided before it is switched on.
+
+### Waits for the dealer's accounts
+
+- **Meta Lead Ads webhook.** Leads from Facebook and Instagram lead forms arrive in the Leads inbox by themselves. Needs the dealer's Meta app and its keys in `.env`.
+
+### Deferred until needed
+
+- **S3 file storage, Redis + BullMQ jobs, Meilisearch search.** Not needed on one server at today's volume. Design, triggers and settings are in §8.
+
+### Waits for the business owner
+
+The questions are in §6 ("Open"); each blocks or limits something already built:
+
+| Question | What it holds back |
+| --- | --- |
+| Meaning of `PAY2` (question 1) | A `PAY2` order is never counted as paid; the legacy mapping stays behind config `legacy_payout_map` |
+| Meaning of `RENEW` for commission (question 3) | Whether a renewal earns a different rate or none |
+| Meaning of `Ref` (question 8) | Nothing is built on it |
+| Commission due per product, and a deadline for disputing a missing payment (question 5) | Rate cards hold the amounts the business enters; no dispute deadline is enforced |
+| Where the orders sold since November 1 are (question 6) | Those months are not imported |
+| How long customer data must be kept (question 7) | The retention purge is built but switched off (Business rules, `retention.enabled`) |
+| A real commission statement from Inspire (question 4) | Statement reconciliation (0.27.0) is built and tested on synthetic files only; its column mapping and memo keywords must be checked against the real layout |
+| How a partial payment is represented (CLAUDE.md, "Unconfirmed business rules") | A payment below the expected commission is only flagged, never recorded as partly paid |
+
+### Before go-live
+
+- **Restore test.** A monthly automated restore into a scratch database, with row counts and checksums, logged in `docs/runbooks/restore-log.md` (CLAUDE.md, "Backup and reliability"). A backup never restored counts as broken.
+- **Off-site backups.** Continuous WAL archiving (or MySQL binary logs) and nightly base backups to off-site storage, encrypted, with the targets RPO ≤ 15 min and RTO ≤ 1 h.
+- **CI.** No CI runs yet; `pnpm lint`, `pnpm typecheck` and `pnpm test` on both databases should run on every push.
+- **Docker** comes later, when the owner adopts it; every setting is already an environment variable.
+
 ## Method and limits
 
 Both months were read with a CSV parser and compared with their `_all.csv` copies. Ages are measured to 2026-12-15 and assume the export's payout status is still current. The meanings of `PAY2`, `K` numbers and 10-digit values are inferred from patterns, not confirmed. PDFs were tested for extractable text and filename matches only; their contents were not reviewed.

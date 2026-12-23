@@ -2,6 +2,61 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.29.0] - 2026-12-23
+
+### Added
+
+- Mobile commission typed per order line (spec §17 G10, approved by the owner on 2026-12-23; ADR 0008 addendum). A product can now find its commission "Typed on each order line" (mode `manual`). On an order with such a product, the Super Admin sees "Commission typed per line" and types the agent's and the dealer's amount. Until typed, the line earns $0 and counts as rate not set. A new amount replaces the line's commission (voided in an open month, taken back in the current month when its month is closed). Two new Business rules (Commission lines) say how the amounts are read: "for the whole line" (default) or "per unit", and whether the month's multiplier applies to the agent's typed amount (default: it applies). A product switched to typed amounts keeps the card prices already written on its orders until an amount is typed, except where a line is written again from another card (a dealer tier change) or by "Recalculate month": such a line waits at $0, rate not set, until an amount is typed. A typed amount does not change with the dealer tier. Changing the rule "for the whole line" or "per unit" replaces typed lines in open months, as any other change does. A product switched back to card prices reads its card again. Every change is audited. No product may copy its rate from a manual product. A customer purge also blanks the plan names of the customer's order lines.
+- Order lines hold a plan name (`detail`), entered on the new-order form for products of the new category "Mobile" and shown with the products on the order. An order whose products are all mobile gets the order type "Mobile".
+- `pnpm db:seed` adds a product "Mobile" (category mobile, mode manual) to databases that lack it; it changes nothing else.
+- Orders: "What the agreement says" on an order with a signed agreement (spec §6.3 rules 4 and 7). When asked, it shows the text read from each agreement (from the text layer or by text recognition) and the parser version. It also lists every field where the reading differs from the order: customer name, account number, order number, phone, email, service address and sale date. A field the reading did not find is never listed. "Read again" has the worker read the stored PDF again with the current parser. The new reading is added beside the earlier ones, and neither the order nor the confirmed agreement changes from it. A PDF removed under the retention rules cannot be read again, and a reading in progress when such a purge runs is blanked with the rest. Viewing the text and asking for a reading are audited.
+- `api`:
+  - `GET /orders/:id/agreements` and `POST /orders/:id/agreements/:itemId/reread`, with the new permission `agreements.inspect`, granted to the Super Admin only.
+  - `GET /commission/orders/:id/lines` and `PUT /commission/orders/:id/lines/:lineId`, with permission `commission.rates`.
+  - `lines` in order details, and `detail` on the order lines of `POST /orders`.
+  - Errors `agreement_file_removed` and `not_manual_line`.
+- Your account: "Turn off two-factor" for users whose roles do not require it (spec §13.1). It asks for the password and a current app code or an unused recovery code. Turning it off removes the secret and the recovery codes, signs out the user's other sessions and is audited (`auth.two_factor_disabled`). A wrong password or code counts towards the account lockout. Users whose role requires two-factor (Super Admin, Admin and Finance by default) see that it stays on. New endpoint `POST /auth/two-factor/disable`, error `two_factor_mandatory`, and `twoFactorRequired` in the session.
+- Orders: sort by install date ("Installs soonest first", "Installs latest first"). Orders without an install date come last either way, on both databases.
+
+### Changed
+
+- Order search also finds the customer's phone number in any format (at least 4 digits) and the email address (text with "@") (spec §5.4), for users who may see contact details. Each order found that way is audited ("orders.contact_searched", without the search text). For users with masked contacts and for API tokens, search covers name, account number and order number only, as before, so a search can never reveal a hidden phone number or email. Exports and counts use the same search. The contact columns have no index for this kind of search, as the name search has none; at today's volume that is fast enough.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Both migrations are additive:
+   - `20261223190000_agreement_reread` adds `agreement_items.reread_requested_at` and `reread_error`, an index on `orders (install_date, id)`, and the Super Admin's new permission.
+   - `20261223200000_manual_commission` adds the value `manual` to the commission mode, `order_lines.detail`, `agent_amount_cents` and `dealer_amount_cents` (with a CHECK that amounts are between $0 and $1,000,000), and `commission_lines.manual`.
+3. Optionally run `pnpm db:seed` to add the "Mobile" product. It is created with typed amounts, which blocks a plain rollback (step 5).
+4. Rebuild and restart the API, the worker and the admin app. No new settings or dependencies.
+5. Rollback:
+   - Before any product is set to "Typed on each order line" (the seeded "Mobile" product is), deploy 0.28.0 again; it ignores the new columns.
+   - **Once any Business rules version is saved with 0.29.0, 0.28.0 cannot start using it**: the version holds `commission.manualAmounts`, which 0.28.0 refuses when it loads the policy in force. Restore the backup from step 1, or save no Business rules version while on 0.29.0.
+   - Once a product uses it, 0.28.0 cannot read that product's mode. Set the product back to another mode first, or restore the backup from step 1.
+   - A reading asked for and not yet done is left undone.
+
+## [0.28.0] - 2026-12-23
+
+### Added
+
+- Commission statements: the upload form asks which provider the statement pays for ("Pays for"), from the providers orders are booked with; Rogers stays the default. The list shows it in a "For" column. New endpoint `GET /reconciliation/providers`.
+- Commission statements have their own retention period (ADR 0013, ADR 0015): Business rules > Personal data retention > "Commission statements: months after upload", 24 by default and at least 12. On the Data retention page, "Commission statements" lists those due. A purge removes the file and blanks the text of every row; amounts, matches and what applying did stay. A purged statement says so on its page, shows no plan (its memos are gone) and can no longer be mapped, matched or applied. Purging is still off until switched on.
+
+### Changed
+
+- Commission statements: a totals line ("Total", "Sub-total", "Grand total", "Total for October") that names no account, order number or phone is not read as a payment. It counts as "Not counted" (before: "No amount") instead of as a row without an order.
+- Commission statements: in the order number column, an order number Excel saved as a number (10 to 12 digits, leading zeros lost) is read as the 13-digit order number. A wireline account saved as a number is still read as the account.
+- Commission statements: the plan's lists (changes, to review, missing) are read from the server a page at a time. **Breaking API change** (read-only API token clients included): `GET /reconciliation/imports/:id` now returns `plan` as counts only (`paid`, `clawedBack`, `variances`, `reviews`, `unchanged`, `missing`, `markMissing`, `zeroLines`); the orders are listed by the new endpoints `GET /reconciliation/imports/:id/plan/changes`, `/plan/reviews` and `/plan/missing`. Summaries gain `purgedAt`.
+- Uploaded-file retention no longer takes a statement's file; it goes with the statement on the statement's own period. A deleted statement is purged on the same period.
+
+### Upgrade
+
+1. Back up the database (`pnpm db:backup <folder>`).
+2. Run `pnpm db:deploy`. Migration `20261223170000_statement_retention` only adds the nullable column `reconciliation_imports.purged_at`.
+3. Rebuild and restart the API, the worker and the admin app. No new settings or dependencies.
+4. Rollback: deploy 0.27.1 again; it ignores the new column. Statements purged meanwhile stay purged (their files are gone), but 0.27.1 would still let a person open their mapping. **Once any Business rules version is saved with 0.28.0, 0.27.1 cannot start using it**: that version holds `retention.statementMonths`, which 0.27.1 refuses when it loads the policy in force, so every request that reads the rules fails. Before starting 0.27.1, either restore the backup from step 1, or save (while still on 0.28.0) no Business rules version at all. Any program reading `plan` from `GET /reconciliation/imports/:id` must read the order lists from the new endpoints from 0.28.0 on.
+
 ## [0.27.1] - 2026-12-23
 
 ### Fixed

@@ -717,7 +717,7 @@ Response shape, with example values:
 | --- | --- | --- | --- |
 | `code` | string | yes | Letters, digits and underscores; cannot be changed later |
 | `name` | string | yes | at most 191 characters |
-| `category` | choice | yes | One of: `internet`, `tv`, `security`, `phone`, `5g`, `business` |
+| `category` | choice | yes | One of: `internet`, `tv`, `security`, `phone`, `5g`, `business`, `mobile` |
 | `speedMbps` | integer or null | no |  |
 
 ### Response 201

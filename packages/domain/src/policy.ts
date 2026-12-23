@@ -106,12 +106,26 @@ export const businessPolicySchema = z.strictObject({
           'Each install count is listed once per source',
         )
         .default([]),
+      /**
+       * Amounts typed on an order line, for products without a fixed value such as mobile plans
+       * (spec §17 G10). Provisional until the owner confirms: G10 says "amount entered per order
+       * line", and §7.4 applies multipliers to every agent payout line.
+       */
+      manualAmounts: z
+        .strictObject({
+          /** line: the amount is for the whole line. unit: it is multiplied by the quantity. */
+          per: z.enum(['line', 'unit']),
+          /** Whether the month's multiplier applies to the agent's typed amount. */
+          agentMultiplier: z.boolean(),
+        })
+        .default({ per: 'line', agentMultiplier: true }),
     })
     .default({
       startsOn: null,
       tierCountUnit: 'orders',
       tierMinimums: [0, 200, 250],
       multiplierSuggestions: [],
+      manualAmounts: { per: 'line', agentMultiplier: true },
     }),
   /** Website and inbox leads (spec §9). */
   leads: z
@@ -142,6 +156,8 @@ export const businessPolicySchema = z.strictObject({
       applicantMonths: z.int().min(1).max(240),
       agreementMonths: z.int().min(1).max(240),
       importMonths: z.int().min(12).max(240),
+      // Versions saved before 0.28.0 have no statement period.
+      statementMonths: z.int().min(12).max(240).default(RETENTION_DEFAULTS.statementMonths),
       lookupLogDays: z.int().min(LOOKUP_LOG_MIN_DAYS).max(365),
     })
     .default(RETENTION_DEFAULTS),
@@ -211,6 +227,7 @@ export const INITIAL_POLICY: BusinessPolicy = {
     tierCountUnit: 'orders',
     tierMinimums: [0, 200, 250],
     multiplierSuggestions: [],
+    manualAmounts: { per: 'line', agentMultiplier: true },
   },
   leads: { duplicateWindowDays: 30 },
   statusLookup: STATUS_LOOKUP_DEFAULTS,

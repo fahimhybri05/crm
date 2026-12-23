@@ -105,6 +105,14 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
 | `files[].id` | UUID |  |
 | `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `lines` | list of object | One per product on the order |
+| `lines[].id` | UUID |  |
+| `lines[].product` | object |  |
+| `lines[].product.id` | UUID |  |
+| `lines[].product.code` | string |  |
+| `lines[].product.name` | string |  |
+| `lines[].quantity` | integer |  |
+| `lines[].detail` | string or null | The plan the line is for, such as a mobile plan |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -210,6 +218,18 @@ Response shape, with example values:
     {
       "id": "01900000-0000-7000-8000-000000000001",
       "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
+  "lines": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text"
     }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",

@@ -4,6 +4,7 @@ import { SERVICE_STATUSES, statusFlags } from '@crm/domain';
 import { Inject, Injectable } from '@nestjs/common';
 import { can, type Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
+import { auditMany } from '../common/audit.js';
 import { businessToday, toDate } from '../common/format.js';
 import { decodeCursor, toPage } from '../common/paging.js';
 import { scopedOrders } from '../common/scope.js';
@@ -25,10 +26,10 @@ export type OrderFilters = Omit<ListQuery, 'cursor' | 'limit' | 'sort'>;
 type Timeline = ResponseOf<typeof api.orders.timeline>;
 
 export const orderWhere = (filters: OrderFilters, actor: Actor): Prisma.OrderWhereInput => ({
-  AND: [scopedOrders(actor), filterWhere(filters)],
+  AND: [scopedOrders(actor), filterWhere(filters, actor)],
 });
 
-function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
+function filterWhere(filters: OrderFilters, actor: Actor): Prisma.OrderWhereInput {
   const { saleFrom, saleTo, installFrom, installTo } = filters;
   return {
     deletedAt: null,
@@ -43,7 +44,7 @@ function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
     ...((installFrom ?? installTo) && {
       installDate: { gte: installFrom && toDate(installFrom), lte: installTo && toDate(installTo) },
     }),
-    ...(filters.search && { searchText: { contains: filters.search.toLowerCase() } }),
+    ...(filters.search && searchWhere(filters.search, contactSearch(filters.search, actor))),
     ...(filters.productId && {
       lines: { some: { productId: filters.productId, deletedAt: null } },
     }),
@@ -52,6 +53,51 @@ function filterWhere(filters: OrderFilters): Prisma.OrderWhereInput {
       exceptions: filters.hasExceptions ? { some: OPEN_EXCEPTION } : { none: OPEN_EXCEPTION },
     }),
   };
+}
+
+/** Phone digits are searched only when the text is a phone number in any format. */
+const PHONE_TEXT = /^[\d\s().+-]+$/;
+const MIN_PHONE_DIGITS = 4;
+
+export type ContactSearch = 'phone' | 'email' | null;
+
+/**
+ * What a search text looks for among contact details: a phone number in any format (at least 4
+ * digits), an email (it holds "@"), or neither. Only users who may see contact details search
+ * them: for anyone else a match would reveal a hidden contact without the audit an unmask
+ * writes, and a token could test numbers one by one.
+ */
+export function contactSearch(search: string, actor: Actor): ContactSearch {
+  if (!can(actor, 'customers.unmask') || actor.apiTokenId) return null;
+  if (search.includes('@')) return 'email';
+  if (PHONE_TEXT.test(search) && search.replace(/\D/g, '').length >= MIN_PHONE_DIGITS)
+    return 'phone';
+  return null;
+}
+
+/** Whether a customer's own phone or email is what a contact search found. */
+function matchesContact(
+  customer: { phone: string | null; email: string | null },
+  search: string,
+  contact: Exclude<ContactSearch, null>,
+): boolean {
+  return contact === 'email'
+    ? Boolean(customer.email?.includes(search.toLowerCase()))
+    : Boolean(customer.phone?.includes(search.replace(/\D/g, '')));
+}
+
+/** Name, account or order number, and the customer's phone or email when `contact` says so. */
+export function searchWhere(search: string, contact: ContactSearch): Prisma.OrderWhereInput {
+  const text = search.toLowerCase();
+  const byContact: Prisma.CustomerWhereInput | null =
+    contact === 'email'
+      ? { email: { contains: text } }
+      : contact === 'phone'
+        ? { phone: { contains: search.replace(/\D/g, '') } }
+        : null;
+  return byContact
+    ? { OR: [{ searchText: { contains: text } }, { customer: byContact }] }
+    : { searchText: { contains: text } };
 }
 
 /** Stages whose orders still wait for an install (statusFlags isOpen). */
@@ -127,23 +173,47 @@ export class OrderReader {
 
   async list(query: ListQuery, actor: Actor): Promise<ResponseOf<typeof api.orders.list>> {
     const { cursor, limit, sort, ...filters } = query;
-    const field = sort.endsWith('saleDate') ? 'saleDate' : 'createdAt';
+    const field = sortField(sort);
     const direction = sort.startsWith('-') ? 'desc' : 'asc';
     const [statuses, rows] = await Promise.all([
       loadStatusBook(this.prisma),
       this.prisma.order.findMany({
         where: { AND: [orderWhere(filters, actor), cursor ? after(cursor, field, direction) : {}] },
-        orderBy: [{ [field]: direction }, { id: direction }],
+        orderBy: [
+          // Orders with no install date come last both ways, on PostgreSQL and MySQL alike.
+          field === 'installDate'
+            ? { installDate: { sort: direction, nulls: 'last' } }
+            : { [field]: direction },
+          { id: direction },
+        ],
         take: limit + 1,
         include: orderInclude,
       }),
     ]);
-    return toPage(
+    const page = toPage(
       rows,
       limit,
       (row) => summarizeOrder(row, statuses),
-      (row) => row[field].toISOString(),
+      (row) => row[field]?.toISOString() ?? '',
     );
+    const search = filters.search;
+    const contact = search ? contactSearch(search, actor) : null;
+    const found =
+      search && contact
+        ? rows.slice(0, limit).filter((row) => matchesContact(row.customer, search, contact))
+        : [];
+    if (contact && found.length > 0) {
+      // Finding an order by its phone or email tells who holds them, like an unmask. The search
+      // text is personal data, so the entry names only the kind of search.
+      await auditMany(
+        this.prisma,
+        actor,
+        'orders.contact_searched',
+        'order',
+        found.map((row) => ({ entityId: row.id, diff: { by: contact } })),
+      );
+    }
+    return page;
   }
 
   /** Pass scopedOrders(actor) for a user's read, or {} after a change the user was allowed. */
@@ -252,15 +322,32 @@ export class OrderReader {
   }
 }
 
+type SortField = 'saleDate' | 'installDate' | 'createdAt';
+
+const sortField = (sort: ListQuery['sort']): SortField =>
+  sort.endsWith('saleDate')
+    ? 'saleDate'
+    : sort.endsWith('installDate')
+      ? 'installDate'
+      : 'createdAt';
+
+/** An empty cursor value is a row without an install date: only such rows follow it. */
 function after(
   cursor: string,
-  field: 'saleDate' | 'createdAt',
+  field: SortField,
   direction: 'asc' | 'desc',
 ): Prisma.OrderWhereInput {
   const [value, id] = decodeCursor(cursor);
+  const beyond = direction === 'desc' ? 'lt' : 'gt';
+  if (value === '' && field === 'installDate') return { installDate: null, id: { [beyond]: id } };
   const at = new Date(value);
   if (Number.isNaN(at.getTime()))
     throw new ApiError('validation_failed', 'The cursor is not valid.');
-  const beyond = direction === 'desc' ? 'lt' : 'gt';
-  return { OR: [{ [field]: { [beyond]: at } }, { [field]: at, id: { [beyond]: id } }] };
+  return {
+    OR: [
+      { [field]: { [beyond]: at } },
+      { [field]: at, id: { [beyond]: id } },
+      ...(field === 'installDate' ? [{ installDate: null }] : []),
+    ],
+  };
 }

@@ -23,6 +23,8 @@ interface ProductSeed {
   name: string;
   category: string;
   speedMbps?: number;
+  /** Mobile plans have no fixed value: their amounts are typed per order line (spec §17 G10). */
+  commissionMode?: 'manual';
   aliases: string[];
 }
 
@@ -86,6 +88,7 @@ const PRODUCTS: ProductSeed[] = [
     aliases: ['HOME SECURITY'],
   },
   { code: 'HOME_PHONE', name: 'Home Phone', category: 'phone', aliases: ['HOMEPHONE'] },
+  { code: 'MOBILE', name: 'Mobile', category: 'mobile', commissionMode: 'manual', aliases: [] },
   {
     code: 'STORM_READY',
     name: 'Storm-Ready',

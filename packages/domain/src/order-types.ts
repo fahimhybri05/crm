@@ -14,8 +14,7 @@ export const defaultInstallDate = (
 
 /**
  * A best guess for an order that has no type: a business customer is `business`, an order whose
- * products are all 5G is `5g`, anything else `residential`. Mobile cannot be told apart yet, because
- * there is no mobile product. Used for new orders without a type and for orders saved before types
+ * products are all 5G is `5g`, all mobile `mobile`, anything else `residential`. Used for new orders without a type and for orders saved before types
  * existed; people correct it on the order.
  */
 export function inferOrderType(order: {
@@ -25,6 +24,9 @@ export function inferOrderType(order: {
   if (order.customerType === 'business') return 'business';
   const { productCategories: categories } = order;
   if (categories.length > 0 && categories.every((category) => category === '5g')) return '5g';
+  if (categories.length > 0 && categories.every((category) => category === 'mobile')) {
+    return 'mobile';
+  }
   if (categories.length > 0 && categories.every((category) => category === 'business')) {
     return 'business';
   }

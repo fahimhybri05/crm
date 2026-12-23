@@ -32,6 +32,16 @@ export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 /** The detail page also lists attached files, by date only: file names can hold contact details. */
 export const orderDetailInclude = {
   ...orderInclude,
+  lines: {
+    where: { deletedAt: null },
+    orderBy: { id: 'asc' },
+    select: {
+      id: true,
+      quantity: true,
+      detail: true,
+      product: { select: { id: true, code: true, name: true } },
+    },
+  },
   files: {
     where: { deletedAt: null },
     orderBy: { id: 'asc' },
@@ -88,6 +98,12 @@ export const detailOrder = (order: OrderDetailRow, statuses: StatusBook): OrderD
   allowedStatuses: statuses.allowedFrom(order),
   allowedCommissionStatuses: [...COMMISSION_TRANSITIONS[order.commissionStatus]],
   files: order.files.map((file) => ({ id: file.id, uploadedAt: file.createdAt.toISOString() })),
+  lines: order.lines.map((line) => ({
+    id: line.id,
+    product: line.product,
+    quantity: line.quantity,
+    detail: line.detail,
+  })),
   createdAt: order.createdAt.toISOString(),
   updatedAt: order.updatedAt.toISOString(),
 });

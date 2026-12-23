@@ -4,6 +4,7 @@ import type { Actor } from '../common/actor.js';
 import { CurrentActor, Input, Route, type UploadedFile } from '../common/route.js';
 import type { ItemDetail, ItemSummary } from './agreement-view.js';
 import { AgreementsService } from './agreements.service.js';
+import { OrderAgreementsService } from './order-agreements.service.js';
 
 const { agreements } = api;
 type Req<K extends keyof typeof agreements> = RequestOf<(typeof agreements)[K]>;
@@ -71,5 +72,28 @@ export class AgreementsController {
     @CurrentActor() actor: Actor,
   ): Promise<ItemDetail> {
     return this.service.retry(params.id, version, actor);
+  }
+}
+
+const { orderAgreements } = api;
+
+@Controller()
+export class OrderAgreementsController {
+  constructor(@Inject(OrderAgreementsService) private readonly service: OrderAgreementsService) {}
+
+  @Route(orderAgreements.list)
+  list(
+    @Input() { params }: RequestOf<typeof orderAgreements.list>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orderAgreements.list>> {
+    return this.service.list(params.id, actor);
+  }
+
+  @Route(orderAgreements.reread)
+  reread(
+    @Input() { params }: RequestOf<typeof orderAgreements.reread>,
+    @CurrentActor() actor: Actor,
+  ): Promise<ResponseOf<typeof orderAgreements.reread>> {
+    return this.service.reread(params.id, params.itemId, actor);
   }
 }

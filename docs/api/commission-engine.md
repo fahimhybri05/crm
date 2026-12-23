@@ -21,7 +21,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `products[].version` | integer | Send this value in If-Match when changing the record |
 | `products[].name` | string |  |
 | `products[].active` | boolean |  |
-| `products[].mode` | choice | One of: `own_rate`, `same_as_product`, `flat` |
+| `products[].mode` | choice | One of: `own_rate`, `same_as_product`, `flat`, `manual` |
 | `products[].refProductId` | UUID or null |  |
 | `products[].flatAmountCents` | integer or null | Whole cents, CAD |
 | `agents` | list of object |  |
@@ -75,7 +75,7 @@ Response shape, with example values:
 
 **Access:** Permission `commission.rates`. Starting roles: Super Admin.
 
-- own_rate: the product's own rate on each card. same_as_product: the rate of "refProductId", which must use its own rate. flat: the card's rate for this product, else "flatAmountCents".
+- own_rate: the product's own rate on each card. same_as_product: the rate of "refProductId", which must use its own rate. flat: the card's rate for this product, else "flatAmountCents". manual: no rate; the agent and dealer amounts are typed on each order line (PUT /commission/orders/:id/lines/:lineId), for products without a fixed value such as mobile plans.
 - Written lines keep their amounts until their month is recalculated.
 
 ### Headers
@@ -92,7 +92,7 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `mode` | choice | yes | One of: `own_rate`, `same_as_product`, `flat` |
+| `mode` | choice | yes | One of: `own_rate`, `same_as_product`, `flat`, `manual` |
 | `refProductId` | UUID or null | no | Default: `null` |
 | `flatAmountCents` | integer or null | no | minimum 0, maximum 100000000. Default: `null` |
 
@@ -121,6 +121,141 @@ Response shape, with example values:
 {
   "id": "01900000-0000-7000-8000-000000000001",
   "version": 1
+}
+```
+
+## An order's lines whose commission amounts are typed by hand
+
+`GET /api/v1/commission/orders/:id/lines`
+
+**Access:** Permission `commission.rates`. Starting roles: Super Admin.
+
+- Only lines of products in mode "manual". An amount not typed yet earns $0 and is flagged as rate not set.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `orderVersion` | integer | Send it as If-Match to change an amount |
+| `items` | list of object |  |
+| `items[].lineId` | UUID |  |
+| `items[].product` | object |  |
+| `items[].product.id` | UUID |  |
+| `items[].product.name` | string |  |
+| `items[].quantity` | integer |  |
+| `items[].detail` | string or null | The plan the line is for |
+| `items[].agentAmountCents` | integer or null | Whole cents, CAD |
+| `items[].dealerAmountCents` | integer or null | Whole cents, CAD |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/commission/orders/01900000-0000-7000-8000-000000000001/lines" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "orderVersion": 1,
+  "items": [
+    {
+      "lineId": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text",
+      "agentAmountCents": 1,
+      "dealerAmountCents": 1
+    }
+  ]
+}
+```
+
+## Type the agent and dealer amounts of a manual order line
+
+`PUT /api/v1/commission/orders/:id/lines/:lineId`
+
+**Access:** Permission `commission.rates`. Starting roles: Super Admin.
+
+- Business rule commission.manualAmounts says whether an amount is for the whole line (default) or per unit, and whether the month’s multiplier applies to the agent amount (default: it does).
+- If-Match takes the order's version. The worker then replaces the line's commission: in an open month the old line is voided, in a closed one it is taken back in the current month.
+- null clears an amount: the line earns $0 again, flagged as rate not set.
+
+### Headers
+
+- `If-Match` (required): the `version` you last read, for example `"3"`.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `id` | UUID | yes |  |
+| `lineId` | UUID | yes |  |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `agentAmountCents` | integer or null | yes | minimum 0, maximum 100000000 |
+| `dealerAmountCents` | integer or null | yes | minimum 0, maximum 100000000 |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `orderVersion` | integer | Send this value in If-Match when changing the record |
+| `item` | object |  |
+| `item.lineId` | UUID |  |
+| `item.product` | object |  |
+| `item.product.id` | UUID |  |
+| `item.product.name` | string |  |
+| `item.quantity` | integer |  |
+| `item.detail` | string or null | The plan the line is for |
+| `item.agentAmountCents` | integer or null | Whole cents, CAD |
+| `item.dealerAmountCents` | integer or null | Whole cents, CAD |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `if_match_required` (428), `version_conflict` (409), `not_found` (404), `not_manual_line` (409), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X PUT "$API/commission/orders/01900000-0000-7000-8000-000000000001/lines/01900000-0000-7000-8000-000000000001" \
+  -b cookies.txt \
+  -H 'If-Match: "1"'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "orderVersion": 1,
+  "item": {
+    "lineId": "01900000-0000-7000-8000-000000000001",
+    "product": {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "name": "text"
+    },
+    "quantity": 1,
+    "detail": "text",
+    "agentAmountCents": 1,
+    "dealerAmountCents": 1
+  }
 }
 ```
 

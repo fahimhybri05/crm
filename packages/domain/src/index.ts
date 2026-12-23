@@ -22,5 +22,6 @@ export * from './reconciliation.js';
 export * from './statement.js';
 export * from './result.js';
 export * from './agreements.js';
+export * from './agreement-compare.js';
 export * from './api-tokens.js';
 export * from './retention.js';

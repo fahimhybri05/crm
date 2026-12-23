@@ -244,6 +244,82 @@ export const agreements = {
   }),
 };
 
+const comparedField = z.enum([
+  'customerName',
+  'accountNumber',
+  'orderNumber',
+  'phone',
+  'email',
+  'address',
+  'saleDate',
+]);
+
+export const agreementReading = z.object({
+  id,
+  method: z.enum(['text', 'ocr']),
+  template: z.enum(['rogers_cis', 'oasys_confirmation', 'unknown']),
+  parserVersion: z.int().describe('Readings by an older parser may differ from newer ones'),
+  readAt: timestamp,
+  purged: z.boolean().describe('Removed under the retention rules: the text and fields are blank'),
+  text: z.string().describe('What pdftotext or OCR read from the file'),
+  differences: z
+    .array(
+      z.object({
+        field: comparedField,
+        read: z.string(),
+        saved: z.string().nullable().describe('What the order holds now'),
+      }),
+    )
+    .describe(
+      'Fields this reading found that differ from the order. A field not read is never listed',
+    ),
+});
+
+export const orderAgreement = z.object({
+  itemId: id,
+  fileId: id,
+  fileName: z.string(),
+  uploadedAt: timestamp,
+  fileRemoved: z.boolean().describe('The PDF was removed under the retention rules'),
+  rereadRequestedAt: timestamp
+    .nullable()
+    .describe('A new reading was asked for and has not finished yet'),
+  rereadError: z.string().nullable().describe('Why the last reading asked for failed'),
+  readings: z.array(agreementReading).describe('Newest first, at most 10'),
+});
+
+export const orderAgreements = {
+  list: endpoint({
+    method: 'GET',
+    path: '/orders/:id/agreements',
+    tag: 'agreements',
+    summary: "Read the order's agreements: raw text and how each reading compares with the order",
+    notes: [
+      'The text and the compared values hold unmasked personal data (phone, email, address), so every read is audited.',
+      'The order is never changed from a reading; differences are for a person to check.',
+    ],
+    permission: 'agreements.inspect',
+    params: idParams,
+    response: z.object({ items: z.array(orderAgreement) }),
+    errors: ['not_found'],
+  }),
+  reread: endpoint({
+    method: 'POST',
+    path: '/orders/:id/agreements/:itemId/reread',
+    tag: 'agreements',
+    summary: "Read an order's agreement again with the current parser",
+    notes: [
+      'The worker reads the stored PDF again and adds a reading; the order and its confirmed agreement do not change.',
+      'Asking again while a reading is waiting changes nothing.',
+    ],
+    permission: 'agreements.inspect',
+    params: z.object({ id, itemId: id }),
+    status: 202,
+    response: orderAgreement,
+    errors: ['not_found', 'agreement_file_removed'],
+  }),
+};
+
 export const files = {
   download: endpoint({
     method: 'GET',

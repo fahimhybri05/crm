@@ -23,6 +23,8 @@ export interface SignedInSession {
   scope: OrderScope;
   next: NextStep | null;
   twoFactorEnabled: boolean;
+  /** A role of the user requires two-factor sign-in, so the user cannot turn it off. */
+  twoFactorRequired: boolean;
 }
 
 export type SessionView = ResponseOf<typeof api.auth.me>;
@@ -69,12 +71,13 @@ export class SessionService {
     }
     const roles = user.roles.map(({ role }) => role);
     const twoFactorEnabled = user.totpEnabledAt !== null;
+    const twoFactorRequired = roles.some((role) => role.requiresTwoFactor);
     const next: NextStep | null =
       twoFactorEnabled && !session.twoFactorPassed
         ? 'two_factor'
         : user.mustChangePassword
           ? 'change_password'
-          : !twoFactorEnabled && roles.some((role) => role.requiresTwoFactor)
+          : !twoFactorEnabled && twoFactorRequired
             ? 'set_up_two_factor'
             : null;
     const access = accessOf(user);
@@ -87,6 +90,7 @@ export class SessionService {
       scope: access.scope,
       next,
       twoFactorEnabled,
+      twoFactorRequired,
     };
   }
 

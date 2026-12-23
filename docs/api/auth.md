@@ -34,11 +34,12 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `commission.reconcile`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `api_tokens.manage`, `retention.purge`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `commission.reconcile`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `api_tokens.manage`, `retention.purge`, `agreements.inspect`, `audit.view` |
 | `agentId` | UUID or null | The agent this login belongs to |
 | `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
 | `twoFactorEnabled` | boolean |  |
+| `twoFactorRequired` | boolean | A role of the user requires two-factor sign-in, so it cannot be turned off |
 
 ### Errors
 
@@ -74,7 +75,8 @@ Response shape, with example values:
   "agentId": "01900000-0000-7000-8000-000000000001",
   "orderScope": "all",
   "next": "two_factor",
-  "twoFactorEnabled": true
+  "twoFactorEnabled": true,
+  "twoFactorRequired": true
 }
 ```
 
@@ -103,11 +105,12 @@ Response shape, with example values:
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `commission.reconcile`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `api_tokens.manage`, `retention.purge`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `commission.reconcile`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `api_tokens.manage`, `retention.purge`, `agreements.inspect`, `audit.view` |
 | `agentId` | UUID or null | The agent this login belongs to |
 | `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
 | `twoFactorEnabled` | boolean |  |
+| `twoFactorRequired` | boolean | A role of the user requires two-factor sign-in, so it cannot be turned off |
 
 ### Errors
 
@@ -142,7 +145,8 @@ Response shape, with example values:
   "agentId": "01900000-0000-7000-8000-000000000001",
   "orderScope": "all",
   "next": "two_factor",
-  "twoFactorEnabled": true
+  "twoFactorEnabled": true,
+  "twoFactorRequired": true
 }
 ```
 
@@ -225,6 +229,41 @@ Response shape, with example values:
 }
 ```
 
+## Turn off your own two-factor sign-in
+
+`POST /api/v1/auth/two-factor/disable`
+
+**Access:** Any session, even before sign-in is complete.
+
+**Limit:** 10 requests a minute for each address.
+
+- Needs the current password and a current app code or an unused recovery code.
+- Refused with 409 two_factor_mandatory while a role of the user requires two-factor sign-in.
+- Removes the secret and every recovery code, and signs out every other session of the user.
+- A wrong password or code counts towards the account lockout, as at sign-in.
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `password` | string | yes | at most 200 characters |
+| `code` | string | yes | 6-digit app code, or a recovery code. at least 6 characters, at most 20 characters |
+
+### Response 204
+
+No body.
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `origin_not_allowed` (403), `invalid_credentials` (401), `two_factor_required` (403), `two_factor_mandatory` (409), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X POST "$API/auth/two-factor/disable" \
+  -b cookies.txt
+```
+
 ## Change your own password
 
 `POST /api/v1/auth/change-password`
@@ -272,11 +311,12 @@ curl -X POST "$API/auth/change-password" \
 | `user.email` | string |  |
 | `user.displayName` | string |  |
 | `roles` | list of string |  |
-| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `commission.reconcile`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `api_tokens.manage`, `retention.purge`, `audit.view` |
+| `permissions` | list of choice | After the user’s own settings are applied. One of: `orders.view`, `orders.create`, `orders.edit`, `orders.transition`, `orders.override`, `orders.assign`, `orders.reassign_agent`, `orders.delete`, `customers.view`, `customers.edit`, `customers.unmask`, `payouts.view`, `payouts.record`, `commission.rates`, `commission.pay`, `commission.view_own`, `commission.view_dealer`, `commission.reconcile`, `imports.upload`, `imports.run`, `files.download`, `leads.view`, `leads.manage`, `applicants.view`, `applicants.manage`, `cms.manage`, `exceptions.view`, `exceptions.resolve`, `reports.view`, `reports.export`, `ad_spend.view`, `ad_spend.manage`, `reference.manage`, `policies.manage`, `users.manage`, `api_tokens.manage`, `retention.purge`, `agreements.inspect`, `audit.view` |
 | `agentId` | UUID or null | The agent this login belongs to |
 | `orderScope` | choice | all: every order. assigned: orders assigned to the user. own: the agent’s orders. One of: `all`, `assigned`, `own` |
 | `next` | choice or null | Step needed before other endpoints work; null when fully signed in. One of: `two_factor`, `change_password`, `set_up_two_factor` |
 | `twoFactorEnabled` | boolean |  |
+| `twoFactorRequired` | boolean | A role of the user requires two-factor sign-in, so it cannot be turned off |
 
 ### Errors
 
@@ -307,7 +347,8 @@ Response shape, with example values:
   "agentId": "01900000-0000-7000-8000-000000000001",
   "orderScope": "all",
   "next": "two_factor",
-  "twoFactorEnabled": true
+  "twoFactorEnabled": true,
+  "twoFactorRequired": true
 }
 ```
 

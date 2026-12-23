@@ -90,7 +90,16 @@ const orderSelect = {
   commissionStatus: true,
   deletedAt: true,
   agent: { select: { earnsPayout: true } },
-  lines: { where: { deletedAt: null }, select: { id: true, productId: true, quantity: true } },
+  lines: {
+    where: { deletedAt: null },
+    select: {
+      id: true,
+      productId: true,
+      quantity: true,
+      agentAmountCents: true,
+      dealerAmountCents: true,
+    },
+  },
   _count: { select: { commissionLines: true } },
 } satisfies Prisma.OrderSelect;
 type OrderRow = Prisma.OrderGetPayload<{ select: typeof orderSelect }>;
@@ -333,6 +342,7 @@ export class CommissionEngine {
               products: context.products,
               multipliers: context.multipliers,
               tierOf: () => tier,
+              manualAmounts: context.policy.config.commission.manualAmounts,
             },
           )
         : []
@@ -510,6 +520,7 @@ async function loadActive(tx: Db, orderId: string): Promise<ActiveLine[]> {
             rateMissing: row.rateMissing,
             rateEntryId: row.rateEntryId,
             amountCents: row.amountCents,
+            manual: row.manual,
           },
         ]
       : [],
@@ -607,6 +618,7 @@ const lineData = (orderId: string, line: PlannedLine, policyVersion: number) => 
   rateMissing: line.rateMissing,
   rateEntryId: line.rateEntryId,
   amountCents: line.amountCents,
+  manual: line.manual,
   policyVersion,
   createdById: SYSTEM_ACTOR.userId,
 });

@@ -44,6 +44,7 @@ const RULE_PROBLEMS: Readonly<Record<ProductRuleProblem, string>> = {
   self_reference: 'A product cannot take its rate from itself',
   reference_chain:
     'The other product must use its own rate, and no product may take its rate from this one',
+  manual_reference: 'The other product has amounts typed per order line, not a rate to copy',
 };
 
 const lineInclude = {

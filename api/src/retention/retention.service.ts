@@ -71,6 +71,7 @@ export class RetentionService {
         applicants: rules.applicantMonths,
         agreements: rules.agreementMonths,
         imports: rules.importMonths,
+        statements: rules.statementMonths,
       },
       cutoffs,
       due: Object.fromEntries(RETENTION_KINDS.map((kind, i) => [kind, counts[i] ?? 0])) as Record<
@@ -251,6 +252,8 @@ export class RetentionService {
         return this.purgeFiles(tx, ids, now);
       case 'imports':
         return this.purgeImports(tx, ids, now).then(() => ({ storageKeys: [] }));
+      case 'statements':
+        return this.purgeStatements(tx, ids, now);
     }
   }
 
@@ -300,6 +303,11 @@ export class RetentionService {
         data: { searchText, version: { increment: 1 } },
       });
     }
+    // A line's plan text is free text, so it may hold a name or number typed by hand.
+    await tx.orderLine.updateMany({
+      where: { orderId: { in: orderIds }, detail: { not: null } },
+      data: { detail: null, version: { increment: 1 } },
+    });
     await tx.note.updateMany({
       where: { orderId: { in: orderIds }, purgedAt: null },
       data: { body: '', purgedAt: now },
@@ -436,6 +444,32 @@ export class RetentionService {
     await this.blankImportRows(tx, { importId: { in: ids } }, now);
   }
 
+  /**
+   * Blanks the cells of a statement's rows and removes its file. Amounts, matches and what
+   * applying did stay, so the commission history it explains does not change.
+   */
+  private async purgeStatements(tx: Tx, ids: string[], now: Date): Promise<Purged> {
+    if (ids.length === 0) return { storageKeys: [] };
+    const statements = await tx.reconciliationImport.findMany({
+      where: { id: { in: ids }, purgedAt: null },
+      select: { id: true, fileId: true },
+    });
+    const statementIds = statements.map((statement) => statement.id);
+    await tx.reconciliationImport.updateMany({
+      where: { id: { in: statementIds } },
+      data: { purgedAt: now, version: { increment: 1 } },
+    });
+    await tx.reconciliationRow.updateMany({
+      where: { importId: { in: statementIds } },
+      data: { cells: [], version: { increment: 1 } },
+    });
+    return this.purgeFiles(
+      tx,
+      statements.map((statement) => statement.fileId),
+      now,
+    );
+  }
+
   private async blankImportRows(tx: Tx, where: Prisma.ImportRowWhereInput, now: Date) {
     await tx.importRow.updateMany({
       where: { ...where, purgedAt: null },
@@ -470,6 +504,8 @@ export class RetentionService {
         return this.prisma.storedFile.count({ where: dueFiles(before, toDate(today)) });
       case 'imports':
         return this.prisma.import.count({ where: dueImports(before) });
+      case 'statements':
+        return this.prisma.reconciliationImport.count({ where: dueStatements(before) });
     }
   }
 
@@ -506,11 +542,17 @@ export class RetentionService {
                   select,
                   orderBy,
                 })
-              : await db.import.findMany({
-                  where: { ...dueImports(before), ...only },
-                  select,
-                  orderBy,
-                });
+              : kind === 'imports'
+                ? await db.import.findMany({
+                    where: { ...dueImports(before), ...only },
+                    select,
+                    orderBy,
+                  })
+                : await db.reconciliationImport.findMany({
+                    where: { ...dueStatements(before), ...only },
+                    select,
+                    orderBy,
+                  });
     return rows.map((row) => row.id);
   }
 
@@ -580,6 +622,19 @@ export class RetentionService {
         });
         return rows.map((row) => ({ id: row.id, label: row.fileName, at: row.createdAt }));
       }
+      case 'statements': {
+        const { where, ...rest } = page('createdAt');
+        const rows = await this.prisma.reconciliationImport.findMany({
+          where: { AND: [dueStatements(before), where] },
+          select: { id: true, createdAt: true, file: { select: { originalName: true } } },
+          ...rest,
+        });
+        return rows.map((row) => ({
+          id: row.id,
+          label: row.file.originalName,
+          at: row.createdAt,
+        }));
+      }
     }
   }
 }
@@ -634,6 +689,8 @@ const dueApplicants = (before: Date): Prisma.AgentApplicationWhereInput => ({
  */
 const dueFiles = (before: Date, today: Date): Prisma.StoredFileWhereInput => ({
   purgedAt: null,
+  // A statement's file goes with the statement, on its own period.
+  reconciliationImports: { none: {} },
   OR: [
     {
       createdAt: { lt: before },
@@ -655,6 +712,12 @@ const dueImports = (before: Date): Prisma.ImportWhereInput => ({
   createdAt: { lt: before },
 });
 
+/** By upload date; a deleted statement still holds personal data, so it is purged too. */
+const dueStatements = (before: Date): Prisma.ReconciliationImportWhereInput => ({
+  purgedAt: null,
+  createdAt: { lt: before },
+});
+
 const entityOf = (kind: RetentionKind): string =>
   ({
     customers: 'customer',
@@ -662,6 +725,7 @@ const entityOf = (kind: RetentionKind): string =>
     applicants: 'agent_application',
     agreements: 'stored_file',
     imports: 'import',
+    statements: 'reconciliation_import',
   })[kind];
 
 const LOCKED_TABLES: Readonly<Record<RetentionKind, LockedTable>> = {
@@ -670,6 +734,7 @@ const LOCKED_TABLES: Readonly<Record<RetentionKind, LockedTable>> = {
   applicants: 'agent_applications',
   agreements: 'stored_files',
   imports: 'imports',
+  statements: 'reconciliation_imports',
 };
 
 /**

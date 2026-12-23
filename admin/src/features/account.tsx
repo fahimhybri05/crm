@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { ChangePasswordForm } from '@/components/change-password-form';
 import { Page, Panel } from '@/components/page';
+import { TwoFactorDisable } from '@/components/two-factor-disable';
 import { TwoFactorSetup } from '@/components/two-factor-setup';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -13,8 +14,9 @@ import { NotificationSettings } from './notification-settings';
 
 export function AccountPage() {
   const router = useRouter();
-  const { user, twoFactorEnabled } = useSession();
+  const { user, twoFactorEnabled, twoFactorRequired } = useSession();
   const [isSettingUp, setSettingUp] = useState(false);
+  const [isTurningOff, setTurningOff] = useState(false);
   const [changes, setChanges] = useState(0);
   return (
     <Page title="Your account" about={`${user.displayName}, ${user.email}`}>
@@ -30,10 +32,17 @@ export function AccountPage() {
         </Panel>
         <Panel title="Two-factor sign-in">
           {twoFactorEnabled ? (
-            <p>
-              On. If you lose your phone and your recovery codes, ask a Super Admin to reset your
-              access.
-            </p>
+            <div className="grid justify-items-start gap-3">
+              <p>
+                On. If you lose your phone and your recovery codes, ask a Super Admin to reset your
+                access.
+              </p>
+              {twoFactorRequired ? (
+                <p className="text-sm text-muted">Your role requires it, so it stays on.</p>
+              ) : (
+                <Button onClick={() => setTurningOff(true)}>Turn off two-factor</Button>
+              )}
+            </div>
           ) : (
             <div className="grid justify-items-start gap-3">
               <p>
@@ -51,6 +60,15 @@ export function AccountPage() {
         <TwoFactorSetup
           onDone={() => {
             setSettingUp(false);
+            router.refresh();
+          }}
+        />
+      </Dialog>
+      <Dialog title="Turn off two-factor" open={isTurningOff} onClose={() => setTurningOff(false)}>
+        <TwoFactorDisable
+          onDone={() => {
+            setTurningOff(false);
+            toast.success('Two-factor is off. Other sessions are signed out.');
             router.refresh();
           }}
         />

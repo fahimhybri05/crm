@@ -156,6 +156,8 @@ enum CommissionMode {
   own_rate
   same_as_product
   flat
+  /// No fixed rate: each order line carries its typed amounts (spec §17 G10, mobile plans).
+  manual
 
   @@map("commission_mode")
 }
@@ -674,6 +676,7 @@ model Order {
   @@index([assignedEmployeeId])
   @@index([saleDate])
   @@index([provider, orderNumber])
+  @@index([installDate, id])
   @@index([serviceStatus, installDate])
   @@index([statusId, installDate])
   @@index([orderType])
@@ -690,6 +693,11 @@ model OrderLine {
   quantity          Int              @default(1)
   isBase            Boolean          @map("is_base")
   monthlyPriceCents BigInt?          @map("monthly_price_cents")
+  /// The plan the line is for, such as a mobile plan's name (spec §5.2).
+  detail            String?          @db.VarChar(200)
+  /// Mode `manual` only: the agent's and the dealer's amount per unit, typed by the Super Admin.
+  agentAmountCents  BigInt?          @map("agent_amount_cents")
+  dealerAmountCents BigInt?          @map("dealer_amount_cents")
   commissionLines   CommissionLine[]
   currency          String           @default("CAD") @db.Char(3)
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -893,6 +901,8 @@ model CommissionLine {
   rateCents      BigInt?            @map("rate_cents")
   basisPoints    Int?               @map("basis_points")
   rateMissing    Boolean            @default(false) @map("rate_missing")
+  /// Priced from the amount typed on the order line (mode `manual`), not from a rate card.
+  manual         Boolean            @default(false)
   rateEntryId    String?            @map("rate_entry_id") @db.Uuid
   rateEntry      RateCardEntry?     @relation(fields: [rateEntryId], references: [id], onDelete: Restrict)
   /// Signed: earn and positive adjustments add, void and clawback take away.
@@ -1599,6 +1609,12 @@ model AgreementItem {
   order            Order?              @relation("AgreementItemOrder", fields: [orderId], references: [id], onDelete: Restrict)
   /// Unconfirmed items are removed after this day (spec §6.4).
   purgeAfter       DateTime            @map("purge_after") @db.Date
+  /// A person asked to read the confirmed agreement again (spec §6.3 rule 7). The new reading is
+  /// kept beside the order and compared with it; the order itself never changes.
+  rereadRequestedAt DateTime?          @map("reread_requested_at") @db.Timestamptz(3)
+  /// Why the last reading asked for this way failed; cleared by the next request.
+  /// While one is asked for, `attempts` and `locked_until` count and hold that reading instead.
+  rereadError       String?            @map("reread_error") @db.VarChar(500)
 
   runs        ExtractionRun[]
   createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1615,6 +1631,7 @@ model AgreementItem {
   @@index([purgeAfter])
   @@index([createdById])
   @@index([sameFileAs])
+  @@index([rereadRequestedAt])
   @@map("agreement_items")
 }
 
@@ -1707,6 +1724,8 @@ model ReconciliationImport {
   result      Json?
   /// Rows per highlight, kept current by mapping and matching, so lists need not read the rows.
   counts      Json?
+  /// When retention blanked the rows' cells and removed the file (ADR 0013). Amounts and matches stay.
+  purgedAt    DateTime?            @map("purged_at") @db.Timestamptz(3)
   rows        ReconciliationRow[]
   createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)

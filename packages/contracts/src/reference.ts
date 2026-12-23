@@ -138,7 +138,7 @@ export const reference = {
     body: z.object({
       code,
       name: text(191),
-      category: z.enum(['internet', 'tv', 'security', 'phone', '5g', 'business']),
+      category: z.enum(['internet', 'tv', 'security', 'phone', '5g', 'business', 'mobile']),
       speedMbps: z.int().positive().nullish(),
     }),
     status: 201,

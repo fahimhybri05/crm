@@ -1,5 +1,5 @@
 import type { api, RequestOf, ResponseOf } from '@crm/contracts';
-import type { AgreementItemStatus, Prisma, PrismaClient } from '@crm/db';
+import { SYSTEM_USER_ID, type AgreementItemStatus, type Prisma, type PrismaClient } from '@crm/db';
 import {
   AGREEMENT_PARSER_VERSION,
   fileNameHint,
@@ -17,6 +17,7 @@ import { sha256 } from '../auth/crypto.js';
 import { can, type Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
 import { audit } from '../common/audit.js';
+import { lockRows } from '../common/row-locks.js';
 import { addDays, businessToday, toDate } from '../common/format.js';
 import { afterId, toPage } from '../common/paging.js';
 import type { UploadedFile } from '../common/route.js';
@@ -64,6 +65,17 @@ interface Reading {
 }
 
 const hasText = (text: string): boolean => text.replace(/\s+/g, '').length >= MIN_TEXT;
+
+const fieldsFrom = ({ text, problem }: Reading): AgreementFields =>
+  problem ? { ...parseUnknown(''), warnings: [problem] } : parseAgreement(text);
+
+const toJson = (fields: AgreementFields): Prisma.InputJsonObject =>
+  JSON.parse(JSON.stringify(fields)) as Prisma.InputJsonObject;
+
+const GAVE_UP = 'Reading this file stopped the worker on every attempt';
+const FILE_REMOVED = 'The file was removed under the retention rules';
+const NOT_READ = 'The file could not be read';
+const TOOL_MISSING = 'A PDF reading tool is not installed on the server';
 
 @Injectable()
 export class AgreementsService {
@@ -225,7 +237,13 @@ export class AgreementsService {
       include: {
         ...itemInclude,
         batch: { select: { agentId: true, sourceId: true, saleDate: true } },
-        runs: { orderBy: { id: 'desc' }, take: 1, select: { method: true } },
+        // Readings asked for after confirming (written by the system) never change the item.
+        runs: {
+          where: { createdById: { not: SYSTEM_USER_ID } },
+          orderBy: { id: 'desc' },
+          take: 1,
+          select: { method: true },
+        },
       },
     });
     if (!row) throw new ApiError('not_found');
@@ -355,7 +373,7 @@ export class AgreementsService {
       data: {
         status: 'failed',
         lockedUntil: null,
-        error: 'Reading this file stopped the worker on every attempt',
+        error: GAVE_UP,
         version: { increment: 1 },
       },
     });
@@ -412,6 +430,101 @@ export class AgreementsService {
     return true;
   }
 
+  /**
+   * Reads one confirmed agreement again on request (spec §6.3 rule 7). Returns false when none
+   * waits. The reading is kept beside the order; the item's own fields and the order never change.
+   */
+  async rereadNext(): Promise<boolean> {
+    const now = new Date();
+    const waiting = await this.prisma.agreementItem.findFirst({
+      where: {
+        rereadRequestedAt: { not: null },
+        deletedAt: null,
+        OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }],
+      },
+      orderBy: { rereadRequestedAt: 'asc' },
+      select: {
+        id: true,
+        version: true,
+        attempts: true,
+        fileId: true,
+        file: { select: { storageKey: true, purgedAt: true } },
+      },
+    });
+    if (!waiting) return false;
+    const { count } = await this.prisma.agreementItem.updateMany({
+      where: { id: waiting.id, version: waiting.version },
+      data: {
+        attempts: { increment: 1 },
+        lockedUntil: new Date(now.getTime() + LOCK_MS),
+        version: { increment: 1 },
+      },
+    });
+    if (count === 0) return true;
+    const claimed = waiting.version + 1;
+    const finish = (tx: Prisma.TransactionClient, error: string | null) =>
+      tx.agreementItem.updateMany({
+        where: { id: waiting.id, version: claimed },
+        data: {
+          rereadRequestedAt: null,
+          rereadError: error?.slice(0, 500) ?? null,
+          lockedUntil: null,
+          version: { increment: 1 },
+        },
+      });
+    // attempts counts this claim too, so a file that crashed the worker every time gives up here.
+    if (waiting.attempts >= MAX_ATTEMPTS || waiting.file.purgedAt) {
+      await finish(this.prisma, waiting.file.purgedAt ? FILE_REMOVED : GAVE_UP);
+      return true;
+    }
+    try {
+      const reading = await this.read(await this.storage.read(waiting.file.storageKey));
+      const fields = fieldsFrom(reading);
+      await this.prisma.$transaction(async (tx) => {
+        // Held until commit: a purge that blanks this file waits, then blanks the new reading too.
+        // Read after the lock, so both databases see a purge that committed first.
+        await lockRows(tx, 'stored_files', [waiting.fileId], 'update');
+        const kept = await tx.storedFile.count({ where: { id: waiting.fileId, purgedAt: null } });
+        const { count: finished } = await finish(tx, kept ? null : FILE_REMOVED);
+        // A purge ran meanwhile, or the item changed: no reading of removed data is kept.
+        if (finished === 0 || !kept) return;
+        await tx.extractionRun.create({
+          data: {
+            itemId: waiting.id,
+            fileId: waiting.fileId,
+            method: reading.method,
+            template: fields.template,
+            parserVersion: AGREEMENT_PARSER_VERSION,
+            text: reading.text,
+            fields: toJson(fields),
+            createdById: SYSTEM_USER_ID,
+          },
+        });
+      });
+    } catch (error) {
+      // Tool and storage messages can name paths: people see a fixed message, the log the class.
+      const name = error instanceof Error ? error.name : 'Error';
+      this.logger.error(`Reading agreement ${waiting.id} again failed (${name})`);
+      const removed = await this.prisma.storedFile.count({
+        where: { id: waiting.fileId, purgedAt: { not: null } },
+      });
+      const final =
+        removed > 0 || waiting.attempts + 1 >= MAX_ATTEMPTS || error instanceof PdfToolMissing;
+      const message =
+        removed > 0 ? FILE_REMOVED : error instanceof PdfToolMissing ? TOOL_MISSING : NOT_READ;
+      await (final
+        ? finish(this.prisma, message)
+        : this.prisma.agreementItem.updateMany({
+            where: { id: waiting.id, version: claimed },
+            data: {
+              lockedUntil: new Date(Date.now() + 2 ** (waiting.attempts + 1) * 15_000),
+              version: { increment: 1 },
+            },
+          }));
+    }
+    return true;
+  }
+
   /** The text layer, or for a scan the text OCR recognised. */
   private async read(pdf: Uint8Array): Promise<Reading> {
     const text = await pdfText(this.config.files.pdftotext, pdf);
@@ -436,9 +549,7 @@ export class AgreementsService {
     { text, method, problem }: Reading,
   ): Promise<void> {
     const { id } = claim;
-    const fields: AgreementFields = problem
-      ? { ...parseUnknown(''), warnings: [problem] }
-      : parseAgreement(text);
+    const fields = fieldsFrom({ text, method, problem });
     const account = fields.accountNumber?.value ?? null;
     const orderNumber = fields.orderNumber?.value ?? null;
     const duplicate =
@@ -462,7 +573,7 @@ export class AgreementsService {
       : needsReview(fields)
         ? 'needs_review'
         : 'extracted';
-    const json = JSON.parse(JSON.stringify(fields)) as Prisma.InputJsonObject;
+    const json = toJson(fields);
     await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.agreementItem.updateMany({
         where: { id, status: 'processing', version: claim.version, deletedAt: null },

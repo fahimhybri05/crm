@@ -189,6 +189,7 @@ export class OrderWriter {
               productId: line.productId,
               quantity: line.quantity,
               monthlyPriceCents: line.monthlyPriceCents ?? null,
+              detail: line.detail ?? null,
               isBase: index === 0,
               createdById,
             })),

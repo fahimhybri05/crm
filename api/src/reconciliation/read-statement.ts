@@ -28,6 +28,11 @@ export async function readStatement(content: Buffer): Promise<StatementSheet> {
   return { kind: isXlsx ? 'xlsx' : 'csv', rows: rows.map((row) => row.map(cleanCell)) };
 }
 
+/**
+ * Reads the first tab of the workbook. The file is at most 10 MB and 5,000 rows, so the workbook is
+ * loaded whole: the stream reader copies sheets that come before the shared strings into temporary
+ * files, which would leave statement rows on disk, and it reads sheets in file order, not tab order.
+ */
 async function readXlsx(content: Buffer): Promise<string[][]> {
   const workbook = new ExcelJS.Workbook();
   try {

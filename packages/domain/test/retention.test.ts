@@ -25,7 +25,17 @@ describe('retention', () => {
       applicants: '2025-12-22',
       agreements: '2024-12-22',
       imports: '2019-12-22',
+      statements: '2024-12-22',
     });
+  });
+
+  it('reads a version saved before statements had a period with the default', () => {
+    const before: Partial<typeof RETENTION_DEFAULTS> = { ...RETENTION_DEFAULTS };
+    delete before.statementMonths;
+    const parsed = businessPolicySchema.parse({ ...INITIAL_POLICY, retention: before });
+    expect(parsed.retention.statementMonths).toBe(24);
+    const quick = { ...INITIAL_POLICY, retention: { ...RETENTION_DEFAULTS, statementMonths: 11 } };
+    expect(businessPolicySchema.safeParse(quick).success).toBe(false);
   });
 
   it('starts switched off and refuses periods that are too short', () => {

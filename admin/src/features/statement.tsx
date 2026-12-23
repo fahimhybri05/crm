@@ -6,7 +6,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Download } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ComponentProps } from 'react';
 import { toast } from 'sonner';
 import { COMMISSION_LABELS } from '@/components/line-status';
 import { DataTable } from '@/components/data-table';
@@ -16,7 +16,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Empty, ErrorNotice, Loading, Notice, Tag, type Tone } from '@/components/ui/feedback';
 import { SelectField, TextField } from '@/components/ui/field';
 import { downloadFile, useAction, useApi, usePaginatedApi } from '@/lib/api';
-import { formatDate, formatMoney, formatNumber, plural } from '@/lib/format';
+import { formatDate, formatMoney, formatNumber, formatTime, plural } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/use-debounce';
 import { useSession } from '@/lib/session';
 import { formatMonth } from './agent-pay-parts';
@@ -24,6 +24,9 @@ import { STATEMENT_STATUS, STATEMENTS_TAG } from './statements';
 
 type Detail = ResponseOf<typeof api.reconciliation.get>;
 type Plan = NonNullable<Detail['plan']>;
+type Change = ResponseOf<typeof api.reconciliation.planChanges>['items'][number];
+type Review = ResponseOf<typeof api.reconciliation.planReviews>['items'][number];
+type Missing = ResponseOf<typeof api.reconciliation.planMissing>['items'][number];
 type Row = ResponseOf<typeof api.reconciliation.rows>['items'][number];
 type OrderRef = NonNullable<Row['order']>;
 type Highlight = Row['highlight'];
@@ -45,10 +48,10 @@ const HIGHLIGHTS: Readonly<Record<Highlight, [label: string, tone: Tone]>> = {
   green: ['Account or order number', 'good'],
   amber: ['Phone or by hand', 'warning'],
   red: ['No order', 'critical'],
-  ignored: ['No amount', 'neutral'],
+  ignored: ['Not counted', 'neutral'],
 };
 
-const REVIEW_LABELS: Readonly<Record<Plan['reviews'][number]['reason'], string>> = {
+const REVIEW_LABELS: Readonly<Record<Review['reason'], string>> = {
   not_installed: 'Paid, but the order is not installed',
   never_paid: 'Clawed back, but never marked paid',
   cancelled_by_provider: 'Cancelled by the provider',
@@ -96,9 +99,10 @@ export function StatementPage({ id }: { id: string }) {
   if (!item) return <Loading />;
   const [label, tone] = STATEMENT_STATUS[item.status];
   const isApplied = item.status === 'applied';
+  const isPurged = item.purgedAt !== null;
   return (
     <Page
-      title={item.fileName}
+      title={isPurged ? `Statement for ${formatMonth(item.month)}` : item.fileName}
       back={{ href: '/commission/statements', label: 'Statements' }}
       about={
         <span className="flex flex-wrap items-center gap-2">
@@ -111,7 +115,13 @@ export function StatementPage({ id }: { id: string }) {
       }
       actions={<ReportLink item={item} />}
     >
-      {!isApplied && <MappingForm key={`mapping-${item.version}`} item={item} />}
+      {isPurged && (
+        <Notice tone="neutral">
+          Retention removed the file and the text of its rows on {formatTime(item.purgedAt)}. The
+          amounts, matches and what applying did are kept.
+        </Notice>
+      )}
+      {!isApplied && !isPurged && <MappingForm key={`mapping-${item.version}`} item={item} />}
       {item.plan && <PlanPanel item={item} plan={item.plan} />}
       {item.mapping && <Rows key={`rows-${item.version}`} item={item} />}
     </Page>
@@ -269,24 +279,13 @@ function PlanPanel({ item, plan }: { item: Detail; plan: Plan }) {
   const [view, setView] = useState<PlanView>('changes');
   const [confirming, setConfirming] = useState(false);
   const isApplied = item.status === 'applied';
-  const toPaid = plan.changes.filter((change) => change.to === 'paid').length;
-  const markMissing = plan.missing.filter((entry) => entry.willMarkMissing).length;
-  const variances = plan.changes.filter((change) => change.variance).length;
-  const query = <T,>(items: T[]) => ({
-    data: { items },
-    error: null,
-    isPending: false,
-    isPlaceholderData: false,
-    isFetching: false,
-    refetch: () => undefined,
-  });
   const segments = {
     label: 'What the statement says',
     value: view,
     items: [
-      { value: 'changes', label: `Changes (${formatNumber(plan.changes.length)})` },
-      { value: 'reviews', label: `To review (${formatNumber(plan.reviews.length)})` },
-      { value: 'missing', label: `Missing (${formatNumber(plan.missing.length)})` },
+      { value: 'changes', label: `Changes (${formatNumber(plan.paid + plan.clawedBack)})` },
+      { value: 'reviews', label: `To review (${formatNumber(plan.reviews)})` },
+      { value: 'missing', label: `Missing (${formatNumber(plan.missing)})` },
     ],
     onChange: (next: string) => setView(next as PlanView),
   };
@@ -296,6 +295,7 @@ function PlanPanel({ item, plan }: { item: Detail; plan: Plan }) {
         title={isApplied ? 'What applying did' : 'What applying will do'}
         actions={
           !isApplied &&
+          !item.purgedAt &&
           can('commission.reconcile') && (
             <Button variant="primary" onClick={() => setConfirming(true)}>
               Apply to orders
@@ -304,17 +304,17 @@ function PlanPanel({ item, plan }: { item: Detail; plan: Plan }) {
         }
       >
         <ul className="flex flex-wrap gap-x-8 gap-y-2">
-          <li>{plural(toPaid, 'order')} marked paid</li>
-          <li>{plural(plan.changes.length - toPaid, 'order')} clawed back</li>
-          <li>{plural(markMissing, 'order')} marked missing</li>
-          <li className={plan.reviews.length > 0 ? 'font-semibold text-warning' : undefined}>
-            {plural(plan.reviews.length, 'order')} to review
+          <li>{plural(plan.paid, 'order')} marked paid</li>
+          <li>{plural(plan.clawedBack, 'order')} clawed back</li>
+          <li>{plural(plan.markMissing, 'order')} marked missing</li>
+          <li className={plan.reviews > 0 ? 'font-semibold text-warning' : undefined}>
+            {plural(plan.reviews, 'order')} to review
           </li>
           <li>{formatNumber(plan.unchanged)} already up to date</li>
           <li>{plural(plan.zeroLines, 'line')} of $0</li>
-          {variances > 0 && (
+          {plan.variances > 0 && (
             <li className="font-semibold text-warning">
-              {plural(variances, 'payment')} not the expected amount
+              {plural(plan.variances, 'payment')} not the expected amount
             </li>
           )}
           {item.counts.red > 0 && (
@@ -325,52 +325,131 @@ function PlanPanel({ item, plan }: { item: Detail; plan: Plan }) {
         </ul>
       </Panel>
       <Panel flush>
-        {view === 'changes' && (
-          <DataTable
-            title="Plan"
-            label="Orders the statement changes"
-            gridId="statement-changes"
-            maxHeight="max-h-[30rem]"
-            segments={segments}
-            query={query(plan.changes)}
-            columns={CHANGE_COLUMNS}
-            getRowId={(row) => row.order.id}
-            empty={<Empty title="No order changes" />}
-          />
-        )}
-        {view === 'reviews' && (
-          <DataTable
-            title="Plan"
-            label="Orders a person decides on"
-            gridId="statement-reviews"
-            maxHeight="max-h-[30rem]"
-            segments={segments}
-            query={query(plan.reviews)}
-            columns={REVIEW_COLUMNS}
-            getRowId={(row) => row.order.id}
-            empty={<Empty title="Nothing to review" />}
-          />
-        )}
-        {view === 'missing' && (
-          <DataTable
-            title="Plan"
-            label="Orders installed in the month that the statement leaves out"
-            gridId="statement-missing"
-            maxHeight="max-h-[30rem]"
-            segments={segments}
-            query={query(plan.missing)}
-            columns={MISSING_COLUMNS}
-            getRowId={(row) => row.order.id}
-            empty={<Empty title="No installed order is missing" />}
-          />
-        )}
+        {view === 'changes' && <ChangesList item={item} segments={segments} />}
+        {view === 'reviews' && <ReviewsList item={item} segments={segments} />}
+        {view === 'missing' && <MissingList item={item} segments={segments} />}
       </Panel>
       {confirming && <ApplyDialog item={item} plan={plan} onClose={() => setConfirming(false)} />}
     </>
   );
 }
 
-const CHANGE_COLUMNS: ColumnDef<Plan['changes'][number]>[] = [
+interface PlanListProps {
+  item: Detail;
+  segments: ComponentProps<typeof DataTable>['segments'];
+}
+
+function ChangesList({ item, segments }: PlanListProps) {
+  const [limit, setLimit] = useState(50);
+  const paged = usePaginatedApi(
+    api.reconciliation.planChanges,
+    { params: { id: item.id }, query: { limit } },
+    { filterKey: `${item.version}:${limit}` },
+  );
+  return (
+    <PlanTable
+      paged={paged}
+      limit={limit}
+      setLimit={setLimit}
+      segments={segments}
+      label="Orders the statement changes"
+      gridId="statement-changes"
+      columns={CHANGE_COLUMNS}
+      empty="No order changes"
+    />
+  );
+}
+
+function ReviewsList({ item, segments }: PlanListProps) {
+  const [limit, setLimit] = useState(50);
+  const paged = usePaginatedApi(
+    api.reconciliation.planReviews,
+    { params: { id: item.id }, query: { limit } },
+    { filterKey: `${item.version}:${limit}` },
+  );
+  return (
+    <PlanTable
+      paged={paged}
+      limit={limit}
+      setLimit={setLimit}
+      segments={segments}
+      label="Orders a person decides on"
+      gridId="statement-reviews"
+      columns={REVIEW_COLUMNS}
+      empty="Nothing to review"
+    />
+  );
+}
+
+function MissingList({ item, segments }: PlanListProps) {
+  const [limit, setLimit] = useState(50);
+  const paged = usePaginatedApi(
+    api.reconciliation.planMissing,
+    { params: { id: item.id }, query: { limit } },
+    { filterKey: `${item.version}:${limit}` },
+  );
+  return (
+    <PlanTable
+      paged={paged}
+      limit={limit}
+      setLimit={setLimit}
+      segments={segments}
+      label="Orders installed in the month that the statement leaves out"
+      gridId="statement-missing"
+      columns={MISSING_COLUMNS}
+      empty="No installed order is missing"
+    />
+  );
+}
+
+function PlanTable<T extends { order: OrderRef }>({
+  paged,
+  limit,
+  setLimit,
+  segments,
+  label,
+  gridId,
+  columns,
+  empty,
+}: {
+  paged: {
+    query: ComponentProps<typeof DataTable<T>>['query'];
+    pages: ComponentProps<typeof DataTable<T>>['pages'];
+    infinite: ComponentProps<typeof DataTable<T>>['infinite'];
+    paginationMode: ComponentProps<typeof DataTable<T>>['paginationMode'];
+    setPaginationMode: NonNullable<ComponentProps<typeof DataTable<T>>['onPaginationModeChange']>;
+    scrollResetKey: ComponentProps<typeof DataTable<T>>['scrollResetKey'];
+  };
+  limit: number;
+  setLimit: (limit: number) => void;
+  segments: PlanListProps['segments'];
+  label: string;
+  gridId: string;
+  columns: ColumnDef<T>[];
+  empty: string;
+}) {
+  return (
+    <DataTable
+      title="Plan"
+      label={label}
+      gridId={gridId}
+      maxHeight="max-h-[30rem]"
+      segments={segments}
+      query={paged.query}
+      columns={columns}
+      pages={paged.pages}
+      infinite={paged.infinite}
+      paginationMode={paged.paginationMode}
+      onPaginationModeChange={paged.setPaginationMode}
+      scrollResetKey={paged.scrollResetKey}
+      pageSize={{ value: limit, onChange: setLimit }}
+      getRowId={(row) => row.order.id}
+      empty={<Empty title={empty} />}
+    />
+  );
+}
+
+const CHANGE_COLUMNS: ColumnDef<Change>[] = [
   orderColumn(),
   customerColumn(),
   {
@@ -400,7 +479,7 @@ const CHANGE_COLUMNS: ColumnDef<Plan['changes'][number]>[] = [
   },
 ];
 
-const REVIEW_COLUMNS: ColumnDef<Plan['reviews'][number]>[] = [
+const REVIEW_COLUMNS: ColumnDef<Review>[] = [
   orderColumn(),
   customerColumn(),
   {
@@ -418,7 +497,7 @@ const REVIEW_COLUMNS: ColumnDef<Plan['reviews'][number]>[] = [
   },
 ];
 
-const MISSING_COLUMNS: ColumnDef<Plan['missing'][number]>[] = [
+const MISSING_COLUMNS: ColumnDef<Missing>[] = [
   orderColumn(),
   customerColumn(),
   {
@@ -446,11 +525,10 @@ function ApplyDialog({ item, plan, onClose }: { item: Detail; plan: Plan; onClos
     onClose();
     toast.success('Statement applied');
   });
-  const markMissing = plan.missing.filter((entry) => entry.willMarkMissing).length;
   return (
     <Dialog
       title={`Apply ${item.fileName} to orders?`}
-      description={`${plural(plan.changes.length, 'order')} change commission status and ${plural(markMissing, 'order')} become missing, in one step. Orders to review are not touched. The statement cannot be changed afterwards.`}
+      description={`${plural(plan.paid + plan.clawedBack, 'order')} change commission status and ${plural(plan.markMissing, 'order')} become missing, in one step. Orders to review are not touched. The statement cannot be changed afterwards.`}
       open
       onClose={onClose}
     >
@@ -484,7 +562,7 @@ function Rows({ item }: { item: Detail }) {
     { params: { id: item.id }, query: { limit, ...(highlight && { highlight }) } },
     { filterKey: `${highlight}:${limit}` },
   );
-  const canMatch = item.status !== 'applied';
+  const canMatch = item.status !== 'applied' && item.purgedAt === null;
   const columns = useMemo<ColumnDef<Row>[]>(() => {
     const field = (name: StatementField, header: string): ColumnDef<Row> => ({
       id: name,

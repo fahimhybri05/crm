@@ -10,6 +10,7 @@ export const RETENTION_KINDS = [
   'applicants',
   'agreements',
   'imports',
+  'statements',
 ] as const;
 export type RetentionKind = (typeof RETENTION_KINDS)[number];
 
@@ -30,6 +31,8 @@ export interface RetentionPolicy {
   agreementMonths: number;
   /** After an order file was imported: the file and its raw rows. */
   importMonths: number;
+  /** After a commission statement was uploaded: the file and its rows' cells. */
+  statementMonths: number;
   /** Status lookup log rows (hashes only) older than this are removed every day. */
   lookupLogDays: number;
 }
@@ -41,6 +44,7 @@ export const RETENTION_DEFAULTS: RetentionPolicy = {
   applicantMonths: 12,
   agreementMonths: 24,
   importMonths: 84,
+  statementMonths: 24,
   lookupLogDays: 30,
 };
 
@@ -76,6 +80,7 @@ export function retentionCutoffs(
     applicants: monthsBefore(today, policy.applicantMonths),
     agreements: monthsBefore(today, policy.agreementMonths),
     imports: monthsBefore(today, policy.importMonths),
+    statements: monthsBefore(today, policy.statementMonths),
   };
 }
 

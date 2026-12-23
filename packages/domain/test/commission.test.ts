@@ -24,6 +24,7 @@ const GIG = 'product-gig';
 const BIZ = 'product-biz-gig';
 const FIVE_G = 'product-5g';
 const TV = 'product-tv';
+const MOBILE = 'product-mobile';
 const AGENT = 'agent-a';
 const FACEBOOK = 'source-facebook';
 const WALK_IN = 'source-walk-in';
@@ -40,6 +41,7 @@ const products = new Map<string, ProductRule>([
   [BIZ, rule(BIZ, { mode: 'same_as_product', refProductId: GIG })],
   [FIVE_G, rule(FIVE_G, { mode: 'flat', flatAmountCents: 2500n })],
   [TV, rule(TV)],
+  [MOBILE, rule(MOBILE, { mode: 'manual' })],
 ]);
 
 let entryId = 0;
@@ -234,6 +236,198 @@ describe('desiredLines', () => {
       ['dealer', 20000n, null],
       ['agent', 24000n, 20000],
     ]);
+  });
+});
+
+describe('manual commission (G10)', () => {
+  it('refuses a product that takes its rate from a manual product', () => {
+    expect(
+      checkProductRule(rule('other', { mode: 'same_as_product', refProductId: MOBILE }), products),
+    ).toBe('manual_reference');
+  });
+
+  const mobile = (agentAmountCents: bigint | null, dealerAmountCents: bigint | null) =>
+    order({
+      lines: [
+        { id: 'line-m', productId: MOBILE, quantity: 2, agentAmountCents, dealerAmountCents },
+      ],
+    });
+
+  it('prices a manual line from the amounts typed on it, ignoring every rate card', () => {
+    const withCard = {
+      ...context(),
+      entries: [...entries, entry({ card: tierCard(1), productId: MOBILE, amountCents: 1n })],
+      multipliers: [
+        { id: 'm', agentId: AGENT, month: '2026-11', sourceId: null, basisPoints: 15000 },
+      ],
+    };
+    const lines = desiredLines(mobile(4000n, 9000n), withCard);
+    // By default an amount is for the whole line (quantity 2 here) and the multiplier applies.
+    expect(
+      lines.map((line) => [line.layer, line.rateCents, line.amountCents, line.rateMissing]),
+    ).toEqual([
+      ['dealer', 9000n, 9000n, false],
+      ['agent', 4000n, 6000n, false],
+    ]);
+    expect(lines.every((line) => line.manual && line.rateEntryId === null)).toBe(true);
+    const perUnit = desiredLines(mobile(4000n, 9000n), {
+      ...withCard,
+      manualAmounts: { per: 'unit', agentMultiplier: false },
+    });
+    expect(perUnit.map((line) => line.amountCents)).toEqual([18000n, 8000n]);
+  });
+
+  it('reads the card again when a product goes back from typed amounts to card prices', () => {
+    const typed = (quantity: number) =>
+      order({
+        lines: [
+          {
+            id: 'line-1',
+            productId: GIG,
+            quantity,
+            agentAmountCents: 5000n,
+            dealerAmountCents: 9000n,
+          },
+        ],
+      });
+    const manualProducts = new Map(products);
+    manualProducts.set(GIG, rule(GIG, { mode: 'manual' }));
+    const before = written(desiredLines(typed(3), { ...context(), products: manualProducts }));
+    expect(before.map((line) => line.amountCents)).toEqual([9000n, 5000n]);
+    // Back on card prices, a multiplier change must not carry 5000 per line over as 5000 per unit.
+    const plan = planCommission(
+      before,
+      desiredLines(typed(3), {
+        ...context(),
+        multipliers: [
+          { id: 'm', agentId: AGENT, month: '2026-11', sourceId: null, basisPoints: 12000 },
+        ],
+      }),
+      open,
+    );
+    const agent = plan.create.find((line) => line.layer === 'agent');
+    expect(agent?.manual).toBe(false);
+    expect(agent?.rateCents).not.toBe(5000n);
+  });
+
+  it('replaces a typed line when the rule per line or per unit changes', () => {
+    const before = written(desiredLines(mobile(4000n, 9000n), context()));
+    const perUnit = {
+      ...context(),
+      manualAmounts: { per: 'unit' as const, agentMultiplier: true },
+    };
+    const plan = planCommission(before, desiredLines(mobile(4000n, 9000n), perUnit), open);
+    expect(plan.reverse).toHaveLength(2);
+    expect(plan.create.map((line) => [line.layer, line.amountCents])).toEqual([
+      ['dealer', 18000n],
+      ['agent', 8000n],
+    ]);
+  });
+
+  it('leaves typed lines alone when the dealer tier changes', () => {
+    const before = written(desiredLines(mobile(4000n, 9000n), context()));
+    expect(
+      planCommission(
+        before,
+        desiredLines(mobile(4000n, 9000n), { ...context(), tierOf: () => 2 }),
+        open,
+      ),
+    ).toEqual({ create: [], reverse: [] });
+  });
+
+  it('keeps a written multiplied card price on a switch to typed amounts without multiplier', () => {
+    const asGig = order({ lines: [{ id: 'line-1', productId: GIG, quantity: 1 }] });
+    const multipliers = [
+      { id: 'm', agentId: AGENT, month: '2026-11', sourceId: null, basisPoints: 15000 },
+    ];
+    const before = written(desiredLines(asGig, { ...context(), multipliers }));
+    const switched = new Map(products);
+    switched.set(GIG, rule(GIG, { mode: 'manual' }));
+    const noMultiplier = {
+      ...context(),
+      multipliers,
+      products: switched,
+      manualAmounts: { per: 'line' as const, agentMultiplier: false },
+    };
+    expect(planCommission(before, desiredLines(asGig, noMultiplier), open)).toEqual({
+      create: [],
+      reverse: [],
+    });
+  });
+
+  it('refuses typed amounts for a product others take their rate from', () => {
+    expect(checkProductRule(rule(GIG, { mode: 'manual' }), products)).toBe('manual_reference');
+  });
+
+  it('keeps written card prices when a product switches to typed amounts, until one is typed', () => {
+    const asGig = (line: Partial<{ agentAmountCents: bigint | null }> = {}) =>
+      order({ lines: [{ id: 'line-1', productId: GIG, quantity: 1, ...line }] });
+    const before = written(desiredLines(asGig(), context()));
+    const switched = new Map(products);
+    switched.set(GIG, rule(GIG, { mode: 'manual' }));
+    const manualContext = { ...context(), products: switched };
+    // The switch alone changes nothing written.
+    expect(planCommission(before, desiredLines(asGig(), manualContext), open)).toEqual({
+      create: [],
+      reverse: [],
+    });
+    // A quantity change replaces the lines but keeps the card prices they were written with.
+    const requantified = planCommission(
+      before,
+      desiredLines(
+        order({ lines: [{ id: 'line-1', productId: GIG, quantity: 2 }] }),
+        manualContext,
+      ),
+      open,
+    );
+    expect(requantified.create.map((line) => [line.layer, line.rateMissing, line.manual])).toEqual([
+      ['dealer', false, false],
+      ['agent', false, false],
+    ]);
+    // A tier change reads a new card; with no amount typed the dealer line waits at $0.
+    const retiered = planCommission(
+      before,
+      desiredLines(asGig(), { ...manualContext, tierOf: () => 2 }),
+      open,
+    );
+    expect(retiered.create.map((line) => [line.layer, line.rateMissing])).toEqual([
+      ['dealer', true],
+    ]);
+    // A typed amount replaces the card price.
+    const typed = planCommission(
+      before,
+      desiredLines(asGig({ agentAmountCents: 3000n }), manualContext),
+      open,
+    );
+    expect(typed.create.map((line) => [line.layer, line.amountCents])).toEqual([['agent', 3000n]]);
+  });
+
+  it('writes $0 flagged as rate missing until an amount is typed', () => {
+    const lines = desiredLines(mobile(null, null), context());
+    expect(lines.map((line) => [line.amountCents, line.rateMissing])).toEqual([
+      [0n, true],
+      [0n, true],
+    ]);
+  });
+
+  it('replaces the written line when the typed amount changes, and only then', () => {
+    const before = written(desiredLines(mobile(4000n, 9000n), context()));
+    expect(planCommission(before, desiredLines(mobile(4000n, 9000n), context()), open)).toEqual({
+      create: [],
+      reverse: [],
+    });
+    const changed = planCommission(before, desiredLines(mobile(5000n, 9000n), context()), open);
+    expect(changed.reverse).toEqual([{ lineId: 'written-1', kind: 'void', month: '2026-11' }]);
+    expect(changed.create.map((line) => [line.layer, line.amountCents])).toEqual([
+      ['agent', 5000n],
+    ]);
+    // In a closed month the old line is taken back in the adjustment month.
+    const closed = planCommission(before, desiredLines(mobile(5000n, 9000n), context()), {
+      ...open,
+      isMonthOpen: (month) => month !== '2026-11',
+    });
+    expect(closed.reverse).toEqual([{ lineId: 'written-1', kind: 'clawback', month: '2026-12' }]);
+    expect(closed.create.map((line) => line.countsIn)).toEqual(['2026-12']);
   });
 });
 

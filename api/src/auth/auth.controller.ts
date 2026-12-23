@@ -70,6 +70,15 @@ export class AuthController {
     return { recoveryCodes };
   }
 
+  @Route(auth.disableTwoFactor)
+  disableTwoFactor(
+    @Input() { body }: RequestOf<typeof auth.disableTwoFactor>,
+    @CurrentSession() session: SignedInSession,
+    @CurrentActor() actor: Actor,
+  ): Promise<void> {
+    return this.service.disableTwoFactor(session, actor, body.password, body.code);
+  }
+
   @Route(auth.changePassword)
   changePassword(
     @Input() { body }: RequestOf<typeof auth.changePassword>,

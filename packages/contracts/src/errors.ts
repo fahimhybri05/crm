@@ -34,6 +34,12 @@ export const ERROR_CODES = {
     'An agent payout of this month is marked paid. Unmark it before reopening the month.',
   ],
   agreement_not_ready: [409, 'The uploaded agreement is not in a state that allows this action.'],
+  agreement_file_removed: [409, 'The agreement file was removed under the retention rules.'],
+  two_factor_mandatory: [
+    409,
+    'A role of the user requires two-factor sign-in, so it cannot be turned off.',
+  ],
+  not_manual_line: [409, 'The line is not of a product whose commission is typed per order line.'],
   batch_full: [409, 'The upload batch holds as many files as allowed. Start a new batch.'],
   order_not_deletable: [
     409,

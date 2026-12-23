@@ -17,6 +17,11 @@ interface Versioned {
 export class ReconciliationController {
   constructor(@Inject(ReconciliationService) private readonly service: ReconciliationService) {}
 
+  @Route(reconciliation.providers)
+  providers(): Promise<Res<'providers'>> {
+    return this.service.providers();
+  }
+
   @Route(reconciliation.upload)
   upload(
     @Input() { query, file }: Req<'upload'> & { file: UploadedFile },
@@ -46,6 +51,21 @@ export class ReconciliationController {
   @Route(reconciliation.rows)
   rows(@Input() { params, query }: Req<'rows'>): Promise<Res<'rows'>> {
     return this.service.rows(params.id, query);
+  }
+
+  @Route(reconciliation.planChanges)
+  planChanges(@Input() { params, query }: Req<'planChanges'>): Promise<Res<'planChanges'>> {
+    return this.service.planList(params.id, 'changes', query);
+  }
+
+  @Route(reconciliation.planReviews)
+  planReviews(@Input() { params, query }: Req<'planReviews'>): Promise<Res<'planReviews'>> {
+    return this.service.planList(params.id, 'reviews', query);
+  }
+
+  @Route(reconciliation.planMissing)
+  planMissing(@Input() { params, query }: Req<'planMissing'>): Promise<Res<'planMissing'>> {
+    return this.service.planList(params.id, 'missing', query);
   }
 
   @Route(reconciliation.matchRow)

@@ -1,7 +1,13 @@
 import { Prisma } from '@crm/db';
 
 /** Tables a purge must hold while it checks and blanks them. */
-export type LockedTable = 'customers' | 'leads' | 'agent_applications' | 'stored_files' | 'imports';
+export type LockedTable =
+  | 'customers'
+  | 'leads'
+  | 'agent_applications'
+  | 'stored_files'
+  | 'imports'
+  | 'reconciliation_imports';
 
 /**
  * Holds rows until the transaction ends, without changing them (an update would move
@@ -37,6 +43,10 @@ export async function lockRows(
     imports: {
       update: Prisma.sql`SELECT id FROM imports WHERE id IN (${list}) FOR UPDATE`,
       share: Prisma.sql`SELECT id FROM imports WHERE id IN (${list}) FOR SHARE`,
+    },
+    reconciliation_imports: {
+      update: Prisma.sql`SELECT id FROM reconciliation_imports WHERE id IN (${list}) FOR UPDATE`,
+      share: Prisma.sql`SELECT id FROM reconciliation_imports WHERE id IN (${list}) FOR SHARE`,
     },
   };
   await tx.$queryRaw(statements[table][mode]);

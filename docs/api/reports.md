@@ -314,7 +314,7 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `search` | string | no | Part of a name, account number or order number. at least 2 characters, at most 100 characters |
+| `search` | string | no | Part of a name, account number or order number. Users who may see contact details also find a phone number in any format (at least 4 digits) or an email address (text with "@"), and each order found that way is audited; API tokens never do. at least 2 characters, at most 100 characters |
 | `saleFrom` | date | no | Business date, YYYY-MM-DD |
 | `saleTo` | date | no | Business date, YYYY-MM-DD |
 | `installFrom` | date | no | Business date, YYYY-MM-DD |
@@ -364,7 +364,7 @@ curl -X GET "$API/reports/orders.csv" \
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `search` | string | no | Part of a name, account number or order number. at least 2 characters, at most 100 characters |
+| `search` | string | no | Part of a name, account number or order number. Users who may see contact details also find a phone number in any format (at least 4 digits) or an email address (text with "@"), and each order found that way is audited; API tokens never do. at least 2 characters, at most 100 characters |
 | `saleFrom` | date | no | Business date, YYYY-MM-DD |
 | `saleTo` | date | no | Business date, YYYY-MM-DD |
 | `installFrom` | date | no | Business date, YYYY-MM-DD |

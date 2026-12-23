@@ -108,6 +108,16 @@ export const orderDetail = orderSummary.extend({
   files: z
     .array(z.object({ id, uploadedAt: timestamp }))
     .describe('Agreement PDFs attached to the order. Download with GET /files/:id'),
+  lines: z
+    .array(
+      z.object({
+        id,
+        product: named,
+        quantity: z.int(),
+        detail: z.string().nullable().describe('The plan the line is for, such as a mobile plan'),
+      }),
+    )
+    .describe('One per product on the order'),
   createdAt: timestamp,
   updatedAt: timestamp,
 });
@@ -145,6 +155,7 @@ export const orderCreateBody = z
           productId: id,
           quantity: z.int().min(1).max(100).default(1),
           monthlyPriceCents: z.int().min(0).nullish(),
+          detail: text(200).nullish().describe('The plan the line is for, such as a mobile plan'),
         }),
       )
       .min(1)
@@ -167,6 +178,17 @@ export const orderCreateBody = z
     path: ['installDate'],
   });
 
+export const ORDER_SORTS = [
+  '-saleDate',
+  'saleDate',
+  '-installDate',
+  'installDate',
+  '-createdAt',
+  'createdAt',
+] as const;
+export const orderSort = z.enum(ORDER_SORTS);
+export type OrderSort = z.infer<typeof orderSort>;
+
 export const orderFilters = z.object({
   search: z
     .string()
@@ -174,7 +196,9 @@ export const orderFilters = z.object({
     .min(2)
     .max(100)
     .optional()
-    .describe('Part of a name, account number or order number'),
+    .describe(
+      'Part of a name, account number or order number. Users who may see contact details also find a phone number in any format (at least 4 digits) or an email address (text with "@"), and each order found that way is audited; API tokens never do',
+    ),
   saleFrom: dateOnly.optional(),
   saleTo: dateOnly.optional(),
   installFrom: dateOnly.optional(),
@@ -199,10 +223,9 @@ export const orders = {
     summary: 'List orders',
     permission: 'orders.view',
     query: pageQuery.extend(orderFilters.shape).extend({
-      sort: z
-        .enum(['-saleDate', 'saleDate', '-createdAt', 'createdAt'])
+      sort: orderSort
         .default('-saleDate')
-        .describe('A minus sign means newest first'),
+        .describe('A minus sign means newest first. Orders without an install date come last'),
     }),
     response: page(orderSummary),
   }),

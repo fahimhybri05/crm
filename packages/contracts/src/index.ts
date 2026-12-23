@@ -1,6 +1,6 @@
 import { adSpend, multiplierSuggestions } from './ad-spend.js';
 import { agentPay } from './agent-pay.js';
-import { agreements, files } from './agreements.js';
+import { agreements, files, orderAgreements } from './agreements.js';
 import { auth, users } from './auth.js';
 import { cmsPages, publicPages } from './cms.js';
 import { commission } from './commission.js';
@@ -22,6 +22,7 @@ export * from './endpoint.js';
 export * from './errors.js';
 export { MAX_AD_SPEND_MONTHS } from './ad-spend.js';
 export {
+  DEFAULT_PROVIDER,
   MAX_STATEMENT_BYTES,
   MAX_STATEMENT_CELL,
   MAX_STATEMENT_COLUMNS,
@@ -30,7 +31,7 @@ export {
   STATEMENT_REVIEW_REASONS,
   statementMapping,
 } from './reconciliation.js';
-export { orderFilters } from './orders.js';
+export { orderFilters, ORDER_SORTS, orderSort, type OrderSort } from './orders.js';
 export { AGREEMENT_ITEM_STATUSES } from './agreements.js';
 export { normalizeViewQuery } from './saved-views.js';
 export { ORDER_EXPORT_COLUMNS, type OrderExportColumn } from './operations.js';
@@ -79,6 +80,7 @@ export const api = {
   exceptions,
   imports,
   agreements,
+  orderAgreements,
   files,
   reports,
   agentPay,

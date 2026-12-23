@@ -15,6 +15,8 @@ import { formatDate, formatMoney, formatTime, humanize } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { SettleButton } from './exceptions';
 import { DeleteOrder } from './deleted-orders';
+import { OrderAgreements } from './order-agreements';
+import { OrderManualLines } from './order-manual-lines';
 import { EditOrderDialog, PayoutDialog, TransitionDialog } from './order-dialogs';
 
 export type Order = ResponseOf<typeof api.orders.get>;
@@ -102,7 +104,15 @@ function OrderView({ order }: { order: Order }) {
               items={[
                 ['Sold', formatDate(order.saleDate)],
                 ['Install', formatDate(order.installDate)],
-                ['Products', order.products.map((product) => product.name).join(', ') || null],
+                [
+                  'Products',
+                  order.lines
+                    .map(
+                      (line) =>
+                        `${line.product.name}${line.quantity > 1 ? ` × ${line.quantity}` : ''}${line.detail ? ` (${line.detail})` : ''}`,
+                    )
+                    .join(', ') || null,
+                ],
                 ['Provider', humanize(order.provider)],
                 ['Order number', order.orderNumber],
                 ['Agent', order.agent.name],
@@ -160,6 +170,10 @@ function OrderView({ order }: { order: Order }) {
         </div>
         <History orderId={order.id} />
       </div>
+      {can('commission.rates') && <OrderManualLines orderId={order.id} />}
+      {order.files.length > 0 && can('agreements.inspect') && (
+        <OrderAgreements orderId={order.id} />
+      )}
       <TransitionDialog order={order} open={dialog === 'service'} onClose={close} />
       <PayoutDialog order={order} open={dialog === 'commission'} onClose={close} />
       <EditOrderDialog order={order} open={dialog === 'edit'} onClose={close} />

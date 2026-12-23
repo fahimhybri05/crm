@@ -17,6 +17,9 @@ import {
 } from './crypto.js';
 import { SessionService, type SignedInSession } from './session.service.js';
 
+/** The client, or a transaction of it. */
+type Db = Pick<PrismaClient, 'user' | 'recoveryCode'>;
+
 const MAX_FAILURES = 10;
 const LOCK_MS = 15 * 60 * 1000;
 const RECOVERY_CODES = 10;
@@ -124,6 +127,56 @@ export class AuthService {
     return { token: await this.sessions.upgrade(session.id), recoveryCodes };
   }
 
+  /**
+   * Turns off the user's own two-factor sign-in. Roles that require it (spec §13.1) keep it on.
+   * Both the password and a code are asked, so a session left open is not enough to weaken it.
+   */
+  async disableTwoFactor(
+    session: SignedInSession,
+    actor: Actor,
+    password: string,
+    code: string,
+  ): Promise<void> {
+    if (session.next === 'two_factor') throw new ApiError('two_factor_required');
+    if (!session.twoFactorEnabled) throw new ApiError('not_found');
+    if (session.twoFactorRequired) throw new ApiError('two_factor_mandatory');
+    const userId = session.user.id;
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new ApiError('invalid_credentials');
+    }
+    const passwordMatches =
+      user.passwordHash !== null && (await verify(user.passwordHash, password));
+    const secret = user.totpSecret && decrypt(user.totpSecret, this.config.appSecret);
+    // The code is used up in the same transaction, so a failed write leaves it usable.
+    const accepted = await this.prisma.$transaction(async (tx) => {
+      const codeAccepted =
+        passwordMatches &&
+        secret !== null &&
+        ((await this.useTotp(userId, secret, code, tx)) ||
+          (await this.useRecoveryCode(userId, code, tx)));
+      if (!codeAccepted) return false;
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          totpEnabledAt: null,
+          totpSecret: null,
+          totpLastStep: null,
+          failedSignIns: 0,
+          version: { increment: 1 },
+        },
+      });
+      await tx.recoveryCode.deleteMany({ where: { userId } });
+      await tx.session.deleteMany({ where: { userId, id: { not: session.id } } });
+      await audit(tx, actor, 'auth.two_factor_disabled', 'user', userId);
+      return true;
+    });
+    if (!accepted) {
+      await this.recordFailure(actor);
+      throw new ApiError('invalid_credentials');
+    }
+  }
+
   async changePassword(
     session: SignedInSession,
     actor: Actor,
@@ -153,18 +206,27 @@ export class AuthService {
   }
 
   /** Accepts each time step once, even when two requests arrive together. */
-  private async useTotp(userId: string, secret: string, code: string): Promise<boolean> {
+  private async useTotp(
+    userId: string,
+    secret: string,
+    code: string,
+    db: Db = this.prisma,
+  ): Promise<boolean> {
     const step = matchTotp(secret, code);
     if (step === null) return false;
-    const { count } = await this.prisma.user.updateMany({
+    const { count } = await db.user.updateMany({
       where: { id: userId, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
       data: { totpLastStep: step },
     });
     return count === 1;
   }
 
-  private async useRecoveryCode(userId: string, code: string): Promise<boolean> {
-    const { count } = await this.prisma.recoveryCode.updateMany({
+  private async useRecoveryCode(
+    userId: string,
+    code: string,
+    db: Db = this.prisma,
+  ): Promise<boolean> {
+    const { count } = await db.recoveryCode.updateMany({
       where: { userId, codeHash: recoveryHash(code), usedAt: null },
       data: { usedAt: new Date() },
     });

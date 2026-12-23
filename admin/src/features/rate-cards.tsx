@@ -41,6 +41,7 @@ const MODE_LABELS: Record<ProductSetting['mode'], string> = {
   own_rate: 'Own rate',
   same_as_product: 'Same as another product',
   flat: 'Flat amount',
+  manual: 'Typed on each order line',
 };
 
 interface Cell {
@@ -484,7 +485,7 @@ function ProductModes({
               unless the card sets one
             </span>
           ) : (
-            MODE_LABELS.own_rate
+            MODE_LABELS[original.mode]
           ),
       },
       ...(canSet
@@ -585,7 +586,10 @@ function ProductModeDialog({
     toast.success('Product saved');
   });
   const targets: Option[] = products
-    .filter((other) => other.id !== product.id && other.mode !== 'same_as_product')
+    .filter(
+      (other) =>
+        other.id !== product.id && other.mode !== 'same_as_product' && other.mode !== 'manual',
+    )
     .map((other) => [other.id, other.name] as const);
   const submit = handleSubmit((body) =>
     action.mutate(

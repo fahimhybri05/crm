@@ -18,7 +18,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | --- | --- | --- | --- |
 | `cursor` | string | no | nextCursor from the previous page. at most 500 characters |
 | `limit` | integer | no | minimum 1, maximum 200. Default: `50` |
-| `search` | string | no | Part of a name, account number or order number. at least 2 characters, at most 100 characters |
+| `search` | string | no | Part of a name, account number or order number. Users who may see contact details also find a phone number in any format (at least 4 digits) or an email address (text with "@"), and each order found that way is audited; API tokens never do. at least 2 characters, at most 100 characters |
 | `saleFrom` | date | no | Business date, YYYY-MM-DD |
 | `saleTo` | date | no | Business date, YYYY-MM-DD |
 | `installFrom` | date | no | Business date, YYYY-MM-DD |
@@ -33,7 +33,7 @@ Read [the overview](README.md) first: it explains sign-in, errors, paging and he
 | `productId` | UUID | no |  |
 | `province` | choice | no | One of: `AB`, `BC`, `MB`, `NB`, `NL`, `NS`, `NT`, `NU`, `ON`, `PE`, `QC`, `SK`, `YT` |
 | `hasExceptions` | choice | no | One of: `true`, `false` |
-| `sort` | choice | no | A minus sign means newest first. One of: `-saleDate`, `saleDate`, `-createdAt`, `createdAt`. Default: `-saleDate` |
+| `sort` | choice | no | A minus sign means newest first. Orders without an install date come last. One of: `-saleDate`, `saleDate`, `-installDate`, `installDate`, `-createdAt`, `createdAt`. Default: `-saleDate` |
 
 ### Response 200
 
@@ -225,6 +225,14 @@ Response shape, with example values:
 | `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
 | `files[].id` | UUID |  |
 | `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `lines` | list of object | One per product on the order |
+| `lines[].id` | UUID |  |
+| `lines[].product` | object |  |
+| `lines[].product.id` | UUID |  |
+| `lines[].product.code` | string |  |
+| `lines[].product.name` | string |  |
+| `lines[].quantity` | integer |  |
+| `lines[].detail` | string or null | The plan the line is for, such as a mobile plan |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -323,6 +331,18 @@ Response shape, with example values:
     {
       "id": "01900000-0000-7000-8000-000000000001",
       "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
+  "lines": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text"
     }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",
@@ -460,6 +480,7 @@ Response shape, with example values:
 | `lines[].productId` | UUID | yes |  |
 | `lines[].quantity` | integer | no | minimum 1, maximum 100. Default: `1` |
 | `lines[].monthlyPriceCents` | integer or null | no | minimum 0 |
+| `lines[].detail` | string or null | no | The plan the line is for, such as a mobile plan. at most 200 characters |
 | `note` | string or null | no | at most 5000 characters |
 | `leadId` | UUID or null | no | The lead this order comes from. The lead becomes converted, linked to the order |
 
@@ -529,6 +550,14 @@ Response shape, with example values:
 | `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
 | `files[].id` | UUID |  |
 | `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `lines` | list of object | One per product on the order |
+| `lines[].id` | UUID |  |
+| `lines[].product` | object |  |
+| `lines[].product.id` | UUID |  |
+| `lines[].product.code` | string |  |
+| `lines[].product.name` | string |  |
+| `lines[].quantity` | integer |  |
+| `lines[].detail` | string or null | The plan the line is for, such as a mobile plan |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -656,6 +685,18 @@ Response shape, with example values:
       "uploadedAt": "2027-01-04T17:30:00.000Z"
     }
   ],
+  "lines": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text"
+    }
+  ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"
 }
@@ -771,6 +812,14 @@ Response shape, with example values:
 | `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
 | `files[].id` | UUID |  |
 | `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `lines` | list of object | One per product on the order |
+| `lines[].id` | UUID |  |
+| `lines[].product` | object |  |
+| `lines[].product.id` | UUID |  |
+| `lines[].product.code` | string |  |
+| `lines[].product.name` | string |  |
+| `lines[].quantity` | integer |  |
+| `lines[].detail` | string or null | The plan the line is for, such as a mobile plan |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -876,6 +925,18 @@ Response shape, with example values:
       "uploadedAt": "2027-01-04T17:30:00.000Z"
     }
   ],
+  "lines": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text"
+    }
+  ],
   "createdAt": "2027-01-04T17:30:00.000Z",
   "updatedAt": "2027-01-04T17:30:00.000Z"
 }
@@ -893,7 +954,7 @@ Response shape, with example values:
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
-| `search` | string | no | Part of a name, account number or order number. at least 2 characters, at most 100 characters |
+| `search` | string | no | Part of a name, account number or order number. Users who may see contact details also find a phone number in any format (at least 4 digits) or an email address (text with "@"), and each order found that way is audited; API tokens never do. at least 2 characters, at most 100 characters |
 | `saleFrom` | date | no | Business date, YYYY-MM-DD |
 | `saleTo` | date | no | Business date, YYYY-MM-DD |
 | `installFrom` | date | no | Business date, YYYY-MM-DD |
@@ -1338,6 +1399,14 @@ Response shape, with example values:
 | `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
 | `files[].id` | UUID |  |
 | `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `lines` | list of object | One per product on the order |
+| `lines[].id` | UUID |  |
+| `lines[].product` | object |  |
+| `lines[].product.id` | UUID |  |
+| `lines[].product.code` | string |  |
+| `lines[].product.name` | string |  |
+| `lines[].quantity` | integer |  |
+| `lines[].detail` | string or null | The plan the line is for, such as a mobile plan |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -1442,6 +1511,18 @@ Response shape, with example values:
     {
       "id": "01900000-0000-7000-8000-000000000001",
       "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
+  "lines": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text"
     }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",
@@ -1579,6 +1660,14 @@ curl -X POST "$API/orders/01900000-0000-7000-8000-000000000001/delete" \
 | `files` | list of object | Agreement PDFs attached to the order. Download with GET /files/:id |
 | `files[].id` | UUID |  |
 | `files[].uploadedAt` | timestamp | UTC time, ISO 8601 |
+| `lines` | list of object | One per product on the order |
+| `lines[].id` | UUID |  |
+| `lines[].product` | object |  |
+| `lines[].product.id` | UUID |  |
+| `lines[].product.code` | string |  |
+| `lines[].product.name` | string |  |
+| `lines[].quantity` | integer |  |
+| `lines[].detail` | string or null | The plan the line is for, such as a mobile plan |
 | `createdAt` | timestamp | UTC time, ISO 8601 |
 | `updatedAt` | timestamp | UTC time, ISO 8601 |
 
@@ -1677,6 +1766,18 @@ Response shape, with example values:
     {
       "id": "01900000-0000-7000-8000-000000000001",
       "uploadedAt": "2027-01-04T17:30:00.000Z"
+    }
+  ],
+  "lines": [
+    {
+      "id": "01900000-0000-7000-8000-000000000001",
+      "product": {
+        "id": "01900000-0000-7000-8000-000000000001",
+        "code": "text",
+        "name": "text"
+      },
+      "quantity": 1,
+      "detail": "text"
     }
   ],
   "createdAt": "2027-01-04T17:30:00.000Z",

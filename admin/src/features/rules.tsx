@@ -373,6 +373,16 @@ function RulesForm({ latest, canEdit }: { latest: Version; canEdit: boolean }) {
               }
             />
             <WholeNumberField
+              label="Commission statements: months after upload"
+              min={12}
+              max={240}
+              value={config.retention.statementMonths}
+              disabled={!canEdit}
+              onChange={(value) =>
+                change({ retention: { ...config.retention, statementMonths: value } })
+              }
+            />
+            <WholeNumberField
               label="Order status lookup log: days kept"
               min={7}
               max={365}
@@ -570,6 +580,44 @@ function CommissionRules({
             </div>
           )}
         </fieldset>
+        <div className="grid gap-4 md:grid-cols-2">
+          <SelectField
+            label="Amounts typed on a mobile line are"
+            options={[
+              ['line', 'For the whole line'],
+              ['unit', 'Per unit (times the quantity)'],
+            ]}
+            value={value.manualAmounts.per}
+            disabled={!canEdit}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                manualAmounts: {
+                  ...value.manualAmounts,
+                  per: event.target.value as CommissionPolicy['manualAmounts']['per'],
+                },
+              })
+            }
+          />
+          <SelectField
+            label="The month's multiplier on a typed agent amount"
+            options={[
+              ['yes', 'Applies'],
+              ['no', 'Does not apply'],
+            ]}
+            value={value.manualAmounts.agentMultiplier ? 'yes' : 'no'}
+            disabled={!canEdit}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                manualAmounts: {
+                  ...value.manualAmounts,
+                  agentMultiplier: event.target.value === 'yes',
+                },
+              })
+            }
+          />
+        </div>
         <SuggestionRules
           rules={value.multiplierSuggestions}
           canEdit={canEdit}

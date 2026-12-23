@@ -97,6 +97,8 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       const params = {
         id: missingId,
         rowId: missingId,
+        itemId: missingId,
+        lineId: missingId,
         month: '2026-12',
         version: 1,
         slug: 'Not_A_Slug',
@@ -117,7 +119,14 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     for (const endpoint of allEndpoints.filter((e) => e.permission)) {
       const { status } = await client.raw(
         toHttpRequest(endpoint, {
-          params: { id: missingId, rowId: missingId, month: '2026-12', version: 1 },
+          params: {
+            id: missingId,
+            rowId: missingId,
+            itemId: missingId,
+            lineId: missingId,
+            month: '2026-12',
+            version: 1,
+          },
         } as never),
       );
       expect(status, `${endpoint.method} ${endpoint.path}`).toBe(403);
@@ -171,6 +180,79 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       const third = world.client();
       await third.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
       await third.fails(api.auth.verifyTwoFactor, { body: recovery });
+    });
+
+    it('lets a user turn their own two-factor off, unless a role requires it', async () => {
+      const { email } = await world.createUser('data_entry');
+      const client = world.client();
+      await client.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      const off = { password: PASSWORD, code: '123456' };
+      expect((await client.fails(api.auth.disableTwoFactor, { body: off })).code).toBe('not_found');
+      const { secret } = await client.ok(api.auth.startTwoFactor);
+      const { recoveryCodes } = await client.ok(api.auth.confirmTwoFactor, {
+        body: { code: totpAt(secret, totpStep()) },
+      });
+      expect(await client.ok(api.auth.me)).toMatchObject({
+        twoFactorEnabled: true,
+        twoFactorRequired: false,
+      });
+      const other = world.client();
+      await other.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
+      // A session still waiting for its code cannot turn two-factor off.
+      expect(
+        (
+          await other.fails(api.auth.disableTwoFactor, {
+            body: { password: PASSWORD, code: recoveryCodes[1] ?? '' },
+          })
+        ).code,
+      ).toBe('two_factor_required');
+      await other.ok(api.auth.verifyTwoFactor, { body: { code: recoveryCodes[2] ?? '' } });
+      // The right password with a wrong code is refused and counts towards the lockout.
+      expect(
+        (
+          await client.fails(api.auth.disableTwoFactor, {
+            body: { password: PASSWORD, code: 'wrong-code' },
+          })
+        ).code,
+      ).toBe('invalid_credentials');
+      const counted = await world.app.prisma.user.findFirstOrThrow({
+        where: { email },
+        select: { failedSignIns: true },
+      });
+      expect(counted.failedSignIns).toBeGreaterThan(0);
+      const recovery = recoveryCodes[0] ?? '';
+      // A wrong password refuses even with a good code, and does not use the code up.
+      expect(
+        (
+          await client.fails(api.auth.disableTwoFactor, {
+            body: { password: 'wrong password', code: recovery },
+          })
+        ).code,
+      ).toBe('invalid_credentials');
+      await client.ok(api.auth.disableTwoFactor, { body: { password: PASSWORD, code: recovery } });
+      expect(await client.ok(api.auth.me)).toMatchObject({ twoFactorEnabled: false, next: null });
+      expect((await other.fails(api.auth.me)).code).toBe('not_signed_in');
+      const again = world.client();
+      expect((await again.ok(api.auth.signIn, { body: { email, password: PASSWORD } })).next).toBe(
+        null,
+      );
+      const audited = await world.app.prisma.auditLog.count({
+        where: { action: 'auth.two_factor_disabled' },
+      });
+      expect(audited).toBeGreaterThan(0);
+
+      const finance = await world.createUser('finance');
+      const required = world.client();
+      await required.ok(api.auth.signIn, { body: { email: finance.email, password: PASSWORD } });
+      const financeSecret = (await required.ok(api.auth.startTwoFactor)).secret;
+      const financeCodes = await required.ok(api.auth.confirmTwoFactor, {
+        body: { code: totpAt(financeSecret, totpStep()) },
+      });
+      expect((await required.ok(api.auth.me)).twoFactorRequired).toBe(true);
+      const refused = await required.fails(api.auth.disableTwoFactor, {
+        body: { password: PASSWORD, code: financeCodes.recoveryCodes[0] ?? '' },
+      });
+      expect(refused.code).toBe('two_factor_mandatory');
     });
 
     it('ends other sessions when the password changes', async () => {
@@ -929,6 +1011,87 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       if (!home) throw new Error('no internet product');
       return [{ productId: home.id }];
     };
+
+    it('finds orders by phone in any format and by email, for users who may see them', async () => {
+      const suffix = provider === 'mysql' ? '88' : '77';
+      const email = `findme-${provider}@example.test`;
+      const order = await createOrder({
+        customer: {
+          type: 'person',
+          firstName: 'Searchable',
+          lastName: 'Person',
+          phone: `604-555-01${suffix}`,
+          email,
+        },
+      });
+      const ids = async (search: string, client = owner) =>
+        (await client.ok(api.orders.list, { query: { search, limit: 200 } })).items.map(
+          (item) => item.id,
+        );
+      expect(await ids(`(604) 555-01${suffix}`)).toContain(order.id);
+      expect(await ids(`+1 604 555 01${suffix}`)).toContain(order.id);
+      expect(await ids(`findme-${provider}@`)).toContain(order.id);
+      expect(await ids(email.toUpperCase())).toContain(order.id);
+      // Each find by contact is audited without the search text.
+      const searched = await world.app.prisma.auditLog.findMany({
+        where: { action: 'orders.contact_searched', entityId: order.id },
+        select: { diff: true },
+      });
+      expect(searched.map((entry) => JSON.stringify(entry.diff)).sort()).toEqual([
+        '{"by":"email"}',
+        '{"by":"email"}',
+        '{"by":"phone"}',
+        '{"by":"phone"}',
+      ]);
+      // Contact details are masked for data entry, so a match would reveal them.
+      expect(await ids(`604555 01${suffix}`, dataEntry)).not.toContain(order.id);
+      expect(await ids(email, dataEntry)).not.toContain(order.id);
+      // The account number stays searchable for everyone.
+      expect(await ids(order.accountNumber ?? '', dataEntry)).toContain(order.id);
+    });
+
+    it('sorts by install date, with orders not yet scheduled last, across pages', async () => {
+      const marker = `Sortable${provider}`;
+      const customer = {
+        type: 'person',
+        firstName: marker,
+        lastName: 'Order',
+        phone: '604-555-0123',
+        email: 'jane@example.com',
+      };
+      const made: string[] = [];
+      for (const installDate of [null, '2030-01-03', '2030-01-01', null, '2030-01-02']) {
+        const { id } = await createOrder({ customer, ...(installDate && { installDate }) });
+        made.push(id);
+      }
+      const walk = async (sort: 'installDate' | '-installDate') => {
+        const seen: (string | null)[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await owner.ok(api.orders.list, {
+            query: { search: marker.toLowerCase(), sort, limit: 2, ...(cursor && { cursor }) },
+          });
+          seen.push(...page.items.map((item) => item.installDate));
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+        return seen;
+      };
+      expect(await walk('installDate')).toEqual([
+        '2030-01-01',
+        '2030-01-02',
+        '2030-01-03',
+        null,
+        null,
+      ]);
+      expect(await walk('-installDate')).toEqual([
+        '2030-01-03',
+        '2030-01-02',
+        '2030-01-01',
+        null,
+        null,
+      ]);
+      expect(made).toHaveLength(5);
+    });
 
     it('infers the order type, keeps a chosen one, and filters by it', async () => {
       const lines = await homeLines();
@@ -1885,6 +2048,120 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect((await linesOf(id, 'dealer')).items).toEqual([]);
     });
 
+    it('pays a mobile line the amounts typed on it, and reprices it when they change', async () => {
+      const suffix = provider === 'mysql' ? 'M' : 'P';
+      const mobile = await owner.ok(api.reference.createProduct, {
+        body: { code: `MOBILE_TEST_${suffix}`, name: `Mobile test ${suffix}`, category: 'mobile' },
+      });
+      await owner.ok(
+        api.commission.setProductMode,
+        {
+          params: { id: mobile.id },
+          body: { mode: 'manual', refProductId: null, flatAmountCents: null },
+        },
+        { version: mobile.version },
+      );
+      const settings = await owner.ok(api.commission.settings);
+      const gig = settings.products.find((item) => item.id === productId);
+      const copying = await owner.fails(
+        api.commission.setProductMode,
+        {
+          params: { id: productId },
+          body: { mode: 'same_as_product', refProductId: mobile.id, flatAmountCents: null },
+        },
+        { version: gig?.version ?? 0 },
+      );
+      expect(copying.code).toBe('validation_failed');
+
+      const { id } = await install({
+        agentId: engineAgentId,
+        lines: [{ productId: mobile.id, detail: 'Unlimited 50 GB' }],
+      });
+      const order = await owner.ok(api.orders.get, { params: { id } });
+      expect(order.orderType).toBe('mobile');
+      expect(order.lines).toMatchObject([{ detail: 'Unlimited 50 GB', quantity: 1 }]);
+      await world.runJobs();
+      expect((await linesOf(id, 'agent')).items).toMatchObject([
+        { kind: 'earn', amountCents: 0, rateMissing: true },
+      ]);
+
+      const listed = await owner.ok(api.commission.manualLines, { params: { id } });
+      const [line] = listed.items;
+      expect(line).toMatchObject({ detail: 'Unlimited 50 GB', agentAmountCents: null });
+      const lineId = line?.lineId ?? '';
+      const amounts = { agentAmountCents: 4000, dealerAmountCents: 9000 };
+      const stale = await owner.fails(
+        api.commission.setManualLine,
+        { params: { id, lineId }, body: amounts },
+        { version: listed.orderVersion - 1 },
+      );
+      expect(stale.code).toBe('version_conflict');
+      const admin = await world.as('admin');
+      expect(
+        (
+          await admin.fails(
+            api.commission.setManualLine,
+            { params: { id, lineId }, body: amounts },
+            { version: listed.orderVersion },
+          )
+        ).code,
+      ).toBe('forbidden');
+      const saved = await owner.ok(
+        api.commission.setManualLine,
+        { params: { id, lineId }, body: amounts },
+        { version: listed.orderVersion },
+      );
+      expect(saved.item).toMatchObject(amounts);
+      await world.runJobs();
+      // Newest first: the typed amount replaces the $0 line, which is voided.
+      expect((await linesOf(id, 'dealer')).items).toMatchObject([
+        { kind: 'earn', amountCents: 9000, rateMissing: false },
+        { kind: 'void', amountCents: 0 },
+        { kind: 'earn', amountCents: 0, rateMissing: true },
+      ]);
+      const agentLines = (await linesOf(id, 'agent')).items;
+      expect(agentLines[0]).toMatchObject({
+        kind: 'earn',
+        amountCents: 4000,
+        rateMissing: false,
+      });
+
+      // The same amounts again change nothing; a product without typed amounts is refused.
+      const again = await owner.ok(
+        api.commission.setManualLine,
+        { params: { id, lineId }, body: amounts },
+        { version: saved.orderVersion },
+      );
+      await world.runJobs();
+      expect((await linesOf(id, 'agent')).items).toHaveLength(agentLines.length);
+      const plain = await install({ agentId: engineAgentId });
+      const plainLines = await owner.ok(api.commission.manualLines, { params: { id: plain.id } });
+      expect(plainLines.items).toEqual([]);
+      const plainOrder = await owner.ok(api.orders.get, { params: { id: plain.id } });
+      const refused = await owner.fails(
+        api.commission.setManualLine,
+        { params: { id: plain.id, lineId: plainOrder.lines[0]?.id ?? '' }, body: amounts },
+        { version: plainLines.orderVersion },
+      );
+      expect(refused.code).toBe('not_manual_line');
+      // A line is found only on its own order, and an unknown order is not found.
+      const elsewhere = await owner.fails(
+        api.commission.setManualLine,
+        { params: { id: plain.id, lineId }, body: amounts },
+        { version: plainLines.orderVersion },
+      );
+      expect(elsewhere.code).toBe('not_found');
+      const unknown = await owner.fails(api.commission.manualLines, {
+        params: { id: missingId },
+      });
+      expect(unknown.code).toBe('not_found');
+      const audited = await world.app.prisma.auditLog.count({
+        where: { action: 'order_line.amounts_set', entityId: lineId },
+      });
+      expect(audited).toBe(2);
+      expect(again.orderVersion).toBe(saved.orderVersion + 1);
+    });
+
     it('refuses a product that takes its rate from itself', async () => {
       const settings = await owner.ok(api.commission.settings);
       const product = settings.products.find((item) => item.id === productId);
@@ -2766,6 +3043,100 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { version: orphaned.version },
       );
       expect(retried).toMatchObject({ status: 'processing', orderId: null, orderDeleted: false });
+    });
+
+    it('shows the raw text, compares it with the order and reads it again on request', async () => {
+      const account = nextAccount();
+      const batch = await newBatch(owner, { agentId, sourceId });
+      const uploaded = await uploadPdf(batch.id, textPdf(agreementLines(account)));
+      await world.runJobs();
+      const item = await read(uploaded.body.id);
+      const confirmed = await owner.ok(
+        api.agreements.confirm,
+        {
+          params: { id: item.id },
+          body: { order: orderBody({ accountNumber: account, saleDate: '2026-12-03' }) },
+        },
+        { version: item.version },
+      );
+      const orderId = confirmed.orderId ?? '';
+      const list = () => owner.ok(api.orderAgreements.list, { params: { id: orderId } });
+
+      const first = await list();
+      expect(first.items).toHaveLength(1);
+      const [agreement] = first.items;
+      expect(agreement).toMatchObject({
+        itemId: item.id,
+        fileId: item.fileId,
+        fileRemoved: false,
+        rereadRequestedAt: null,
+      });
+      const [reading] = agreement?.readings ?? [];
+      expect(reading?.text).toContain(account);
+      // The order was saved for another name than the agreement shows; the account agrees.
+      expect(reading?.differences).toContainEqual({
+        field: 'customerName',
+        read: 'Test Customer',
+        saved: 'Jane Example',
+      });
+      expect(reading?.differences.map((difference) => difference.field)).not.toContain(
+        'accountNumber',
+      );
+      const viewed = await world.app.prisma.auditLog.count({
+        where: { action: 'agreement.text_viewed', entityId: orderId },
+      });
+      expect(viewed).toBe(1);
+
+      // Only the Super Admin holds the permission at first, and other orders are not found.
+      const admin = await world.as('admin');
+      expect((await admin.fails(api.orderAgreements.list, { params: { id: orderId } })).code).toBe(
+        'forbidden',
+      );
+      const other = await createOrder();
+      expect(
+        (
+          await owner.fails(api.orderAgreements.reread, {
+            params: { id: other.id, itemId: item.id },
+          })
+        ).code,
+      ).toBe('not_found');
+
+      const asked = await owner.ok(api.orderAgreements.reread, {
+        params: { id: orderId, itemId: item.id },
+      });
+      expect(asked.rereadRequestedAt).not.toBeNull();
+      await owner.ok(api.orderAgreements.reread, { params: { id: orderId, itemId: item.id } });
+      const requests = await world.app.prisma.auditLog.count({
+        where: { action: 'agreement.reread_requested', entityId: item.id },
+      });
+      expect(requests).toBe(1);
+
+      await world.runJobs();
+      const after = await list();
+      expect(after.items[0]).toMatchObject({ rereadRequestedAt: null, rereadError: null });
+      expect(after.items[0]?.readings).toHaveLength(2);
+      // The confirmed agreement and its order are untouched by the new reading.
+      expect(await read(item.id)).toMatchObject({ status: 'confirmed', orderId });
+      const order = await owner.ok(api.orders.get, { params: { id: orderId } });
+      expect(order.customer.name).toBe('Jane Example');
+      // The item keeps the reading it was confirmed from.
+      expect((await read(item.id)).method).toBe('text');
+
+      expect(
+        (await owner.fails(api.orderAgreements.list, { params: { id: missingId } })).code,
+      ).toBe('not_found');
+      // A file removed under the retention rules cannot be read again.
+      await world.app.prisma.storedFile.update({
+        where: { id: item.fileId },
+        data: { purgedAt: new Date() },
+      });
+      expect(
+        (
+          await owner.fails(api.orderAgreements.reread, {
+            params: { id: orderId, itemId: item.id },
+          })
+        ).code,
+      ).toBe('agreement_file_removed');
     });
 
     it('refuses a K number as an order number while its meaning is unconfirmed', async () => {
@@ -4010,6 +4381,12 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect((await bearer(token, api.leads.list, { query: { limit: 5, q: 'jane' } })).status).toBe(
         200,
       );
+      const { token: orderToken } = await issue(['orders', 'contact_details']);
+      const byPhone = await bearer(orderToken, api.orders.list, {
+        query: { limit: 5, search: '6045550123' },
+      });
+      expect(byPhone.status).toBe(200);
+      expect((byPhone.body as { items: unknown[] }).items).toEqual([]);
     });
 
     it('opens to tokens only GET endpoints and the reveals of contact details', () => {
@@ -4293,6 +4670,33 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       for (const row of rows) sheet.addRow(row);
       return Buffer.from(await book.xlsx.writeBuffer());
     };
+    /** Every item of a list, read a page of 2 at a time. */
+    const allOf = async <T>(
+      read: (query: { limit: number; cursor?: string }) => Promise<{
+        items: T[];
+        nextCursor: string | null;
+      }>,
+    ): Promise<T[]> => {
+      const items: T[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await read({ limit: 2, ...(cursor && { cursor }) });
+        items.push(...page.items);
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      return items;
+    };
+    const planOf = async (id: string) => ({
+      changes: await allOf((query) =>
+        owner.ok(api.reconciliation.planChanges, { params: { id }, query }),
+      ),
+      reviews: await allOf((query) =>
+        owner.ok(api.reconciliation.planReviews, { params: { id }, query }),
+      ),
+      missing: await allOf((query) =>
+        owner.ok(api.reconciliation.planMissing, { params: { id }, query }),
+      ),
+    });
 
     it('maps, matches, previews and applies a statement once', async () => {
       const accounts = Array.from({ length: 6 }, nextAccount);
@@ -4330,6 +4734,8 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         [accounts[4] ?? '', 'Jane Example', null, '1.5GIG', 60, null],
         ['099-9999-9999', 'Nobody Known', null, '1.5GIG', 50, null],
         [accounts[5] ?? '', 'Jane Example', null, '1.5GIG', 'n/a', 'Pending'],
+        // A totals line is not a payment.
+        ['Total', null, null, null, 285.5, null],
       ]);
 
       const uploaded = await uploadStatement(file);
@@ -4345,7 +4751,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         plan: null,
         suggestedMapping: { account: 0, name: 1, phone: 2, product: 3, amount: 4, memo: 5 },
       });
-      expect(statement.preview).toHaveLength(7);
+      expect(statement.preview).toHaveLength(8);
       const duplicate = await uploadStatement(file);
       expect(duplicate.status).toBe(409);
       const refused = await dataEntry.sendFile(
@@ -4373,23 +4779,34 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { version: statement.version },
       );
       expect(mapped.status).toBe('previewed');
-      expect(mapped.counts).toEqual({ rows: 7, green: 4, amber: 1, red: 1, ignored: 1 });
-      const plan = mapped.plan;
-      const changeFor = (id: string) => plan?.changes.find((item) => item.order.id === id);
-      const reviewFor = (id: string) => plan?.reviews.find((item) => item.order.id === id);
+      expect(mapped.counts).toEqual({ rows: 8, green: 4, amber: 1, red: 1, ignored: 2 });
+      const plan = await planOf(statement.id);
+      expect(mapped.plan).toMatchObject({
+        paid: 2,
+        clawedBack: 0,
+        reviews: 3,
+        missing: plan.missing.length,
+        markMissing: plan.missing.filter((item) => item.willMarkMissing).length,
+        zeroLines: 1,
+      });
+      // Pages are in order id order and never repeat an order.
+      const reviewIds = plan.reviews.map((item) => item.order.id);
+      expect(reviewIds).toEqual([...reviewIds].sort());
+      expect(new Set(plan.missing.map((item) => item.order.id)).size).toBe(plan.missing.length);
+      const changeFor = (id: string) => plan.changes.find((item) => item.order.id === id);
+      const reviewFor = (id: string) => plan.reviews.find((item) => item.order.id === id);
       expect(changeFor(paid.id)).toMatchObject({ to: 'paid', netCents: 12050 });
       expect(changeFor(byPhone.id)).toMatchObject({ to: 'paid', netCents: 8000 });
       expect(reviewFor(clawback.id)).toMatchObject({ reason: 'never_paid', netCents: -2500 });
       expect(reviewFor(zero.id)).toMatchObject({ reason: 'cancelled_by_provider', netCents: 0 });
       expect(reviewFor(booked.id)).toMatchObject({ reason: 'not_installed' });
-      expect(plan?.missing).toContainEqual(
+      expect(plan.missing).toContainEqual(
         expect.objectContaining({
           order: expect.objectContaining({ id: absent.id }),
           willMarkMissing: true,
         }),
       );
-      expect(plan?.zeroLines).toBe(1);
-      const missingIds = plan?.missing.map((item) => item.order.id);
+      const missingIds = plan.missing.map((item) => item.order.id);
       // Listed without an amount is still listed; another provider's order is not this statement's.
       expect(missingIds).not.toContain(listedWithoutAmount.id);
       expect(missingIds).not.toContain(otherProvider.id);
@@ -4438,8 +4855,9 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { params: { id: statement.id }, body: { headerRow: 2, mapping } },
         { version: current.version },
       );
-      expect(remapped.plan?.changes.map((item) => item.order.id)).toContain(absent.id);
-      expect(remapped.plan?.missing.map((item) => item.order.id)).not.toContain(absent.id);
+      const replanned = await planOf(statement.id);
+      expect(replanned.changes.map((item) => item.order.id)).toContain(absent.id);
+      expect(replanned.missing.map((item) => item.order.id)).not.toContain(absent.id);
 
       expect((await finance.fails(api.reconciliation.list)).code).toBe('forbidden');
       expect(
@@ -4491,8 +4909,8 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { version: remapped.version },
       );
       expect(again).toEqual(applied);
-      const result = await owner.ok(api.reconciliation.get, { params: { id: statement.id } });
-      expect(result.plan?.changes.map((item) => item.order.id)).toEqual(
+      const result = await planOf(statement.id);
+      expect(result.changes.map((item) => item.order.id)).toEqual(
         expect.arrayContaining([paid.id, byPhone.id, absent.id]),
       );
       const reference = `reconciliation:${statement.id}`;
@@ -4548,12 +4966,46 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         { params: { id: next.body.id }, body: { headerRow: 0, mapping } },
         { version: next.body.version },
       );
-      expect(nextMapped.plan?.changes.map((item) => item.order.id)).not.toContain(paid.id);
+      expect(nextMapped.plan?.paid).toBe(0);
+      const nextPlan = await planOf(next.body.id);
+      expect(nextPlan.changes.map((item) => item.order.id)).not.toContain(paid.id);
       const listed = await owner.ok(api.reconciliation.list, { query: { month } });
       expect(listed.items.map((item) => item.id)).toEqual(
         expect.arrayContaining([statement.id, next.body.id]),
       );
       await expect(prisma.reconciliationRow.deleteMany({})).rejects.toThrow(/reconciliation_rows/);
+    });
+
+    it('reads order numbers Excel saved as numbers and lists the providers', async () => {
+      const orderNumber = `000${provider === 'mysql' ? '2' : '1'}${String(Date.now()).slice(-9)}`;
+      const order = await install({ orderNumber });
+      const uploaded = await uploadStatement(
+        await workbook([
+          ['Order', 'Amount'],
+          // Excel keeps the 13-digit order number as a number and drops its leading zeros.
+          [Number(orderNumber), 75],
+          ['Grand total', 75],
+        ]),
+        'numbers',
+      );
+      expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+      const mapped = await owner.ok(
+        api.reconciliation.setMapping,
+        {
+          params: { id: uploaded.body.id },
+          body: { headerRow: 0, mapping: { orderNumber: 0, amount: 1 } },
+        },
+        { version: uploaded.body.version },
+      );
+      expect(mapped.counts).toEqual({ rows: 2, green: 1, amber: 0, red: 0, ignored: 1 });
+      const rows = await owner.ok(api.reconciliation.rows, { params: { id: uploaded.body.id } });
+      expect(rows.items[0]).toMatchObject({ match: 'order_number', order: { id: order.id } });
+      expect(rows.items[1]).toMatchObject({ highlight: 'ignored', amountCents: null });
+
+      const providers = await owner.ok(api.reconciliation.providers);
+      expect(providers.items).toContain('rogers');
+      expect(providers.items).toEqual([...providers.items].sort());
+      expect((await dataEntry.fails(api.reconciliation.providers)).code).toBe('forbidden');
     });
 
     it('refuses files it cannot read', async () => {
@@ -4877,6 +5329,11 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         },
       });
 
+      // A line's plan text is typed by hand, so it may name the customer.
+      await prisma().orderLine.updateMany({
+        where: { orderId: order.id },
+        data: { detail: 'Plan for Olive' },
+      });
       const before = await owner.ok(api.retention.summary);
       // Nothing of the new records is due until it is old enough.
       expect(before.due).toMatchObject({ customers: 0, leads: 0 });
@@ -4922,9 +5379,11 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect(customer.addresses.every((a) => a.street === null && a.rawText === '')).toBe(true);
       const kept = await prisma().order.findUniqueOrThrow({
         where: { id: order.id },
-        include: { notes: true, files: true },
+        include: { notes: true, files: true, lines: true },
       });
       expect(kept).toMatchObject({ serviceStatus: 'cancelled', commissionStatus: 'void' });
+      expect(kept.lines.length).toBeGreaterThan(0);
+      expect(kept.lines.every((line) => line.detail === null)).toBe(true);
       expect(kept.searchText).not.toContain('olive');
       expect(kept.notes.map((note) => note.body)).toEqual(['']);
       expect(kept.files[0]).toMatchObject({ id: file.id, originalName: '' });
@@ -4991,6 +5450,84 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
           .code,
       ).toBe('already_purged');
       expect((await owner.ok(api.retention.summary)).due).toMatchObject({ customers: 0, leads: 0 });
+
+      // A commission statement goes on its own period: its file and the cells of its rows.
+      const old = await owner.sendFile(
+        `/reconciliation/imports?month=${today.slice(0, 7)}&sender=retention-check`,
+        Buffer.from('Account,Customer,Amount\n099-0000-0002,Olive Oldcustomer,10.00\n'),
+        'old-statement.csv',
+        'text/csv',
+      );
+      expect(old.status).toBe(201);
+      const oldStatement = old.body as ResponseOf<typeof api.reconciliation.upload>;
+      const oldMapped = await owner.ok(
+        api.reconciliation.setMapping,
+        {
+          params: { id: oldStatement.id },
+          body: { headerRow: 0, mapping: { account: 0, name: 1, amount: 2 } },
+        },
+        { version: oldStatement.version },
+      );
+      expect(oldMapped.plan).not.toBeNull();
+      const { fileId } = await prisma().reconciliationImport.update({
+        where: { id: oldStatement.id },
+        data: { createdAt: yearsAgo(3) },
+      });
+      await prisma().storedFile.update({
+        where: { id: fileId },
+        data: { createdAt: yearsAgo(3) },
+      });
+      const dueFiles = await owner.ok(api.retention.due, {
+        query: { kind: 'agreements', limit: 50 },
+      });
+      expect(dueFiles.items.map((item) => item.id)).not.toContain(fileId);
+      const dueStatements = await owner.ok(api.retention.due, {
+        query: { kind: 'statements', limit: 50 },
+      });
+      expect(dueStatements.items).toEqual([
+        expect.objectContaining({ id: oldStatement.id, label: 'old-statement.csv' }),
+      ]);
+      await owner.ok(api.retention.purge, { body: { kind: 'statements', count: 1 } });
+      const purgedStatement = await owner.ok(api.reconciliation.get, {
+        params: { id: oldStatement.id },
+      });
+      expect(purgedStatement.purgedAt).not.toBeNull();
+      expect(purgedStatement.fileName).toBe('');
+      // Its memos are gone, so no plan is worked out from what is left.
+      expect(purgedStatement.plan).toBeNull();
+      expect(
+        (
+          await owner.fails(api.reconciliation.planChanges, {
+            params: { id: oldStatement.id },
+          })
+        ).code,
+      ).toBe('statement_not_mapped');
+      const statementRows = await prisma().reconciliationRow.findMany({
+        where: { importId: oldStatement.id },
+      });
+      expect(statementRows.length).toBeGreaterThan(0);
+      expect(statementRows.every((row) => JSON.stringify(row.cells) === '[]')).toBe(true);
+      expect(
+        (
+          await owner.fails(
+            api.reconciliation.setMapping,
+            {
+              params: { id: oldStatement.id },
+              body: { headerRow: 0, mapping: { account: 0, amount: 2 } },
+            },
+            { version: purgedStatement.version },
+          )
+        ).code,
+      ).toBe('already_purged');
+      expect(
+        (
+          await owner.fails(
+            api.reconciliation.apply,
+            { params: { id: oldStatement.id } },
+            { version: purgedStatement.version },
+          )
+        ).code,
+      ).toBe('already_purged');
     });
 
     it('purges one person on request, never while money is unsettled', async () => {
