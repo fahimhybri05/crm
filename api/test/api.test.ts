@@ -1,7 +1,7 @@
 import { api, allEndpoints, toHttpRequest, type Endpoint, type ResponseOf } from '@crm/contracts';
 import { Prisma, SYSTEM_USER_ID } from '@crm/db';
 import { apiTokenMayCall, PERMISSIONS, RETENTION_DEFAULTS, type ApiTokenScope } from '@crm/domain';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { sha256, totpAt, totpStep } from '../src/auth/crypto.js';
 import { businessToday, addDays } from '../src/common/format.js';
 import { issueFormToken } from '../src/website/form-token.js';
@@ -27,6 +27,10 @@ import ExcelJS from 'exceljs';
 
 const today = businessToday('America/Vancouver');
 const missingId = '01900000-0000-7000-8000-00000000ffff';
+const roleTwoFactor = (code: string, required: boolean) => ({
+  params: { code },
+  body: { required },
+});
 
 describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
   let world: World;
@@ -102,6 +106,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         month: '2026-12',
         version: 1,
         slug: 'Not_A_Slug',
+        code: 'nope',
       };
       const { status } = await visitor.raw(
         toHttpRequest(endpoint, { params } as never, { version: 1, idempotencyKey: 'abcdefgh' }),
@@ -126,6 +131,7 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
             lineId: missingId,
             month: '2026-12',
             version: 1,
+            code: 'nope',
           },
         } as never),
       );
@@ -155,7 +161,56 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect(locked.code).toBe('invalid_credentials');
     });
 
+    it('requires two-factor for no role until a Super Admin turns it on', async () => {
+      const roles = await owner.ok(api.users.roles);
+      expect(roles.items.filter((role) => role.requiresTwoFactor)).toEqual([]);
+      expect(
+        (await dataEntry.fails(api.users.setRoleTwoFactor, roleTwoFactor('finance', true))).code,
+      ).toBe('forbidden');
+      expect(
+        (await owner.fails(api.users.setRoleTwoFactor, roleTwoFactor('nope', true))).code,
+      ).toBe('not_found');
+      const unchanged = await owner.ok(api.users.setRoleTwoFactor, roleTwoFactor('auditor', false));
+      expect(unchanged).toMatchObject({ code: 'auditor', requiresTwoFactor: false });
+      const auditor = await world.app.prisma.role.findUniqueOrThrow({ where: { code: 'auditor' } });
+      const audited = await world.app.prisma.auditLog.count({
+        where: { action: 'role.two_factor_changed', entityId: auditor.id },
+      });
+      expect(audited).toBe(0);
+
+      // A Super Admin turns their own two-factor off like any other user.
+      const { email } = await world.createUser('super_admin');
+      const admin = world.client();
+      expect((await admin.ok(api.auth.signIn, { body: { email, password: PASSWORD } })).next).toBe(
+        null,
+      );
+      const { secret } = await admin.ok(api.auth.startTwoFactor);
+      const { recoveryCodes } = await admin.ok(api.auth.confirmTwoFactor, {
+        body: { code: totpAt(secret, totpStep()) },
+      });
+      expect((await admin.ok(api.auth.me)).twoFactorRequired).toBe(false);
+      await admin.ok(api.auth.disableTwoFactor, {
+        body: { password: PASSWORD, code: recoveryCodes[0] ?? '' },
+      });
+      expect((await admin.ok(api.auth.me)).twoFactorEnabled).toBe(false);
+    });
+
     it('needs two-factor for roles that require it, and takes each code once', async () => {
+      const signedIn = world.client();
+      const early = await world.createUser('finance');
+      await signedIn.ok(api.auth.signIn, { body: { email: early.email, password: PASSWORD } });
+      await signedIn.ok(api.orders.list);
+      await owner.ok(api.users.setRoleTwoFactor, roleTwoFactor('finance', true));
+      // The requirement reaches a session that was already signed in.
+      expect((await signedIn.fails(api.orders.list)).code).toBe('two_factor_setup_required');
+      onTestFinished(async () => {
+        await owner.ok(api.users.setRoleTwoFactor, roleTwoFactor('finance', false));
+      });
+      const changed = await world.app.prisma.auditLog.findFirstOrThrow({
+        where: { action: 'role.two_factor_changed' },
+        orderBy: { at: 'desc' },
+      });
+      expect(changed.diff).toMatchObject({ role: 'finance', from: false, to: true });
       const { email } = await world.createUser('finance');
       const client = world.client();
       const session = await client.ok(api.auth.signIn, { body: { email, password: PASSWORD } });
@@ -241,6 +296,10 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       });
       expect(audited).toBeGreaterThan(0);
 
+      await owner.ok(api.users.setRoleTwoFactor, roleTwoFactor('finance', true));
+      onTestFinished(async () => {
+        await owner.ok(api.users.setRoleTwoFactor, roleTwoFactor('finance', false));
+      });
       const finance = await world.createUser('finance');
       const required = world.client();
       await required.ok(api.auth.signIn, { body: { email: finance.email, password: PASSWORD } });
@@ -645,7 +704,51 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     for (const by of ['agent', 'source', 'product'] as const) {
       const { items } = await finance.ok(api.reports.breakdown, { query: { ...query, by } });
       expect(items.reduce((sum, item) => sum + item.orders, 0)).toBe(current.orders);
+      for (const item of items) {
+        expect(item.cancelRate).toBe(item.orders === 0 ? null : item.cancelled / item.orders);
+        // Only installed orders count, so the rate never goes above 1.
+        if (item.installed === 0) expect(item.clawbackRate).toBeNull();
+        else expect(item.clawbackRate).toBeLessThanOrEqual(item.clawedBack / item.installed);
+      }
+      expect(items.reduce((sum, item) => sum + item.cancelled, 0)).toBe(current.cancelled);
     }
+    const monthly = await finance.ok(api.reports.monthly, { query });
+    expect(monthly.items.reduce((sum, row) => sum + row.orders, 0)).toBe(current.orders);
+    expect(monthly.items.reduce((sum, row) => sum + row.installed, 0)).toBe(current.installed);
+    for (const row of monthly.items) {
+      expect(row.installRate).toBe(row.installed / row.orders);
+    }
+
+    // Each report downloads as CSV and Excel from the same rows, and each download is audited.
+    const monthlyCsv = await finance.ok(api.reports.exportReport, {
+      query: { ...query, report: 'monthly' },
+    });
+    expect(monthlyCsv.trim().split('\n')).toHaveLength(monthly.items.length + 1);
+    expect(monthlyCsv).toContain('Month,Order type,Orders,Installed,Cancelled,Conversion');
+    const breakdownXlsx = await finance.raw(
+      toHttpRequest(api.reports.exportReportXlsx, {
+        query: { ...query, report: 'breakdown', by: 'agent' },
+      } as never),
+    );
+    expect(breakdownXlsx.status).toBe(200);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(new Uint8Array(breakdownXlsx.body as Buffer).buffer);
+    const agentSheet = book.getWorksheet('By agent');
+    expect(agentSheet?.getRow(1).getCell(1).value).toBe('Agent');
+    expect(agentSheet?.getRow(1).getCell(9).value).toBe('Cancel rate');
+    expect(
+      await world.app.prisma.auditLog.count({
+        where: { action: 'reports.exported', entityId: { in: ['monthly', 'breakdown'] } },
+      }),
+    ).toBe(2);
+    const noGrouping = await finance.fails(api.reports.exportReport, {
+      query: { ...query, report: 'breakdown' },
+    });
+    expect(noGrouping.code).toBe('validation_failed');
+    expect(
+      (await dataEntry.fails(api.reports.exportReport, { query: { ...query, report: 'daily' } }))
+        .code,
+    ).toBe('forbidden');
     await finance.fails(api.reports.daily, { query: { from: '1900-01-01', to: today } });
 
     const csv = await finance.ok(api.reports.exportOrders, { query: { saleFrom: today } });
@@ -682,6 +785,30 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
     expect((await dataEntry.fails(api.reports.exportOrdersXlsx, { query: {} } as never)).code).toBe(
       'forbidden',
     );
+  });
+
+  it('marks deactivated products and agents "(inactive)" in reports', async () => {
+    const product = await owner.ok(api.reference.createProduct, {
+      body: { code: `RETIRED_${provider}`, name: `Retired plan ${provider}`, category: 'internet' },
+    });
+    await install({ lines: [{ productId: product.id }] });
+    await owner.ok(
+      api.reference.updateProduct,
+      { params: { id: product.id }, body: { active: false } },
+      { version: product.version },
+    );
+    const query = { from: addDays(today, -60), to: today };
+    const { items } = await finance.ok(api.reports.breakdown, {
+      query: { ...query, by: 'product' },
+    });
+    expect(items.find((row) => row.name === product.name)).toMatchObject({
+      inactive: true,
+      orders: 1,
+    });
+    const csv = await finance.ok(api.reports.exportReport, {
+      query: { ...query, report: 'breakdown', by: 'product' },
+    });
+    expect(csv).toContain(`${product.name} (inactive)`);
   });
 
   it('shows metrics only with the token', async () => {
@@ -1400,6 +1527,19 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         query: { ...query, by: 'agent' },
       });
       expect(breakdown.items.map((row) => row.name)).toEqual(['Scope SCOPEA']);
+      // The new reports and the dashboard counts stay within the agent's own orders too.
+      const monthly = await agentClient.ok(api.reports.monthly, { query });
+      expect(monthly.items.reduce((sum, row) => sum + row.orders, 0)).toBe(1);
+      const byProduct = await agentClient.ok(api.reports.breakdown, {
+        query: { ...query, by: 'product' },
+      });
+      expect(byProduct.items.reduce((sum, row) => sum + row.orders, 0)).toBeGreaterThan(0);
+      const counts = await agentClient.ok(api.orders.installCounts);
+      const board = await agentClient.ok(api.orders.installBoard, {
+        query: { from: counts.today, to: counts.today },
+      });
+      expect(counts.todayCount).toBe(board.total);
+      expect(counts.pastDue).toBe(board.pastDueTotal);
       const csv = await agentClient.ok(api.reports.exportOrders, { query: {} });
       expect(csv).toContain(own.id);
       expect(csv).not.toContain(orderOfB);
@@ -2209,9 +2349,10 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
       expect(
         (await owner.fails(api.commission.recalculate, { params: { month }, body: {} })).code,
       ).toBe('commission_month_closed');
-      expect((await finance.ok(api.commission.month, { params: { month } })).tierIsFinal).toBe(
-        true,
-      );
+      expect(await finance.ok(api.commission.month, { params: { month } })).toMatchObject({
+        tierIsFinal: true,
+        nextTierAt: null,
+      });
 
       const { id: late } = await install({ agentId: engineAgentId });
       await expect(
@@ -2356,7 +2497,14 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
 
     it('sums the month and hides dealer figures from users without access', async () => {
       const summary = await finance.ok(api.commission.month, { params: { month } });
-      expect(summary).toMatchObject({ month, status: 'open', tier: 1, tierIsFinal: false });
+      // The default tiers start at 0, 200 and 250 installs.
+      expect(summary).toMatchObject({
+        month,
+        status: 'open',
+        tier: 1,
+        tierIsFinal: false,
+        nextTierAt: 200,
+      });
       expect(summary.keptCents).toBe(summary.dealerCents - summary.agentCents);
       const row = summary.agents.find((item) => item.agent.id === engineAgentId);
       expect(row?.dealerCents).toBeGreaterThan(0);
@@ -3437,6 +3585,64 @@ describe.each(['postgresql', 'mysql'] as const)('%s', (provider) => {
         body: { body: 'Called, wants a quote' },
       });
       expect(noted.notes.map((note) => note.body)).toEqual(['Called, wants a quote']);
+    });
+
+    it('reports the lead funnel by service and source, for users who see leads', async () => {
+      const service = `Funnel ${provider}`;
+      const make = (name: string) =>
+        owner.ok(api.leads.create, {
+          body: { name, phone: nextPhone(), serviceInterest: service },
+        });
+      // One lead stays new, one is being worked, one becomes an order.
+      const [, called, bought] = [
+        await make('Funnel Waiting'),
+        await make('Funnel Called'),
+        await make('Funnel Bought'),
+      ];
+      const { items: statuses } = await owner.ok(api.leadStatuses.list);
+      const working = statuses.find((status) => status.stage === 'working')?.id ?? '';
+      await owner.ok(
+        api.leads.update,
+        { params: { id: called.id }, body: { statusId: working } },
+        { version: called.version },
+      );
+      await createOrder({ leadId: bought.id, status: 'draft' });
+      const range = { from: today, to: today };
+      const byService = await owner.ok(api.reports.leadFunnel, {
+        query: { ...range, by: 'service' },
+      });
+      expect(byService.items.find((row) => row.name === service)).toEqual({
+        name: service,
+        leads: 3,
+        contacted: 2,
+        converted: 1,
+        contactRate: 2 / 3,
+        conversionRate: 1 / 3,
+      });
+      const bySource = await owner.ok(api.reports.leadFunnel, {
+        query: { ...range, by: 'source' },
+      });
+      expect(bySource.items.find((row) => row.name === 'Added by hand')?.leads).toBeGreaterThan(2);
+      // A day before the leads arrived holds none of them.
+      const before = await owner.ok(api.reports.leadFunnel, {
+        query: { from: addDays(today, -3), to: addDays(today, -1), by: 'service' },
+      });
+      expect(before.items.find((row) => row.name === service)).toBeUndefined();
+      expect(
+        (await finance.fails(api.reports.leadFunnel, { query: { ...range, by: 'service' } })).code,
+      ).toBe('forbidden');
+      const csv = await owner.ok(api.reports.exportReport, {
+        query: { ...range, report: 'lead-funnel', by: 'service' },
+      });
+      expect(csv).toContain('Service,Leads,Contacted,Converted,Contact rate,Conversion rate');
+      expect(csv).toContain(`${service},3,2,1,0.6667,0.3333`);
+      expect(
+        (
+          await finance.fails(api.reports.exportReport, {
+            query: { ...range, report: 'lead-funnel', by: 'service' },
+          })
+        ).code,
+      ).toBe('forbidden');
     });
 
     it('converts a lead into an order, once', async () => {

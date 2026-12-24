@@ -1,4 +1,4 @@
-import { daysBetween, IMPORT_FIELDS, isIsoMonth } from '@crm/domain';
+import { daysBetween, IMPORT_FIELDS, isIsoMonth, ORDER_TYPES } from '@crm/domain';
 import { z } from 'zod';
 import {
   cents,
@@ -364,13 +364,72 @@ const range = z.object(rangeFields).refine(isReportRange, rangeError);
 const rate = z.number().nullable().describe('0 to 1; null when there is nothing to divide by');
 const breakdownRow = z.object({
   name: z.string(),
+  inactive: z
+    .boolean()
+    .describe('The agent, source or product is deactivated or removed; shown as "(inactive)"'),
   orders: z.int(),
   installed: z.int(),
+  cancelled: z.int(),
   paid: z.int(),
   missing: z.int(),
   clawedBack: z.int(),
   paidRate: rate,
+  cancelRate: rate.describe('Cancelled orders divided by orders sold'),
+  clawbackRate: rate.describe(
+    'Installed orders whose commission was clawed back, divided by installed orders',
+  ),
 });
+const BREAKDOWN_BY = ['agent', 'source', 'product'] as const;
+const LEAD_FUNNEL_BY = ['source', 'service'] as const;
+const monthlyRow = z.object({
+  month: z.string().describe('Sale month, YYYY-MM'),
+  orderType: z.enum(ORDER_TYPES).nullable().describe('Null for orders without a type'),
+  orders: z.int(),
+  installed: z.int(),
+  cancelled: z.int(),
+  installRate: rate.describe('Conversion: installed orders divided by orders sold'),
+});
+const leadFunnelRow = z.object({
+  name: z.string(),
+  leads: z.int(),
+  contacted: z
+    .int()
+    .describe('Leads now in the working or converted stage; closed leads are not counted'),
+  converted: z.int().describe('Leads converted to an order that still exists'),
+  contactRate: rate,
+  conversionRate: rate.describe('Converted leads divided by leads'),
+});
+/** The reports a download can hold, as GET /reports/export.csv and .xlsx name them. */
+export const REPORT_EXPORTS = [
+  'monthly',
+  'breakdown',
+  'lead-funnel',
+  'status-counts',
+  'daily',
+] as const;
+const reportExportQuery = z
+  .object({
+    report: z.enum(REPORT_EXPORTS),
+    ...rangeFields,
+    by: z
+      .enum([...BREAKDOWN_BY, 'service'])
+      .optional()
+      .describe('For "breakdown": agent, source or product. For "lead-funnel": source or service'),
+  })
+  .refine(isReportRange, rangeError)
+  .refine(
+    ({ report, by }) =>
+      report === 'breakdown'
+        ? by !== undefined && (BREAKDOWN_BY as readonly string[]).includes(by)
+        : report === 'lead-funnel'
+          ? by !== undefined && (LEAD_FUNNEL_BY as readonly string[]).includes(by)
+          : by === undefined,
+    { message: 'Choose what to group by for this report', path: ['by'] },
+  );
+const reportExportNotes = [
+  'The same rows as the report endpoint for the same query, as a table with one heading row.',
+  '"lead-funnel" also needs the permission "leads.view". Each download is audited.',
+];
 
 const exportOrdersQuery = orderFilters.extend({
   columns: z
@@ -454,12 +513,68 @@ export const reports = {
     path: '/reports/breakdown',
     tag: 'reports',
     summary: 'Compare agents, sources or products',
-    notes: ['An order with several products counts once for each product.'],
+    notes: [
+      'An order with several products counts once for each product.',
+      'Deactivated or removed agents, sources and products keep their rows, marked "inactive".',
+    ],
+    permission: 'reports.view',
+    query: z.object({ ...rangeFields, by: z.enum(BREAKDOWN_BY) }).refine(isReportRange, rangeError),
+    response: z.object({ items: z.array(breakdownRow) }),
+  }),
+  monthly: endpoint({
+    method: 'GET',
+    path: '/reports/monthly',
+    tag: 'reports',
+    summary: 'Orders sold, installed and cancelled per sale month and order type',
+    notes: [
+      'Dates select orders by sale date, and each order counts with its current status.',
+      '"installed" includes orders disconnected later. Months without orders are left out.',
+    ],
+    permission: 'reports.view',
+    query: range,
+    response: z.object({ items: z.array(monthlyRow) }),
+  }),
+  leadFunnel: endpoint({
+    method: 'GET',
+    path: '/reports/lead-funnel',
+    tag: 'reports',
+    summary: 'Leads, contacted and converted, by source or service',
+    notes: [
+      'Dates select leads by the business day they arrived. Counted within the leads the user can see.',
+      'The source is the campaign source the website recorded (utm_source); leads without one count as "Website" or "Added by hand". The service is the one the lead asked about.',
+      'Needs the permission "leads.view" as well. "agentId" and "sourceId" are ignored.',
+      'At most 50 rows, largest first; the rest are added up in one row named "Other (n)".',
+    ],
     permission: 'reports.view',
     query: z
-      .object({ ...rangeFields, by: z.enum(['agent', 'source', 'product']) })
+      .object({ ...rangeFields, by: z.enum(LEAD_FUNNEL_BY) })
       .refine(isReportRange, rangeError),
-    response: z.object({ items: z.array(breakdownRow) }),
+    response: z.object({ items: z.array(leadFunnelRow) }),
+    errors: ['forbidden'],
+  }),
+  exportReport: endpoint({
+    method: 'GET',
+    path: '/reports/export.csv',
+    tag: 'reports',
+    summary: 'Download a report as CSV',
+    notes: reportExportNotes,
+    permission: 'reports.export',
+    query: reportExportQuery,
+    response: 'csv',
+    errors: ['forbidden'],
+    rateLimit: 10,
+  }),
+  exportReportXlsx: endpoint({
+    method: 'GET',
+    path: '/reports/export.xlsx',
+    tag: 'reports',
+    summary: 'Download a report as an Excel workbook',
+    notes: [...reportExportNotes, 'One sheet with a frozen heading row and filters.'],
+    permission: 'reports.export',
+    query: reportExportQuery,
+    response: 'file',
+    errors: ['forbidden'],
+    rateLimit: 10,
   }),
   statusCounts: endpoint({
     method: 'GET',

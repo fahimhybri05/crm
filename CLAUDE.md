@@ -57,7 +57,7 @@ Every change must be production-ready. No placeholders, TODO stubs, mock data in
 | Queue | BullMQ on Redis 7 (imports, reconciliation rules, reports, outbox relay) |
 | Search | Meilisearch (customers, orders) |
 | Files | S3-compatible storage (MinIO self-hosted): import files, agreement PDFs |
-| Auth | Session cookie (httpOnly, Secure, SameSite=Lax), argon2id, TOTP 2FA for Admin/Finance; RBAC via CASL |
+| Auth | Session cookie (httpOnly, Secure, SameSite=Lax), argon2id, TOTP 2FA chosen by each user, a role can require it (ADR 0016); RBAC via CASL |
 | Observability | pino JSON logs, OpenTelemetry traces, Sentry, Prometheus `/metrics` |
 | Deploy | Docker images, Docker Compose, Nginx/Caddy TLS (later; not in use yet) |
 

@@ -5,6 +5,7 @@ import {
   checkProductRule,
   monthsBetween,
   monthStart,
+  nextTierAt,
   type IsoMonth,
   type ProductRule,
   type ProductRuleProblem,
@@ -475,7 +476,7 @@ export class CommissionService {
           where: { month: at, layer: 'dealer', kind: 'earn', reversedBy: { is: null } },
         }),
         this.prisma.agent.findMany({
-          select: { id: true, displayName: true, earnsPayout: true },
+          select: { id: true, displayName: true, earnsPayout: true, active: true, deletedAt: true },
           orderBy: { code: 'asc' },
         }),
       ]);
@@ -496,6 +497,7 @@ export class CommissionService {
       return [
         {
           agent: { id: agent.id, name: agent.displayName },
+          inactive: !agent.active || agent.deletedAt !== null,
           earnsPayout: agent.earnsPayout,
           orders,
           dealerCents: of('dealer'),
@@ -504,16 +506,17 @@ export class CommissionService {
         },
       ];
     });
+    const tier = await this.engine.tierOf(this.prisma, context, value);
+    const tierIsFinal = period?.finalTier !== null && period?.finalTier !== undefined;
+    const { config } = await this.engine.policyOf(this.prisma, context, value);
     return {
       month: value,
       status: period?.status ?? 'open',
-      tier: await this.engine.tierOf(this.prisma, context, value),
-      tierIsFinal: period?.finalTier !== null && period?.finalTier !== undefined,
-      installCount: await installCount(
-        this.prisma,
-        value,
-        context.policy.config.commission.tierCountUnit,
-      ),
+      tier,
+      tierIsFinal,
+      nextTierAt: tierIsFinal ? null : nextTierAt(tier, config.commission.tierMinimums),
+      // Counted in the unit of the month's own rules, like its tier.
+      installCount: await installCount(this.prisma, value, config.commission.tierCountUnit),
       rateMissingLines: missing,
       dealerCents,
       agentCents,

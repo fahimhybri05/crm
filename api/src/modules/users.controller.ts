@@ -77,6 +77,19 @@ const hasKeys = (value: object | undefined): value is object =>
 const setValues = (access: AccessInput | undefined): AccessInput =>
   Object.fromEntries(Object.entries(access ?? {}).filter(([, value]) => value !== null));
 
+type RoleRow = Prisma.RoleGetPayload<{ include: { permissions: true } }>;
+
+function toRoleView(role: RoleRow): ResponseOf<typeof users.setRoleTwoFactor> {
+  return {
+    code: role.code,
+    name: role.name,
+    requiresTwoFactor: role.requiresTwoFactor,
+    orderScope: role.orderScope,
+    showsCommission: role.showsCommission,
+    permissions: role.permissions.map((entry) => entry.permission).sort(),
+  };
+}
+
 async function findRoles(tx: Prisma.TransactionClient, codes: string[]): Promise<string[]> {
   const wanted = [...new Set(codes)];
   const roles = await tx.role.findMany({ where: { code: { in: wanted }, deletedAt: null } });
@@ -244,16 +257,33 @@ export class UsersController {
       orderBy: { name: 'asc' },
       include: { permissions: true },
     });
-    return {
-      items: roles.map((role) => ({
-        code: role.code,
-        name: role.name,
-        requiresTwoFactor: role.requiresTwoFactor,
-        orderScope: role.orderScope,
-        showsCommission: role.showsCommission,
-        permissions: role.permissions.map((entry) => entry.permission).sort(),
-      })),
-    };
+    return { items: roles.map(toRoleView) };
+  }
+
+  @Route(users.setRoleTwoFactor)
+  async setRoleTwoFactor(
+    @CurrentActor() actor: Actor,
+    @Input() { params, body }: RequestOf<typeof users.setRoleTwoFactor>,
+  ): Promise<ResponseOf<typeof users.setRoleTwoFactor>> {
+    return this.prisma.$transaction(async (tx) => {
+      const role = await tx.role.findFirst({
+        where: { code: params.code, deletedAt: null },
+        include: { permissions: true },
+      });
+      if (!role) throw new ApiError('not_found');
+      if (role.requiresTwoFactor === body.required) return toRoleView(role);
+      // Setting a value is safe to repeat, so a concurrent change needs no version check.
+      await tx.role.updateMany({
+        where: { id: role.id },
+        data: { requiresTwoFactor: body.required, version: { increment: 1 } },
+      });
+      await audit(tx, actor, 'role.two_factor_changed', 'role', role.id, {
+        role: role.code,
+        from: role.requiresTwoFactor,
+        to: body.required,
+      });
+      return toRoleView({ ...role, requiresTwoFactor: body.required });
+    });
   }
 
   private async requireUser(tx: Prisma.TransactionClient, id: string): Promise<void> {

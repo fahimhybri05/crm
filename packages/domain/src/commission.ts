@@ -159,6 +159,14 @@ export function tierFor(count: number, minimums: readonly number[]): number {
   return tier;
 }
 
+/**
+ * The install count the tier after `tier` starts at, or null at the top tier. `minimums[i]` is
+ * where tier i + 1 starts, so the next tier of a 1-based tier starts at `minimums[tier]`.
+ */
+export function nextTierAt(tier: number, minimums: readonly number[]): number | null {
+  return minimums[tier] ?? null;
+}
+
 export interface Multiplier {
   id: string;
   agentId: string;

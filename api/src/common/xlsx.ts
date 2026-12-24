@@ -3,13 +3,14 @@ import ExcelJS from 'exceljs';
 
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-/** How a column is written: a business date (`YYYY-MM-DD`), a number, dollars, or text. */
-export type XlsxKind = 'date' | 'number' | 'money' | 'text';
+/** How a column is written: a business date (`YYYY-MM-DD`), a number, dollars, a rate 0 to 1, or text. */
+export type XlsxKind = 'date' | 'number' | 'money' | 'rate' | 'text';
 
 const NUMBER_FORMATS: Readonly<Record<XlsxKind, string | undefined>> = {
   date: 'yyyy-mm-dd',
   number: '0',
   money: '#,##0.00',
+  rate: '0.00%',
   text: undefined,
 };
 
@@ -71,7 +72,9 @@ function cell(value: unknown, kind: XlsxKind = 'text'): ExcelJS.CellValue {
     // A business date has no time zone; midnight UTC shows the same day in any spreadsheet.
     return new Date(`${value}T00:00:00Z`);
   }
-  if ((kind === 'number' || kind === 'money') && typeof value === 'number') return value;
+  if ((kind === 'number' || kind === 'money' || kind === 'rate') && typeof value === 'number') {
+    return value;
+  }
   // A plain string is always a string cell: exceljs writes a formula only from { formula }.
   return typeof value === 'string' ? value : JSON.stringify(value);
 }

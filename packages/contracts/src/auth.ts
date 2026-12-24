@@ -36,6 +36,15 @@ export const sessionSchema = z.object({
     .describe('A role of the user requires two-factor sign-in, so it cannot be turned off'),
 });
 
+const roleSchema = z.object({
+  code: z.string(),
+  name: z.string(),
+  requiresTwoFactor: z.boolean(),
+  orderScope: z.enum(ORDER_SCOPES),
+  showsCommission: z.boolean(),
+  permissions: z.array(z.string()),
+});
+
 export const auth = {
   signIn: endpoint({
     method: 'POST',
@@ -99,7 +108,7 @@ export const auth = {
     summary: 'Turn off your own two-factor sign-in',
     notes: [
       'Needs the current password and a current app code or an unused recovery code.',
-      'Refused with 409 two_factor_mandatory while a role of the user requires two-factor sign-in.',
+      'Refused with 409 two_factor_mandatory while a role of the user requires two-factor sign-in; no role requires it unless a Super Admin turned that on (PUT /roles/:code/two-factor).',
       'Removes the secret and every recovery code, and signs out every other session of the user.',
       'A wrong password or code counts towards the account lockout, as at sign-in.',
     ],
@@ -250,17 +259,23 @@ export const users = {
     tag: 'users',
     summary: 'List roles and their permissions',
     permission: 'users.manage',
-    response: z.object({
-      items: z.array(
-        z.object({
-          code: z.string(),
-          name: z.string(),
-          requiresTwoFactor: z.boolean(),
-          orderScope,
-          showsCommission: z.boolean(),
-          permissions: z.array(z.string()),
-        }),
-      ),
-    }),
+    response: z.object({ items: z.array(roleSchema) }),
+  }),
+  setRoleTwoFactor: endpoint({
+    method: 'PUT',
+    path: '/roles/:code/two-factor',
+    tag: 'users',
+    summary: 'Require two-factor sign-in for a role, or stop requiring it',
+    notes: [
+      'Off by default for every role (ADR 0016): each user turns two-factor on or off on their account page.',
+      'Turned on, users of the role without two-factor must set it up at their next request and cannot turn it off. Users who have it keep it when it is turned off.',
+      'Setting the value the role already has changes nothing. Each change is audited.',
+    ],
+    permission: 'users.manage',
+    params: z.object({ code: z.string().min(1).max(50) }),
+    body: z.object({ required: z.boolean() }),
+    response: roleSchema,
+    errors: ['not_found'],
+    example: { params: { code: 'super_admin' }, body: { required: false } },
   }),
 };

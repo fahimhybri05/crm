@@ -76,7 +76,7 @@ export const DEFAULT_ROLES: readonly RoleDefinition[] = [
   {
     code: 'super_admin',
     name: 'Super Admin',
-    requiresTwoFactor: true,
+    requiresTwoFactor: false,
     orderScope: 'all',
     showsCommission: true,
     permissions: PERMISSIONS,
@@ -84,7 +84,7 @@ export const DEFAULT_ROLES: readonly RoleDefinition[] = [
   {
     code: 'admin',
     name: 'Admin',
-    requiresTwoFactor: true,
+    requiresTwoFactor: false,
     orderScope: 'all',
     showsCommission: true,
     permissions: PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p)),
@@ -107,7 +107,7 @@ export const DEFAULT_ROLES: readonly RoleDefinition[] = [
   {
     code: 'finance',
     name: 'Finance',
-    requiresTwoFactor: true,
+    requiresTwoFactor: false,
     orderScope: 'all',
     showsCommission: true,
     permissions: [

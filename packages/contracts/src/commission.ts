@@ -356,12 +356,21 @@ export const commission = {
       status: z.enum(['open', 'closed']),
       tier: z.int(),
       tierIsFinal: z.boolean(),
+      nextTierAt: z
+        .int()
+        .nullable()
+        .describe(
+          'The install count the next tier starts at; null at the top tier or once the tier is final',
+        ),
       installCount: z.int(),
       rateMissingLines: z.int().describe('Lines of the month written without a rate'),
       ...figures,
       agents: z.array(
         z.object({
           agent: ref,
+          inactive: z
+            .boolean()
+            .describe('The agent is deactivated or removed; shown as "(inactive)"'),
           earnsPayout: z.boolean(),
           orders: z.int(),
           dealerCents: money,
@@ -460,6 +469,9 @@ export const commission = {
       items: z.array(
         z.object({
           agent: ref,
+          inactive: z
+            .boolean()
+            .describe('The agent is deactivated or removed; shown as "(inactive)"'),
           owedCents: money,
           products: z.array(productTotal),
           payout: payoutSchema.nullable(),

@@ -5,7 +5,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { can, type Actor } from '../common/actor.js';
 import { ApiError } from '../common/api-error.js';
 import { auditMany } from '../common/audit.js';
-import { businessToday, toDate } from '../common/format.js';
+import { addDays, businessToday, toDate } from '../common/format.js';
 import { decodeCursor, toPage } from '../common/paging.js';
 import { scopedOrders } from '../common/scope.js';
 import { CONFIG, PRISMA } from '../common/tokens.js';
@@ -169,6 +169,22 @@ export class OrderReader {
       pastDue: pastDue.map(view),
       pastDueTotal,
     };
+  }
+
+  /** The install board's counts alone, for the dashboard: no order is read. */
+  async installCounts(actor: Actor): Promise<ResponseOf<typeof api.orders.installCounts>> {
+    const today = businessToday(this.config.businessTimeZone);
+    const tomorrow = addDays(today, 1);
+    const open = {
+      AND: [scopedOrders(actor), { deletedAt: null, serviceStatus: { in: OPEN_STAGES } }],
+    } satisfies Prisma.OrderWhereInput;
+    const on = (date: string) => ({ AND: [open, { installDate: toDate(date) }] });
+    const [todayCount, tomorrowCount, pastDue] = await Promise.all([
+      this.prisma.order.count({ where: on(today) }),
+      this.prisma.order.count({ where: on(tomorrow) }),
+      this.prisma.order.count({ where: { AND: [open, { installDate: { lt: toDate(today) } }] } }),
+    ]);
+    return { today, tomorrow, todayCount, tomorrowCount, pastDue };
   }
 
   async list(query: ListQuery, actor: Actor): Promise<ResponseOf<typeof api.orders.list>> {

@@ -238,7 +238,7 @@ Response shape, with example values:
 **Limit:** 10 requests a minute for each address.
 
 - Needs the current password and a current app code or an unused recovery code.
-- Refused with 409 two_factor_mandatory while a role of the user requires two-factor sign-in.
+- Refused with 409 two_factor_mandatory while a role of the user requires two-factor sign-in; no role requires it unless a Super Admin turned that on (PUT /roles/:code/two-factor).
 - Removes the secret and every recovery code, and signs out every other session of the user.
 - A wrong password or code counts towards the account lockout, as at sign-in.
 

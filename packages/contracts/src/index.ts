@@ -34,7 +34,7 @@ export {
 export { orderFilters, ORDER_SORTS, orderSort, type OrderSort } from './orders.js';
 export { AGREEMENT_ITEM_STATUSES } from './agreements.js';
 export { normalizeViewQuery } from './saved-views.js';
-export { ORDER_EXPORT_COLUMNS, type OrderExportColumn } from './operations.js';
+export { ORDER_EXPORT_COLUMNS, REPORT_EXPORTS, type OrderExportColumn } from './operations.js';
 export { leadFilters } from './leads.js';
 export {
   linkTarget,

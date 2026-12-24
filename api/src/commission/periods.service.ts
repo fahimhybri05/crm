@@ -245,9 +245,11 @@ export class PeriodsService {
       'Paid on',
       'Variance',
     ];
+    const agentName = (item: (typeof items)[number]) =>
+      safeCell(item.inactive ? `${item.agent.name} (inactive)` : item.agent.name);
     const rows = items.flatMap((item) => [
       ...item.products.map((product) => [
-        safeCell(item.agent.name),
+        agentName(item),
         query.month,
         safeCell(product.product.name),
         String(product.units),
@@ -258,7 +260,7 @@ export class PeriodsService {
         '',
       ]),
       [
-        safeCell(item.agent.name),
+        agentName(item),
         query.month,
         'Total',
         String(item.products.reduce((sum, product) => sum + product.units, 0)),
@@ -310,7 +312,7 @@ export class PeriodsService {
       db.agent.findMany({
         where: { id: { in: agentIds } },
         orderBy: { code: 'asc' },
-        select: { id: true, displayName: true },
+        select: { id: true, displayName: true, active: true, deletedAt: true },
       }),
       db.product.findMany({ where: { id: { in: productIds } }, select: { id: true, name: true } }),
       db.user.findMany({
@@ -339,6 +341,7 @@ export class PeriodsService {
         const payout = found ? viewPayout(found, userName.get(found.createdById) ?? '') : null;
         return {
           agent: { id: agent.id, name: agent.displayName },
+          inactive: !agent.active || agent.deletedAt !== null,
           owedCents,
           products: [...byProduct].map(([productId, total]) => ({
             product: { id: productId, name: productName.get(productId) ?? '' },

@@ -380,6 +380,24 @@ export const orders = {
       cancelled: z.int(),
     }),
   }),
+  installCounts: endpoint({
+    method: 'GET',
+    path: '/orders/install-counts',
+    tag: 'orders',
+    summary: 'Count the open orders to install today and tomorrow, and those past due',
+    notes: [
+      'The same orders as the install board: open (booked or scheduled), within what the user can see.',
+      'Dates are business dates in BUSINESS_TIMEZONE.',
+    ],
+    permission: 'orders.view',
+    response: z.object({
+      today: dateOnly.describe('The business today'),
+      tomorrow: dateOnly,
+      todayCount: z.int(),
+      tomorrowCount: z.int(),
+      pastDue: z.int().describe('Open orders whose install date is before today'),
+    }),
+  }),
   installBoard: endpoint({
     method: 'GET',
     path: '/orders/install-board',

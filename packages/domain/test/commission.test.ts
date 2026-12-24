@@ -8,6 +8,7 @@ import {
   INITIAL_POLICY,
   lineAmount,
   multiplierFor,
+  nextTierAt,
   planCommission,
   resolveRate,
   tierCard,
@@ -138,6 +139,12 @@ describe('tiers, multipliers and amounts', () => {
     expect([0, 199, 200, 249, 250, 900].map((count) => tierFor(count, minimums))).toEqual([
       1, 1, 2, 2, 3, 3,
     ]);
+  });
+
+  it('names where the next tier starts, and none after the top tier', () => {
+    const minimums = INITIAL_POLICY.commission.tierMinimums;
+    expect([1, 2, 3].map((tier) => nextTierAt(tier, minimums))).toEqual([200, 250, null]);
+    expect(nextTierAt(1, [0])).toBeNull();
   });
 
   it('prefers the source multiplier, else the all-sources one, else 1', () => {

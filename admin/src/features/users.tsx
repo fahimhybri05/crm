@@ -218,6 +218,75 @@ function TemporaryPassword({ value, onClose }: { value: string; onClose: () => v
   );
 }
 
+type Role = ResponseOf<typeof api.users.roles>['items'][number];
+
+/** Which roles must sign in with two-factor. None by default: each user chooses (ADR 0016). */
+function RoleTwoFactor() {
+  const [open, setOpen] = useState(false);
+  const roles = useApi(api.users.roles, {}, RARELY_CHANGES);
+  return (
+    <>
+      <Button variant="quiet" className="h-8 px-2.5 text-xs" onClick={() => setOpen(true)}>
+        Two-factor by role
+      </Button>
+      <Dialog
+        title="Two-factor by role"
+        description="Off for every role means each user turns two-factor on or off on their account page. A role that requires it makes its users without two-factor set it up before they can go on, and they cannot turn it off."
+        open={open}
+        onClose={() => setOpen(false)}
+      >
+        <ErrorNotice error={roles.error} />
+        <ul className="grid gap-2">
+          {roles.data?.items.map((role) => (
+            <RoleTwoFactorRow key={role.code} role={role} />
+          ))}
+        </ul>
+      </Dialog>
+    </>
+  );
+}
+
+function RoleTwoFactorRow({ role }: { role: Role }) {
+  const change = useAction(api.users.setRoleTwoFactor, ['users'], (updated) => {
+    toast.success(
+      updated.requiresTwoFactor
+        ? `${updated.name} now requires two-factor`
+        : `${updated.name} no longer requires two-factor`,
+    );
+  });
+  const required = change.isPending
+    ? (change.variables?.request?.body?.required ?? role.requiresTwoFactor)
+    : role.requiresTwoFactor;
+  return (
+    <li className="grid gap-1">
+      <label className="flex items-center justify-between gap-4">
+        <span>{role.name}</span>
+        <span className="flex items-center gap-2 text-muted">
+          {required ? 'Required' : 'User’s choice'}
+          <input
+            type="checkbox"
+            className="size-4"
+            checked={required}
+            disabled={change.isPending}
+            aria-label={`${role.name} requires two-factor`}
+            onChange={(event) =>
+              change.mutate({
+                request: { params: { code: role.code }, body: { required: event.target.checked } },
+              })
+            }
+          />
+        </span>
+      </label>
+      <ErrorNotice
+        error={change.error}
+        {...(change.variables && {
+          onRetry: () => change.variables && change.mutate(change.variables),
+        })}
+      />
+    </li>
+  );
+}
+
 function AddUser() {
   const [open, setOpen] = useState(false);
   const create = useAction(api.users.create, ['users'], () => {
@@ -398,7 +467,12 @@ export function UsersPage() {
           paginationMode={paged.paginationMode}
           onPaginationModeChange={paged.setPaginationMode}
           scrollResetKey={paged.scrollResetKey}
-          toolbarExtra={<AddUser />}
+          toolbarExtra={
+            <>
+              <RoleTwoFactor />
+              <AddUser />
+            </>
+          }
           segments={{
             label: 'User status',
             value: activeFilter ?? '',

@@ -411,3 +411,66 @@ Response shape, with example values:
   ]
 }
 ```
+
+## Require two-factor sign-in for a role, or stop requiring it
+
+`PUT /api/v1/roles/:code/two-factor`
+
+**Access:** Permission `users.manage`. Starting roles: Super Admin.
+
+- Off by default for every role (ADR 0016): each user turns two-factor on or off on their account page.
+- Turned on, users of the role without two-factor must set it up at their next request and cannot turn it off. Users who have it keep it when it is turned off.
+- Setting the value the role already has changes nothing. Each change is audited.
+
+### Path
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `code` | string | yes | at most 50 characters |
+
+### Body (JSON)
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `required` | boolean | yes |  |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `code` | string |  |
+| `name` | string |  |
+| `requiresTwoFactor` | boolean |  |
+| `orderScope` | choice | One of: `all`, `assigned`, `own` |
+| `showsCommission` | boolean |  |
+| `permissions` | list of string |  |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `origin_not_allowed` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X PUT "$API/roles/01900000-0000-7000-8000-000000000001/two-factor" \
+  -b cookies.txt \
+  -H "Content-Type: application/json" \
+  -d '{
+  "required": false
+}'
+```
+
+Response shape, with example values:
+
+```json
+{
+  "code": "text",
+  "name": "text",
+  "requiresTwoFactor": true,
+  "orderScope": "all",
+  "showsCommission": true,
+  "permissions": [
+    "text"
+  ]
+}
+```

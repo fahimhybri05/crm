@@ -7,6 +7,7 @@ import {
   Landmark,
   BookUser,
   ChartNoAxesColumn,
+  ChartNoAxesCombined,
   CircleAlert,
   FileSpreadsheet,
   FileText,
@@ -60,6 +61,7 @@ const GROUPS: readonly { title: string; items: readonly Item[] }[] = [
     title: 'Operations',
     items: [
       { href: '/', label: 'Dashboard', icon: ChartNoAxesColumn, permission: 'reports.view' },
+      { href: '/reports', label: 'Reports', icon: ChartNoAxesCombined, permission: 'reports.view' },
       { href: '/orders', label: 'Orders', icon: ListOrdered, permission: 'orders.view' },
       { href: '/installs', label: 'Installs', icon: CalendarDays, permission: 'orders.view' },
       {

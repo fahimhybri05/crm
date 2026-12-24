@@ -163,7 +163,7 @@ pnpm create-admin you@example.com "Your Name"
 
 - `db:deploy` creates or updates the tables. It is safe to repeat.
 - `db:seed` adds roles, agents, sources, products and the first business rules. It never overwrites data, so it is safe to repeat.
-- `create-admin` prints a temporary password once. You choose a new password and set up two-factor at the first sign-in.
+- `create-admin` prints a temporary password once. You choose a new password at the first sign-in. Two-factor is your choice: turn it on under Account. A Super Admin can require it for a role on the Users page (Two-factor by role).
 
 ## 7. Start the services
 

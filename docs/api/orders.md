@@ -1001,6 +1001,48 @@ Response shape, with example values:
 }
 ```
 
+## Count the open orders to install today and tomorrow, and those past due
+
+`GET /api/v1/orders/install-counts`
+
+**Access:** Permission `orders.view`. Starting roles: Super Admin, Admin, Data Entry, Finance, Auditor, Employee, Agent.
+
+- The same orders as the install board: open (booked or scheduled), within what the user can see.
+- Dates are business dates in BUSINESS_TIMEZONE.
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `today` | date | The business today |
+| `tomorrow` | date | Business date, YYYY-MM-DD |
+| `todayCount` | integer |  |
+| `tomorrowCount` | integer |  |
+| `pastDue` | integer | Open orders whose install date is before today |
+
+### Errors
+
+`not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/orders/install-counts" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "today": "2027-01-04",
+  "tomorrow": "2027-01-04",
+  "todayCount": 1,
+  "tomorrowCount": 1,
+  "pastDue": 1
+}
+```
+
 ## Open orders to install in a date range, and those past due
 
 `GET /api/v1/orders/install-board`

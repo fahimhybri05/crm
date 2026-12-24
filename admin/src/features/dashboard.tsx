@@ -33,6 +33,7 @@ import { useReferenceOptions } from '@/lib/reference';
 import { useSession } from '@/lib/session';
 import { useFilters } from '@/lib/use-filters';
 import { AgingChart, useMissing } from './aging-chart';
+import { TodayStrip } from './dashboard-today';
 
 interface ReportFilter {
   from: string;
@@ -196,6 +197,8 @@ export function Dashboard() {
           )}
         </div>
       </header>
+
+      <TodayStrip />
 
       <section
         aria-label="Dashboard filters"
@@ -986,7 +989,12 @@ const breakdownColumns: ColumnDef<BreakdownRow>[] = [
     header: 'Name',
     accessorKey: 'name',
     meta: { hideable: false, filterVariant: 'text', minWidth: '6.5rem' },
-    cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+    cell: ({ row }) => (
+      <span className="font-medium">
+        {row.original.name}
+        {row.original.inactive && <span className="ml-2 font-normal text-muted">(inactive)</span>}
+      </span>
+    ),
   },
   {
     id: 'orders',

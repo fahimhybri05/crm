@@ -662,6 +662,7 @@ Response shape, with example values:
 | `status` | choice | One of: `open`, `closed` |
 | `tier` | integer |  |
 | `tierIsFinal` | boolean |  |
+| `nextTierAt` | integer or null | The install count the next tier starts at; null at the top tier or once the tier is final |
 | `installCount` | integer |  |
 | `rateMissingLines` | integer | Lines of the month written without a rate |
 | `dealerCents` | integer | Dealer commission: every dealer line of the month |
@@ -672,6 +673,7 @@ Response shape, with example values:
 | `agents[].agent` | object |  |
 | `agents[].agent.id` | UUID |  |
 | `agents[].agent.name` | string |  |
+| `agents[].inactive` | boolean | The agent is deactivated or removed; shown as "(inactive)" |
 | `agents[].earnsPayout` | boolean |  |
 | `agents[].orders` | integer |  |
 | `agents[].dealerCents` | integer | Whole cents, CAD |
@@ -697,6 +699,7 @@ Response shape, with example values:
   "status": "open",
   "tier": 1,
   "tierIsFinal": true,
+  "nextTierAt": 1,
   "installCount": 1,
   "rateMissingLines": 1,
   "dealerCents": 1,
@@ -709,6 +712,7 @@ Response shape, with example values:
         "id": "01900000-0000-7000-8000-000000000001",
         "name": "text"
       },
+      "inactive": true,
       "earnsPayout": true,
       "orders": 1,
       "dealerCents": 1,
@@ -1061,6 +1065,7 @@ Response shape, with example values:
 | `items[].agent` | object |  |
 | `items[].agent.id` | UUID |  |
 | `items[].agent.name` | string |  |
+| `items[].inactive` | boolean | The agent is deactivated or removed; shown as "(inactive)" |
 | `items[].owedCents` | integer | Whole cents, CAD |
 | `items[].products` | list of object |  |
 | `items[].products[].product` | object |  |
@@ -1104,6 +1109,7 @@ Response shape, with example values:
         "id": "01900000-0000-7000-8000-000000000001",
         "name": "text"
       },
+      "inactive": true,
       "owedCents": 1,
       "products": [
         {

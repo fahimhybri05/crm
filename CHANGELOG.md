@@ -2,6 +2,69 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [0.32.0] - 2026-12-24
+
+### Changed
+
+- Two-factor sign-in is each user's choice (owner's decision, ADR 0016). No role requires it any more: Super Admin, Admin and Finance users can turn it off on their Account page like everyone else, with their password and a current or recovery code. Users who have it keep it until they turn it off.
+
+### Added
+
+- Users page: **Two-factor by role**, for users with `users.manage`. Requiring it again for a role makes its users without two-factor set it up at their next request, and they cannot turn it off. Each change is audited (`role.two_factor_changed`, with the role and the old and new value).
+- `api`: `PUT /roles/:code/two-factor` (`{ required }`, needs `users.manage`; returns the role). Setting the value the role already has changes nothing.
+
+### Security
+
+- A Super Admin without two-factor is protected by the password alone; a stolen password is then enough to take over the CRM. To require two-factor again for Super Admin, tick it under Users, Two-factor by role.
+
+### Upgrade
+
+1. Take a backup: `pnpm db:backup /home/fahim/crm-backups`.
+2. Run `pnpm db:deploy`. Migration `20261224120000_two_factor_optional` sets `roles.requires_two_factor` to false on every role (an UPDATE of a few rows; no schema change, no lock risk).
+3. Rebuild and restart (`./run.sh`).
+- Rollback: on the Users page tick Super Admin, Admin and Finance under Two-factor by role, or run `UPDATE roles SET requires_two_factor = true, version = version + 1 WHERE code IN ('super_admin','admin','finance');`, then deploy 0.31.0 again. Nothing else is stored differently.
+
+## [0.31.0] - 2026-12-24
+
+### Added
+
+- Reports page (spec §10.2), in the side menu under Dashboard, for users with `reports.view`. The sale-date range is kept in the address (the last six months by default):
+  - **Monthly summary by order type:** orders sold, installed and cancelled per sale month and order type, with the conversion rate (installed divided by sold).
+  - **Cancellations and clawbacks** by agent, source or product: cancel rate (cancelled divided by sold) and clawback rate (installed orders whose commission was taken back, divided by installed), next to the paid rate. By product, the counting is now done by the database instead of reading every order line.
+  - **Lead funnel** by source or service, for users who also see leads: leads that arrived in the period, those contacted (now in the working or converted stage; closed leads are not counted) and those converted to an order that still exists, with both rates. The source is the website campaign source (utm_source), else "Website" or "Added by hand". At most 50 rows; the rest are added up as "Other". The chosen grouping of each table is kept in the address.
+  - Each table downloads as CSV or Excel for users with `reports.export`. Every download is audited (`reports.exported`, with the report, period and row count, never customer data).
+- Deactivated or removed agents, sources and products are marked "(inactive)" in reports (spec §3.5 rule 5): the dashboard and Reports breakdowns, the Commission month agents and payouts, the dashboard's top agents, the agent commission CSV and the new downloads.
+- `api`:
+  - `GET /orders/install-counts`: the dashboard's install counts (today, tomorrow, past due), counted on the server; the "Installs still to do" card no longer downloads the orders.
+  - `GET /reports/monthly`, `GET /reports/lead-funnel` (also needs `leads.view`), `GET /reports/export.csv` and `GET /reports/export.xlsx` (`report`: monthly, breakdown, lead-funnel, status-counts or daily).
+  - `GET /reports/breakdown` rows gain `inactive`, `cancelled`, `cancelRate` and `clawbackRate`.
+  - `GET /commission/months/:month` agents and `GET /commission/months/:month/payouts` items gain `inactive`.
+
+### Upgrade
+
+- No migration and no new settings. Rebuild and restart the API and the admin app (`./run.sh`).
+- Rollback: deploy 0.30.0 again; nothing is stored differently. Programs reading the new fields must tolerate their absence then.
+
+## [0.30.0] - 2026-12-24
+
+### Added
+
+- Dashboard: a "Today" row above the filters, per role (spec §10.1). Each card shows only for users allowed to see it:
+  - **Installs still to do** (anyone who sees orders, within their own orders): open orders (booked or scheduled) to install today and tomorrow, and those whose install date has passed, linking to the install board. An order marked installed leaves the count.
+  - **Leads waiting** (users who see leads): new leads, follow-ups due today and overdue, linking to the inbox.
+  - **This month's commission** (users who see dealer figures): the provisional or final tier with the installs left to the next tier, dealer commission, agent payouts and what the dealer keeps, the count of lines without a rate, and, for users who see every order, the top five agents by installs with their payout.
+  - **Your pay this month** (a login that belongs to an agent): earned, taken back and still owed, linking to the pay statement.
+- `api`: `GET /commission/months/:month` returns `nextTierAt`, the install count the next tier starts at (null at the top tier or once the month's tier is final). Its `installCount` now counts in the unit of the month's own business rules, as the tier does; before, a past month was counted in today's unit.
+
+### Fixed
+
+- Orders: "Commission typed per line" and its "Change amounts" dialog said amounts are per unit. They now say that Business rules decide whether an amount is for the whole line (the default) or per unit, and whether the month's multiplier applies to the agent's amount. The API note of `GET /commission/orders/:id/lines` says the same.
+
+### Upgrade
+
+- No migration and no new settings. Rebuild and restart the API and the admin app (`./run.sh`).
+- Rollback: deploy 0.29.0 again; nothing is stored differently.
+
 ## [0.29.0] - 2026-12-23
 
 ### Added

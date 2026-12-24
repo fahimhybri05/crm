@@ -283,11 +283,15 @@ Gaps found on 2026-12-23 by checking `docs/NEW_PLAN.MD` section by section again
 
 **M11b: dashboards per role (§10.1)**
 
+Built in 0.30.0 as the dashboard's "Today" row: installs today, tomorrow and past due; leads new, due today and overdue; the month's tier with progress to the next, dealer, agent payouts, kept, lines without a rate and the top five agents; an agent login's own pay this month. Open exceptions were already on the dashboard. Still open: an agent's cancellation count on the desktop dashboard, and the payout history inline (it is one click away on the pay statement). The list below is what was found missing before 0.30.0.
+
 - One dashboard serves everyone. Missing for the Super Admin: installs today and tomorrow, the current tier with progress to the next, the provisional commission summary (dealer, agent payouts, kept), top agents by installs and payout, leads waiting (New, overdue follow-up), the "rate not set" count and past-due Scheduled orders.
 - Missing for employees: today's and tomorrow's installs, orders needing follow-up, new and assigned leads, and commission widgets only with `can_view_commission`.
 - Agents have the `/m` app; their desktop dashboard should show the same own figures (sales, installs, earnings pending and paid, payout history, upcoming installs, cancellations and clawbacks).
 
 **M11c: reports (§10.2)**
+
+Built in 0.31.0: the Reports page with the monthly summary by order type, cancellation and clawback rates by agent, source and product, and the lead funnel by source and service; CSV and Excel downloads of every report table; "(inactive)" on deactivated agents, sources and products in reports. Not covered: the ad performance and agent pay pages keep their own CSV downloads without an Excel copy. The list below is what was found missing before 0.31.0.
 
 - Monthly summary by order type, with a conversion rate (sales to installs).
 - Cancellation and clawback rates by agent, source and product.

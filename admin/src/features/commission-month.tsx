@@ -75,6 +75,7 @@ export function CommissionMonthPage() {
             >
               {original.agent.name}
             </Link>
+            {original.inactive && <span className="text-muted">(inactive)</span>}
             {!original.earnsPayout && <Tag>No payout</Tag>}
             {original.rateMissingLines > 0 && (
               <Tag tone="warning">{formatNumber(original.rateMissingLines)} at $0</Tag>
@@ -800,6 +801,7 @@ function Payouts({
             className="font-semibold hover:text-primary hover:underline"
           >
             {original.agent.name}
+            {original.inactive && <span className="ml-2 font-normal text-muted">(inactive)</span>}
           </Link>
         ),
       },

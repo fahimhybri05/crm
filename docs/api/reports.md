@@ -196,6 +196,7 @@ Response shape, with example values:
 **Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
 
 - An order with several products counts once for each product.
+- Deactivated or removed agents, sources and products keep their rows, marked "inactive".
 
 ### Query
 
@@ -213,12 +214,16 @@ Response shape, with example values:
 | --- | --- | --- |
 | `items` | list of object |  |
 | `items[].name` | string |  |
+| `items[].inactive` | boolean | The agent, source or product is deactivated or removed; shown as "(inactive)" |
 | `items[].orders` | integer |  |
 | `items[].installed` | integer |  |
+| `items[].cancelled` | integer |  |
 | `items[].paid` | integer |  |
 | `items[].missing` | integer |  |
 | `items[].clawedBack` | integer |  |
 | `items[].paidRate` | number or null | 0 to 1; null when there is nothing to divide by |
+| `items[].cancelRate` | number or null | Cancelled orders divided by orders sold |
+| `items[].clawbackRate` | number or null | Installed orders whose commission was clawed back, divided by installed orders |
 
 ### Errors
 
@@ -238,15 +243,215 @@ Response shape, with example values:
   "items": [
     {
       "name": "text",
+      "inactive": true,
       "orders": 1,
       "installed": 1,
+      "cancelled": 1,
       "paid": 1,
       "missing": 1,
       "clawedBack": 1,
-      "paidRate": 1
+      "paidRate": 1,
+      "cancelRate": 1,
+      "clawbackRate": 1
     }
   ]
 }
+```
+
+## Orders sold, installed and cancelled per sale month and order type
+
+`GET /api/v1/reports/monthly`
+
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
+
+- Dates select orders by sale date, and each order counts with its current status.
+- "installed" includes orders disconnected later. Months without orders are left out.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `from` | date | yes | Business date, YYYY-MM-DD |
+| `to` | date | yes | Business date, YYYY-MM-DD, at most 1,100 days after "from" |
+| `agentId` | UUID | no |  |
+| `sourceId` | UUID | no |  |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].month` | string | Sale month, YYYY-MM |
+| `items[].orderType` | choice or null | Null for orders without a type. One of: `residential`, `business`, `mobile`, `5g` |
+| `items[].orders` | integer |  |
+| `items[].installed` | integer |  |
+| `items[].cancelled` | integer |  |
+| `items[].installRate` | number or null | Conversion: installed orders divided by orders sold |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reports/monthly" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "month": "text",
+      "orderType": "residential",
+      "orders": 1,
+      "installed": 1,
+      "cancelled": 1,
+      "installRate": 1
+    }
+  ]
+}
+```
+
+## Leads, contacted and converted, by source or service
+
+`GET /api/v1/reports/lead-funnel`
+
+**Access:** Permission `reports.view`. Starting roles: Super Admin, Admin, Finance, Auditor, Employee, Agent.
+
+- Dates select leads by the business day they arrived. Counted within the leads the user can see.
+- The source is the campaign source the website recorded (utm_source); leads without one count as "Website" or "Added by hand". The service is the one the lead asked about.
+- Needs the permission "leads.view" as well. "agentId" and "sourceId" are ignored.
+- At most 50 rows, largest first; the rest are added up in one row named "Other (n)".
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `from` | date | yes | Business date, YYYY-MM-DD |
+| `to` | date | yes | Business date, YYYY-MM-DD, at most 1,100 days after "from" |
+| `agentId` | UUID | no |  |
+| `sourceId` | UUID | no |  |
+| `by` | choice | yes | One of: `source`, `service` |
+
+### Response 200
+
+| Field | Type | Details |
+| --- | --- | --- |
+| `items` | list of object |  |
+| `items[].name` | string |  |
+| `items[].leads` | integer |  |
+| `items[].contacted` | integer | Leads now in the working or converted stage; closed leads are not counted |
+| `items[].converted` | integer | Leads converted to an order that still exists |
+| `items[].contactRate` | number or null | 0 to 1; null when there is nothing to divide by |
+| `items[].conversionRate` | number or null | Converted leads divided by leads |
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reports/lead-funnel" \
+  -b cookies.txt
+```
+
+Response shape, with example values:
+
+```json
+{
+  "items": [
+    {
+      "name": "text",
+      "leads": 1,
+      "contacted": 1,
+      "converted": 1,
+      "contactRate": 1,
+      "conversionRate": 1
+    }
+  ]
+}
+```
+
+## Download a report as CSV
+
+`GET /api/v1/reports/export.csv`
+
+**Access:** Permission `reports.export`. Starting roles: Super Admin, Admin, Finance, Employee, Agent.
+
+**Limit:** 10 requests a minute for each address.
+
+- The same rows as the report endpoint for the same query, as a table with one heading row.
+- "lead-funnel" also needs the permission "leads.view". Each download is audited.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `report` | choice | yes | One of: `monthly`, `breakdown`, `lead-funnel`, `status-counts`, `daily` |
+| `from` | date | yes | Business date, YYYY-MM-DD |
+| `to` | date | yes | Business date, YYYY-MM-DD, at most 1,100 days after "from" |
+| `agentId` | UUID | no |  |
+| `sourceId` | UUID | no |  |
+| `by` | choice | no | For "breakdown": agent, source or product. For "lead-funnel": source or service. One of: `agent`, `source`, `product`, `service` |
+
+### Response 200
+
+A CSV file (`text/csv`, UTF-8).
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reports/export.csv" \
+  -b cookies.txt \
+  -o export.csv
+```
+
+## Download a report as an Excel workbook
+
+`GET /api/v1/reports/export.xlsx`
+
+**Access:** Permission `reports.export`. Starting roles: Super Admin, Admin, Finance, Employee, Agent.
+
+**Limit:** 10 requests a minute for each address.
+
+- The same rows as the report endpoint for the same query, as a table with one heading row.
+- "lead-funnel" also needs the permission "leads.view". Each download is audited.
+- One sheet with a frozen heading row and filters.
+
+### Query
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `report` | choice | yes | One of: `monthly`, `breakdown`, `lead-funnel`, `status-counts`, `daily` |
+| `from` | date | yes | Business date, YYYY-MM-DD |
+| `to` | date | yes | Business date, YYYY-MM-DD, at most 1,100 days after "from" |
+| `agentId` | UUID | no |  |
+| `sourceId` | UUID | no |  |
+| `by` | choice | no | For "breakdown": agent, source or product. For "lead-funnel": source or service. One of: `agent`, `source`, `product`, `service` |
+
+### Response 200
+
+The file itself, in its own content type (such as `application/pdf`, or for `.xlsx` paths an Excel workbook).
+
+### Errors
+
+`validation_failed` (400), `not_signed_in` (401), `two_factor_required` (403), `password_change_required` (403), `two_factor_setup_required` (403), `forbidden` (403), `rate_limited` (429), `internal_error` (500)
+
+### Example
+
+```bash
+curl -X GET "$API/reports/export.xlsx" \
+  -b cookies.txt \
+  -o export.xlsx
 ```
 
 ## Count orders by service and commission status

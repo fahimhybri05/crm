@@ -125,6 +125,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/users/:id/reset-access` | [Reset a user’s password and two-factor](users.md#reset-a-users-password-and-two-factor) | `users.manage` |
 | GET | `/users/assignable` | [List the people an order can be assigned to](users.md#list-the-people-an-order-can-be-assigned-to) | `orders.assign` |
 | GET | `/roles` | [List roles and their permissions](users.md#list-roles-and-their-permissions) | `users.manage` |
+| PUT | `/roles/:code/two-factor` | [Require two-factor sign-in for a role, or stop requiring it](users.md#require-two-factor-sign-in-for-a-role-or-stop-requiring-it) | `users.manage` |
 
 ### [Orders](orders.md)
 
@@ -136,6 +137,7 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | POST | `/orders` | [Create an order](orders.md#create-an-order) | `orders.create` |
 | PATCH | `/orders/:id` | [Change an order’s details](orders.md#change-an-orders-details) | `orders.edit` |
 | GET | `/orders/counts` | [Count the orders that match the list filters](orders.md#count-the-orders-that-match-the-list-filters) | `orders.view` |
+| GET | `/orders/install-counts` | [Count the open orders to install today and tomorrow, and those past due](orders.md#count-the-open-orders-to-install-today-and-tomorrow-and-those-past-due) | `orders.view` |
 | GET | `/orders/install-board` | [Open orders to install in a date range, and those past due](orders.md#open-orders-to-install-in-a-date-range-and-those-past-due) | `orders.view` |
 | POST | `/orders/bulk` | [Change many orders at once](orders.md#change-many-orders-at-once) | `orders.view` |
 | POST | `/orders/:id/transitions` | [Change the order status](orders.md#change-the-order-status) | `orders.transition` |
@@ -310,6 +312,10 @@ Errors use `application/problem+json` (RFC 9457). Branch on `code`; it never cha
 | GET | `/reports/daily` | [Count orders sold and installed for each day](reports.md#count-orders-sold-and-installed-for-each-day) | `reports.view` |
 | GET | `/reports/missing-aging` | [Count missing and disputed commission by days since install](reports.md#count-missing-and-disputed-commission-by-days-since-install) | `reports.view` |
 | GET | `/reports/breakdown` | [Compare agents, sources or products](reports.md#compare-agents-sources-or-products) | `reports.view` |
+| GET | `/reports/monthly` | [Orders sold, installed and cancelled per sale month and order type](reports.md#orders-sold-installed-and-cancelled-per-sale-month-and-order-type) | `reports.view` |
+| GET | `/reports/lead-funnel` | [Leads, contacted and converted, by source or service](reports.md#leads-contacted-and-converted-by-source-or-service) | `reports.view` |
+| GET | `/reports/export.csv` | [Download a report as CSV](reports.md#download-a-report-as-csv) | `reports.export` |
+| GET | `/reports/export.xlsx` | [Download a report as an Excel workbook](reports.md#download-a-report-as-an-excel-workbook) | `reports.export` |
 | GET | `/reports/status-counts` | [Count orders by service and commission status](reports.md#count-orders-by-service-and-commission-status) | `reports.view` |
 | GET | `/reports/orders.csv` | [Download orders as CSV](reports.md#download-orders-as-csv) | `reports.export` |
 | GET | `/reports/orders.xlsx` | [Download orders as an Excel workbook](reports.md#download-orders-as-an-excel-workbook) | `reports.export` |

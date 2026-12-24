@@ -69,7 +69,7 @@ export class SessionService {
         data: { lastSeenAt: new Date(now) },
       });
     }
-    const roles = user.roles.map(({ role }) => role);
+    const roles = user.roles.map(({ role }) => role).filter((role) => !role.deletedAt);
     const twoFactorEnabled = user.totpEnabledAt !== null;
     const twoFactorRequired = roles.some((role) => role.requiresTwoFactor);
     const next: NextStep | null =
@@ -84,7 +84,7 @@ export class SessionService {
     return {
       id: session.id,
       user: { id: user.id, email: user.email, displayName: user.displayName },
-      roles: roles.filter((role) => !role.deletedAt).map((role) => role.code),
+      roles: roles.map((role) => role.code),
       permissions: access.permissions,
       agentId: user.agentId,
       scope: access.scope,

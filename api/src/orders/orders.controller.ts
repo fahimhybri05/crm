@@ -63,6 +63,11 @@ export class OrdersController {
     return this.reader.counts(query, actor);
   }
 
+  @Route(orders.installCounts)
+  installCounts(@CurrentActor() actor: Actor): Promise<ResponseOf<typeof orders.installCounts>> {
+    return this.reader.installCounts(actor);
+  }
+
   @Route(orders.installBoard)
   installBoard(
     @Input() { query }: RequestOf<typeof orders.installBoard>,
